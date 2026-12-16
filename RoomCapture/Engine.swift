@@ -36,7 +36,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     @MainActor var pageOpen = false { didSet { settleCamera() } }
     @Published private(set) var cameraOn = false
     private var camera = CameraSwitch()
-    #if targetEnvironment(simulator)
+    #if DEBUG && targetEnvironment(simulator)
     @Published private(set) var cameraLog = "camera:"       // every start and stop, for uitest/
     #endif
 
@@ -97,8 +97,10 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.flush() }
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in MainActor.assumeIsolated { Awake.again() } }
         settleCamera()
+        #if DEBUG
         // A check from the Mac: take one photo without anyone touching the phone.
         if CommandLine.arguments.contains("--photo-test") { DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.takePhoto() } }
+        #endif
     }
 
     /// The only place that starts or pauses the camera. Called whenever something CameraSwitch looks at has changed.
@@ -109,7 +111,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         guard let step = camera.settle() else { return }
         cameraOn = camera.isOn
         MainActor.assumeIsolated { Awake.keep("camera", cameraOn) }      // between photos too, not only during a walk
-        #if targetEnvironment(simulator)
+        #if DEBUG && targetEnvironment(simulator)
         cameraLog += step == .start ? " on" : " off"
         #endif
         guard Self.supported else { return }

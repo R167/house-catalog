@@ -50,7 +50,6 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Room Capture";
-				MARKETING_VERSION = 1.0;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 			};
 		};
@@ -71,8 +70,39 @@
 				TARGETED_DEVICE_FAMILY = 1;
 			};
 		};
-		A00000000000000000000050 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000060, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
-		A00000000000000000000051 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000061, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+		A00000000000000000000062 = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = A00000000000000000000004;
+			name = Release;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Room Capture";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+		};
+		A00000000000000000000063 = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_OPTIMIZATION_LEVEL = s;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				VALIDATE_PRODUCT = YES;
+			};
+		};
+		A00000000000000000000050 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000060, A00000000000000000000062, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		A00000000000000000000051 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000061, A00000000000000000000063, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 	};
 	rootObject = A00000000000000000000040;
 }

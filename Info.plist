@@ -6,6 +6,8 @@
 	<key>NSCameraUsageDescription</key><string>To photograph and measure rooms. Everything stays on this phone until you share or send it.</string>
 	<key>NSMicrophoneUsageDescription</key><string>To record what you say while walking. The sound stays on this phone until you share or send it.</string>
 	<key>NSSpeechRecognitionUsageDescription</key><string>To write down what you say, on this phone only.</string>
+	<!-- Only https through the system, and hashes: see README.md, "Encryption". -->
+	<key>ITSAppUsesNonExemptEncryption</key><false/>
 	<key>UIFileSharingEnabled</key><true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key><true/>
 	<key>UIRequiredDeviceCapabilities</key><array><string>arkit</string></array>

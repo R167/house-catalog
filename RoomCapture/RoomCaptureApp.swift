@@ -9,9 +9,10 @@ struct RoomCaptureApp: App {
         WindowGroup {
             CaptureView().environmentObject(engine).environmentObject(sender).preferredColorScheme(.dark)
                 .onAppear {
+                    let sender = sender
                     engine.walking = { [weak sender] in sender?.walk($0) }
                     engine.start()
-                    #if targetEnvironment(simulator)
+                    #if DEBUG && targetEnvironment(simulator)
                     engine.showcase(ProcessInfo.processInfo.environment["SHOW"] ?? "")
                     #endif
                 }
@@ -21,7 +22,7 @@ struct RoomCaptureApp: App {
     }
 }
 
-#if targetEnvironment(simulator)
+#if DEBUG && targetEnvironment(simulator)
 extension Engine {
     /// The simulator has no LiDAR: this only lets the screens be looked at.
     @MainActor func showcase(_ what: String) {

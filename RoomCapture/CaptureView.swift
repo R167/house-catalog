@@ -16,8 +16,13 @@ struct CameraView: UIViewRepresentable {
 
 struct CaptureView: View {
     @EnvironmentObject var engine: Engine
+    #if DEBUG
     @State private var showList = ProcessInfo.processInfo.environment["SHOW"] == "list"     // for screenshots
     @State private var showHelp = ProcessInfo.processInfo.environment["SHOW"] == "help"
+    #else
+    @State private var showList = false
+    @State private var showHelp = false
+    #endif
     @State private var hint = false                 // during a walk, instead of the info page
 
     var body: some View {
@@ -48,7 +53,7 @@ struct CaptureView: View {
         // The volume and Camera Control buttons do the same as the big one, for a thumb that cannot see.
         .onCameraCaptureEvent(isEnabled: !showList && !showHelp) { if $0.phase == .began { engine.bigButton() } }
         .onChange(of: showList || showHelp, initial: true) { engine.pageOpen = $1 }
-        #if targetEnvironment(simulator)
+        #if DEBUG && targetEnvironment(simulator)
         .overlay { if ProcessInfo.processInfo.environment["CAMERA"] != nil { Text(engine.cameraLog).font(.system(size: 10)).background(.black).allowsHitTesting(false) } }
         #endif
         .onChange(of: engine.mode) { hint = false }

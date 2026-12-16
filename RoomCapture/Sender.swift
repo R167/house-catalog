@@ -73,7 +73,7 @@ final class Sender: ObservableObject {
 
     init() {
         var c = IAPConfig()
-        #if targetEnvironment(simulator)
+        #if DEBUG && targetEnvironment(simulator)
         // The stand-ins in fakes/, for a simulator that trusts their certificate.
         if ProcessInfo.processInfo.environment["FAKES"] != nil {
             c.issuer = URL(string: "https://access.iap.localhost:18443")!
@@ -92,7 +92,7 @@ final class Sender: ObservableObject {
         if !left.isEmpty { Task { await clear(left) } }
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.finishDeletion(); self?.away = true; self?.stopNaming() } }
         NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.away = false; self?.nameWalks() } }
-        #if targetEnvironment(simulator)
+        #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.environment["FORGET"] != nil { ids.forEach { log.set($0, nil) } }     // as after the app was deleted
         #endif
         // Nothing is sent without a tap, so after a restart it only offers to go on.
@@ -447,7 +447,7 @@ final class Sender: ObservableObject {
                 hold = .catalog(why)
                 if known, stubborn == id, queue.count > 1 { queue.append(queue.removeFirst()) }     // unless it is this one after all: the others first
                 (known, stubborn) = (false, id)
-                let t = Task { _ = try? await Task.sleep(for: .seconds(Self.pauses[min(tries, Self.pauses.count - 1)])) }
+                let pause = Self.pauses[min(tries, Self.pauses.count - 1)], t = Task { _ = try? await Task.sleep(for: .seconds(pause)) }
                 nap = t
                 await withTaskCancellationHandler { await t.value } onCancel: { t.cancel() }
                 nap = nil

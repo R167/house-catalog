@@ -9,3 +9,6 @@ CATALOG_HOST = catalog.example.com
 
 PRODUCT_BUNDLE_IDENTIFIER = $(APP_BUNDLE_ID)
 DEVELOPMENT_TEAM = $(APP_TEAM_ID)
+
+// What people see. The build number comes from the scripts: the number of commits.
+MARKETING_VERSION = 1.0
