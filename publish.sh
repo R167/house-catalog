@@ -20,7 +20,7 @@ rm -rf "$OUT"; mkdir -p "$OUT"
 MAY=(-allowProvisioningUpdates); [ "${1:-}" = --dry-run ] && MAY=()
 xcodebuild archive -project RoomCapture.xcodeproj -scheme RoomCapture -configuration Release -destination generic/platform=iOS \
   -derivedDataPath build/release -archivePath "$OUT/RoomCapture.xcarchive" ${MAY[@]+"${MAY[@]}"} CURRENT_PROJECT_VERSION="$BUILD" > "$OUT/archive.log" 2>&1 || { grep error: "$OUT/archive.log"; exit 1; }
-grep -E '(warning|note): ' "$OUT/archive.log" | grep -v appintentsmetadataprocessor | sort -u || true
+grep 'warning: ' "$OUT/archive.log" | grep -v appintentsmetadataprocessor | sort -u || true
 
 echo "== what is in it"
 APP="$OUT/RoomCapture.xcarchive/Products/Applications/RoomCapture.app" BAD=0
@@ -43,11 +43,11 @@ if grep -q 'CommandLine' "$OUT/uses.txt" || grep -qE '^environment$|localhost|18
 for i in RoomCapture/Assets.xcassets/AppIcon.appiconset/*.png; do sips -g hasAlpha -g pixelWidth "$i" | tr -d '\n' | grep -q 'hasAlpha: no.*pixelWidth: 1024' || bad "$i has to be 1024 px, without transparency"; done
 # The app names two private addresses, the login page and the catalog: it could not send without them. No other, and nothing of this Mac or phone.
 /usr/bin/python3 - "$APP" "$(setting LOGIN_HOST)" "$(setting CATALOG_HOST)" "$HOME" "$(setting PHONE_ID)" <<'P' || BAD=1
-import os, re, sys
+import os, plistlib, re, sys
 app, *allowed = sys.argv[1:4]
 mine = [x.encode() for x in sys.argv[4:] if x]
-# The login page answers to the app itself on the phone; the other two are in files that Xcode writes, and in a host that stands for "not set".
-allowed += ["127.0.0.1", "www.apple.com", "not-set.invalid"]
+# The login page answers to the app itself on the phone; the other one stands for "not set". The signature and Xcode's files name Apple's.
+allowed += ["127.0.0.1", "not-set.invalid"]
 ours = b".".join(re.escape(x.encode()) for x in allowed[0].split(".")[-2:])
 bad = []
 for d, _, files in os.walk(app):
@@ -56,8 +56,9 @@ for d, _, files in os.walk(app):
             if f.endswith(".md"): bad.append(f"the document {f}")
             continue
         data = open(os.path.join(d, f), "rb").read()
+        if data.startswith(b"bplist"): data = plistlib.dumps(plistlib.loads(data))      # in the packed form one text runs into the next
         hosts = set(re.findall(rb"https?://([A-Za-z0-9.-]+)", data)) | set(re.findall(rb"[A-Za-z0-9.-]*\." + ours + rb"\b", data))
-        bad += [f"the address {h.decode()} in {f}" for h in sorted(hosts) if h.decode() not in allowed]
+        bad += [f"the address {h.decode()} in {f}" for h in sorted(hosts) if h.decode() not in allowed and not h.endswith(b".apple.com")]
         bad += [f"this Mac's folder or the phone's identifier in {f}" for m in mine if m in data]
 for b in bad: print("  NOT RIGHT:", b)
 if bad: sys.exit(1)
