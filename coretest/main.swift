@@ -1,0 +1,457 @@
+// Runs on the Mac. Checks the app's geometry on the synthetic session, then writes that session again with the app's own
+// writer, finalizer and zip, once ended normally and once "killed", for the Python tests to read.
+//   coretest SYNTH_DIR OUT_DIR
+import AVFoundation
+import CoreVideo
+import Foundation
+import simd
+
+var failures = 0
+func check(_ name: String, _ ok: Bool, _ detail: String = "") {
+    if !ok { failures += 1 }
+    print("  \(ok ? "ok  " : "FAIL") \(name) \(detail)")
+}
+func matrix(_ r: [[Float]]) -> simd_float4x4 { simd_float4x4(rows: r.map { SIMD4($0[0], $0[1], $0[2], $0[3]) }) }
+func matrix3(_ r: [[Float]]) -> simd_float3x3 { simd_float3x3(rows: r.map { SIMD3($0[0], $0[1], $0[2]) }) }
+func near(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ tol: Float) -> Bool { simd_distance(a, b) < tol }
+
+/// Plays the generator's frames to the app's recorder at the pace of the phone, 60 a second; every second one is a repeat. `speed`: how much faster.
+func play(_ from: URL, to r: StreamRecorder, speed: Double, until: Int = .max) throws {
+    struct Film: Decodable { struct F: Decodable { var t: Double; var T: [[Float]] }; var K: [[Float]]; var size: [Int]; var depth: [Int]; var frames: [F] }
+    let film = try JSONDecoder().decode(Film.self, from: Data(contentsOf: from.appendingPathComponent("frames.json")))
+    let rgb = try Data(contentsOf: from.appendingPathComponent("rgb")), depth = try Data(contentsOf: from.appendingPathComponent("depth")), conf = try Data(contentsOf: from.appendingPathComponent("conf"))
+    let (w, h, dw, dh) = (film.size[0], film.size[1], film.depth[0], film.depth[1]), begin = ProcessInfo.processInfo.systemUptime
+    func buffer(_ w: Int, _ h: Int, _ f: OSType) -> CVPixelBuffer {
+        var b: CVPixelBuffer?
+        CVPixelBufferCreate(nil, w, h, f, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &b)
+        return b!
+    }
+    for i in 0..<min(until, film.frames.count * 2) {
+        let n = i / 2, f = film.frames[n], image = buffer(w, h, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)
+        CVPixelBufferLockBaseAddress(image, [])
+        let Y = CVPixelBufferGetBaseAddressOfPlane(image, 0)!.assumingMemoryBound(to: UInt8.self), C = CVPixelBufferGetBaseAddressOfPlane(image, 1)!.assumingMemoryBound(to: UInt8.self)
+        let ys = CVPixelBufferGetBytesPerRowOfPlane(image, 0), cs = CVPixelBufferGetBytesPerRowOfPlane(image, 1)
+        rgb.withUnsafeBytes { p in
+            let p = p.bindMemory(to: UInt8.self)
+            for y in 0..<h { for x in 0..<w {
+                let o = ((n * h + y) * w + x) * 3, (r, g, b) = (Float(p[o]), Float(p[o + 1]), Float(p[o + 2])), l = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                Y[y * ys + x] = UInt8(max(0, min(255, l.rounded())))
+                if x % 2 == 0, y % 2 == 0 {
+                    C[y / 2 * cs + x] = UInt8(max(0, min(255, (128 + (b - l) / 1.8556).rounded())))
+                    C[y / 2 * cs + x + 1] = UInt8(max(0, min(255, (128 + (r - l) / 1.5748).rounded())))
+                }
+            } }
+        }
+        CVPixelBufferUnlockBaseAddress(image, [])
+        for (k, v) in [(kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2), (kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2), (kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2)] { CVBufferSetAttachment(image, k, v, .shouldPropagate) }
+        let d = buffer(dw, dh, kCVPixelFormatType_DepthFloat32), c = buffer(dw, dh, kCVPixelFormatType_OneComponent8), m = min(n / 3, depth.count / (dw * dh * 4) - 1)
+        for (b, from, size) in [(d, depth, 4), (c, conf, 1)] {
+            CVPixelBufferLockBaseAddress(b, [])
+            from.withUnsafeBytes { p in for y in 0..<dh { memcpy(CVPixelBufferGetBaseAddress(b)! + y * CVPixelBufferGetBytesPerRow(b), p.baseAddress! + (m * dh + y) * dw * size, dw * size) } }
+            CVPixelBufferUnlockBaseAddress(b, [])
+        }
+        let wait = begin + Double(i) / 60 / speed - ProcessInfo.processInfo.systemUptime
+        if wait > 0 { Thread.sleep(forTimeInterval: wait) }
+        r.take(.init(t: f.t + Double(i % 2) / 60, world: "w-a", T: matrix(f.T), K: matrix3(film.K), tracking: "normal", exposure: 0.008, image: image, depth: d, confidence: c))
+    }
+}
+// Started by the test below, to be killed in the middle.
+if CommandLine.arguments[1] == "--play" {
+    try play(URL(fileURLWithPath: CommandLine.arguments[2]), to: StreamRecorder(dir: URL(fileURLWithPath: CommandLine.arguments[3])), speed: 1)
+    Thread.sleep(forTimeInterval: 60)
+}
+
+let src = URL(fileURLWithPath: CommandLine.arguments[1]), out = URL(fileURLWithPath: CommandLine.arguments[2])
+let json = JSONDecoder()
+func text(_ n: String) throws -> Data { try Data(contentsOf: src.appendingPathComponent(n)) }
+
+print("conventions, worked by hand")
+let K = simd_float3x3(rows: [[100, 0, 50], [0, 100, 40], [0, 0, 1]])
+let cam = PinholeCamera(K: K, T: matrix_identity_float4x4, width: 101, height: 81)
+check("right of centre is +x, below is -y, depth is -z", near(cam.unproject([150, 140], depth: 2), [2, -2, -2], 1e-5))
+check("projection inverts it", simd_distance(cam.project([2, -2, -2])!, [150, 140]) < 1e-3)
+check("identity pose is upright landscape", cam.uprightClockwiseDegrees == 0)
+// Portrait: the device is turned so that the stored image's left edge is up, i.e. camera x points down.
+let portrait = simd_float4x4(rows: [[0, 1, 0, 0], [-1, 0, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]])
+check("camera x down is portrait: turn 90 clockwise", PinholeCamera(K: K, T: portrait, width: 101, height: 81).uprightClockwiseDegrees == 90)
+check("ray meets triangle", abs((Geometry.intersect(origin: .zero, direction: [0, 0, -1], [-1, -1, -3], [1, -1, -3], [0, 1, -3]) ?? 0) - 3) < 1e-5)
+
+print("app geometry on the synthetic stills")
+var stills: [(Still, Data, Data, Data)] = []
+for id in 1...7 {
+    let s = try json.decode(Still.self, from: text(String(format: "stills/%04d.json", id)))
+    let depth = try text(s.depth!.file), conf = try text(s.depth!.confidence!)
+    stills.append((s, try text(s.photo.file), depth, conf))
+    let h = s.depth!.shape[0], w = s.depth!.shape[1]
+    let photo = PinholeCamera(K: matrix3(s.photo.K), T: matrix(s.photo.T), width: s.photo.width, height: s.photo.height)
+    let grid = PinholeCamera(K: matrix3(s.depth!.K), T: matrix(s.depth!.T), width: w, height: h)
+    let r = photo.resampled(width: w, height: h)
+    check("\(s.id) depth intrinsics", simd_distance(r.K.columns.2, grid.K.columns.2) < 0.01 && abs(r.K.columns.0.x - grid.K.columns.0.x) < 0.01)
+    check("\(s.id) upright", photo.uprightClockwiseDegrees == s.upright_cw_deg, "\(s.upright_cw_deg)")
+    let g = DepthGrid(values: depth.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }, confidence: [UInt8](conf), camera: grid)
+    // The true centre hit, in the live frame, seen from the depth camera.
+    let truth = SIMD3<Float>(s.hit!.position[0], s.hit!.position[1], s.hit!.position[2])
+    if let hit = g.surface(at: grid.project(truth)!) {
+        let d = simd_distance(truth, grid.origin)
+        check("\(s.id) centre surface", near(hit.position, truth, 0.03) && abs(hit.distance - d) < 0.03,
+              String(format: "off by %.3f m at %.2f m, normal y %.2f", simd_distance(hit.position, truth), d, hit.normal.y))
+    } else { check("\(s.id) centre surface", id == 3 || id == 4, "none (glass has no sure depth)") }
+}
+
+print("deleting, with a way back")
+do {
+    let fm = FileManager.default, base = fm.temporaryDirectory.appendingPathComponent("trash-\(UUID().uuidString)")
+    defer { try? fm.removeItem(at: base) }
+    let trash = Trash(sessions: base.appendingPathComponent("sessions"), bin: base.appendingPathComponent("support/deleted"))
+    for id in ["a-walk", "b-photo", "c-walk"] {
+        let d = trash.sessions.appendingPathComponent(id + "/stills")
+        try fm.createDirectory(at: d, withIntermediateDirectories: true)
+        try Data(id.utf8).write(to: d.appendingPathComponent("0001.jpg"))
+    }
+    func here() -> [String] { (try? fm.contentsOfDirectory(atPath: trash.sessions.path).sorted()) ?? [] }
+    check("it leaves the sessions at once", trash.take(["a-walk", "b-photo"]) == ["a-walk", "b-photo"] && here() == ["c-walk"])
+    check("a restart finds what was left", trash.waiting == ["a-walk", "b-photo"])
+    check("it comes back whole", trash.restore(["a-walk"]) == ["a-walk"] && here() == ["a-walk", "c-walk"]
+          && (try? Data(contentsOf: trash.sessions.appendingPathComponent("a-walk/stills/0001.jpg"))) == Data("a-walk".utf8))
+    trash.remove(["b-photo"])
+    check("and the other one is gone for good", trash.waiting.isEmpty && trash.restore(["b-photo"]).isEmpty && here() == ["a-walk", "c-walk"])
+    check("one that is not there is not deleted", trash.take(["x"]).isEmpty)
+}
+
+print("names: a title, not a list")
+do {
+    /// "* Light switch." is said right after a capture; a line without a star is said between them.
+    func hear(_ lines: String...) -> Heard {
+        var t = 0.0, marks: [Double] = [], words: [Word] = []
+        for line in lines {
+            var said = line.split(separator: " ").map(String.init)
+            t += 3
+            if said.first == "*" { said.removeFirst(); marks.append(t); t += 1 }
+            for w in said { words.append(Word(t0: t, t1: t + 0.3, w: w, conf: nil)); t += 0.35 }
+        }
+        return Naming.heard(marks: marks, words: words)
+    }
+    func expect(_ what: String, _ got: String?, _ want: String?) { check(what, got == want, "\(got ?? "nil")") }
+    func name(_ h: Heard, _ guess: String? = nil) -> String? { Naming.title(h, guess: guess).text }
+    let office = hear("* Light switch by the door.", "* Air gradient on the shelf.", "* Bookshelf.", "* Bookshelf, top right corner.", "* Gaming PC under the desk.")
+    expect("no room: no name", name(office), nil)
+    expect("a guess has its question mark", name(office, "office"), "Office?")
+    expect("and loses it when accepted", Naming.title(office, guess: "office").plain, "Office")
+    expect("what was captured is for the small line", Naming.title(office).captured, "Light switch, AirGradient, bookshelf, gaming PC")
+    expect("this is the garage", name(hear("Okay, this is the garage.", "* Window.", "* Door."), "office"), "Garage")
+    expect("garage shelves", name(hear("Garage shelves.", "* Paint.", "* Tools.")), "Garage shelves")
+    expect("call this one", name(hear("This is the garage.", "* Paint.", "Call this one workshop corner.", "* Tools."), "office"), "Workshop corner")
+    expect("we're in", name(hear("* Window.", "We're in the guest bedroom now.", "* Door.")), "Guest bedroom")
+    expect("the one kind of thing that most are", name(hear("This is the garage.", "* Top shelf.", "* Bottom shelf.", "* Shelf on the left.", "* Door.")), "Garage shelves")
+    expect("no room is made up from a thing", name(hear("* This is the closet door.", "* Bathroom light switch.", "* Outlet, the breaker is in the garage.")), nil)
+    let ignored = hear("This is the office.", "* Outlet.", "* Outlet.", "* Window.", "Ignore that one.", "* Outlet, oh ignore that one.", "* Desk.")
+    check("ignore that one", ignored.things == ["outlet", "desk"], "\(ignored.things)")
+    expect("no speech", name(hear("*", "*")), nil)
+    expect("only noises", name(hear("* Um, okay.", "* So this.")), nil)
+    let long = hear("This is the office.", "* Enormous refurbished industrial bookshelf assembly thing with lamps and a great many other words that go on and on.", "* Desk.")
+    expect("a long description", name(long), "Office")
+
+    expect("the place first, then the first capture", name(hear("Side porch area.", "* Back gate.", "* Doorbell.", "* Garage entry.")), "Side porch")
+    expect("in one breath with it", name(hear("* Landing area, window, lamp, smoke alarm.", "* Stairwell.", "* Bathroom door.")), "Landing")
+    expect("a room on its own at the start", name(hear("* Kitchen. Stove.", "* Garage door.")), "Kitchen")
+    let begins = hear("* Ladder.", "* Garage cabinet left.", "* Garage, bench.", "* Garage cabinet right.", "* Garage door.", "* Outlet.")
+    expect("what most captures begin with", name(begins), "Garage")
+    expect("the model's topic without the room", Naming.topic("Garage cabinet and ladder", room: "Garage", begins), "cabinet and ladder")
+    expect("two bathroom things are no bathroom", name(hear("* Bathroom door.", "* Bathroom light.", "* Window.")), nil)
+
+    let h = hear("* Light switch on the network.", "* Desk.", "* Bookshelf.", "* Gaming PC under the desk.", "* Air gradient.")
+    func topic(_ s: String) -> String? { Naming.topic(s, room: "office", h) }
+    expect("the model's topic, from words that were said", topic("Desk and bookshelf"), "desk and bookshelf")
+    expect("one form or the other", topic("bookshelves."), "bookshelves")
+    expect("an abbreviation stays", topic("gaming PC"), "gaming PC")
+    for bad in ["none", "", "printer", "network", "desk, bookshelf", "desk office", "desk and bookshelf and light switch", "things", "and", "garage desk", "light switch\ndesk"] { check("thrown away: \(bad.debugDescription)", topic(bad) == nil, topic(bad) ?? "") }
+
+    expect("the words point to a room", Titles.guess(h.words), "office")
+    expect("a nightstand is enough", Titles.guess(["nightstand", "outlet"]), "bedroom")
+    expect("a desk alone is not", Titles.guess(["desk", "outlet"]), nil)
+    expect("signs of two rooms", Titles.guess(["bed", "nightstand", "desk"]), nil)
+    expect("things of any room", Titles.guess(["outlet", "window", "shelf", "light", "switch"]), nil)
+    expect("the house's own name", Titles.name("bedroom", house: ["bedroom": ["Robin Bedroom"]]), "Robin Bedroom")
+    expect("two of a kind cannot be told apart", Titles.name("bedroom", house: ["bedroom": ["Robin Bedroom", "Guest Bedroom"]]), "bedroom")
+
+    print("       the synthetic walk: \(Naming.heard(URL(fileURLWithPath: src.path)))")
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("names-\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: file); try? FileManager.default.removeItem(at: file.deletingPathExtension().appendingPathExtension("made.json")) }
+    var n = Names(file: file)
+    n.make("a", Title(room: "Office", guessed: true)); n.make("b", Title(room: "Office", guessed: true))
+    n.set("a", "  Garage   shelves "); n.set("c", "x"); n.set("c", "  ")
+    n.make("3-walk", Title()); n.make("4-walk", Title(rough: true)); n.set("5-walk", "Mine")
+    let ids = ["1-walk", "2-photo", "3-walk", "4-walk", "5-walk", "6-walk"]
+    check("to be named: not a photo, one that keeps \"Walk\", or one with a given name", n.waiting(ids, tried: []) == ["1-walk", "4-walk", "6-walk"], "\(n.waiting(ids, tried: []))")
+    check("and each once only", n.waiting(ids, tried: ["1-walk", "4-walk"]) == ["6-walk"])
+    n = Names(file: file)
+    n.make("a", Title(room: "Kitchen"))
+    check("a given name is never overwritten, also after a restart", n.name("a") == "Garage shelves" && n.name("b") == "Office?" && n.name("c") == nil)
+}
+
+print("when the camera runs")
+do {
+    var c = CameraSwitch()
+    check("not before the app has started", c.settle() == nil && !c.isOn)
+    c.ready = true
+    check("then it starts, once", c.settle() == .start && c.settle() == nil && c.isOn)
+    c.pageOpen = true
+    check("a page stops it, once", c.settle() == .stop && c.settle() == nil && !c.isOn)
+    c.pageOpen = false
+    check("closing the page starts it", c.settle() == .start && c.isOn)
+    c.pageOpen = true; c.pageOpen = false
+    check("one page straight to the next, or open and closed at once, changes nothing", c.settle() == nil && c.isOn)
+    c.recording = true; c.pageOpen = true
+    check("a recording is never paused", c.settle() == nil && c.isOn)
+    c.recording = false; c.stillsWaiting = true
+    check("nor the photos it still waits for", c.settle() == nil && c.isOn)
+    c.stillsWaiting = false
+    check("then the page stops it", c.settle() == .stop && !c.isOn)
+    var early = CameraSwitch(); early.pageOpen = true; early.ready = true
+    check("a page open from the start keeps it off until it closes", early.settle() == nil)
+    early.pageOpen = false
+    check("and then it starts", early.settle() == .start)
+}
+
+print("policies")
+var p = ContextPolicy()
+func at(_ x: Float, _ deg: Float = 0) -> simd_float4x4 {
+    var m = simd_float4x4(simd_quatf(angle: deg * .pi / 180, axis: [0, 1, 0])); m.columns.3.x = x; return m
+}
+do {
+    func blur(_ turn: Float, _ move: Float) -> Float { ContextPolicy.blur(turning: turn, moving: move, distance: 2, focal: 2900, exposure: 1 / 60) }
+    check("blur: turning 6 degrees a second is 5 px, walking slowly at 2 m is 7", abs(blur(0.105, 0) - 5) < 0.2 && abs(blur(0, 0.3) - 7.25) < 0.1)
+    var q = ContextPolicy()
+    func wants(_ t: Double, _ T: simd_float4x4, _ b: Float? = 1, _ ok: Bool = true, turning: Float = 0.1) -> Bool { q.wants(t: t, T: T, blur: b, angularSpeed: turning, trackingNormal: ok) }
+    check("with video: the first photo waits until it is sharp", !wants(0, at(0), 1, false) && !wants(0, at(0), 3) && wants(1, at(0)))
+    check("but not for ever", !wants(4.9, at(0), 3) && wants(5.1, at(0), 3) && !wants(5.1, at(0), 9, turning: 0.9))
+    q.saved(t: 6, T: at(0))
+    check("after it none, wherever the walk goes", !wants(20, at(5)) && !wants(500, at(9, 90)))
+    check("the video is gone: they come by distance again, at once", wants(20, at(5), nil) && !wants(20, at(0.1), nil))
+    q.saved(t: 20, T: at(5))
+    check("the video is back: none again", !wants(40, at(9)))
+    q.newWorld()
+    check("nor in a new world, but without video there", !wants(41, at(0)) && wants(41, at(0), nil))
+    q = ContextPolicy(); q.saved(t: 1, T: at(0))
+    check("none at all when something was pressed first", !wants(9, at(4)))
+    var n = PinPolicy()
+    check("places are marked at the start, then by distance, turn or time", n.wants(t: 0, T: at(0), trackingNormal: true) && !n.wants(t: 0, T: at(0), trackingNormal: false))
+    n.marked(t: 0, T: at(0))
+    check("and not more often than that", !n.wants(t: 1, T: at(5), trackingNormal: true) && !n.wants(t: 5, T: at(0.5), trackingNormal: true) && n.wants(t: 3, T: at(1), trackingNormal: true)
+          && n.wants(t: 3, T: at(0, 40), trackingNormal: true) && n.wants(t: 11, T: at(0), trackingNormal: true))
+}
+print("photos of a walk without video")
+check("first context still at once", p.wants(t: 0, T: at(0), blur: nil, angularSpeed: 0.1, trackingNormal: true))
+check("not while tracking is poor", !p.wants(t: 0, T: at(0), blur: nil, angularSpeed: 0.1, trackingNormal: false))
+p.saved(t: 0, T: at(0))
+check("not too soon", !p.wants(t: 1, T: at(3), blur: nil, angularSpeed: 0.1, trackingNormal: true))
+check("after moving", p.wants(t: 2.5, T: at(1), blur: nil, angularSpeed: 0.1, trackingNormal: true))
+check("after turning", p.wants(t: 2.5, T: at(0, 40), blur: nil, angularSpeed: 0.1, trackingNormal: true))
+check("not while swinging", !p.wants(t: 2.5, T: at(1), blur: nil, angularSpeed: 0.9, trackingNormal: true))
+check("swinging is accepted when overdue", p.wants(t: 5, T: at(1), blur: nil, angularSpeed: 0.9, trackingNormal: true))
+check("not while standing still", !p.wants(t: 60, T: at(0.02), blur: nil, angularSpeed: 0, trackingNormal: true))
+check("storage levels", StorageLevel(freeBytes: 1_000_000_000) == .low && StorageLevel(freeBytes: 1) == .critical && StorageLevel(freeBytes: 9_000_000_000) == .ok)
+check("walking is no pose jump, a correction is", !PoseJump.isJump(at(0), at(0.03), dt: 1 / 60) && PoseJump.isJump(at(0), at(0.3), dt: 1 / 60))
+
+print("what gives way, and when")
+do {
+    var s = StreamPolicy()
+    func at(_ t: Double, _ heat: ProcessInfo.ThermalState = .nominal, free: Int64 = 50_000_000_000, used: Int64 = 0) -> StreamLevel? { s.next(t: t, heat: heat, free: free, used: used)?.0 }
+    check("nothing without a reason", at(0) == nil && at(5, .fair) == nil)
+    check("heat: less depth first, the video after a minute", at(10, .serious) == .lessDepth && at(60, .serious) == nil && at(71, .serious) == .noVideo)
+    check("back only after a calm minute", at(80) == nil && at(130) == nil && at(141) == .full)
+    check("very hot: photos only, at once", at(150, .critical) == .off)
+    s = StreamPolicy()
+    check("a phone that fills up", at(0, free: 3_100_000_000) == nil && at(1, free: 2_900_000_000) == .lessDepth && at(5, free: 2_100_000_000) == .noVideo && at(10, free: 1_400_000_000) == .off)
+    s = StreamPolicy()
+    check("a capture that gets large stops well before the 4 GiB the catalog takes", at(0, used: 2_700_000_000) == nil && at(1, used: 2_900_000_000) == .lessDepth && at(5, used: 3_300_000_000) == .noVideo && at(10, used: 3_600_000_000) == .off)
+}
+
+print("the recorder keeps up, or leaves out")
+do {
+    let fm = FileManager.default, dir = fm.temporaryDirectory.appendingPathComponent("stream-\(UUID().uuidString)")
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: dir) }
+    // As large as the phone's, and all at once: it must neither wait nor pile up pictures.
+    var b: CVPixelBuffer?, d: CVPixelBuffer?
+    CVPixelBufferCreate(nil, 1920, 1440, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &b)
+    CVPixelBufferCreate(nil, 256, 192, kCVPixelFormatType_DepthFloat32, nil, &d)
+    let r = StreamRecorder(dir: dir)
+    var end = "", events: [String] = []
+    r.onEvent = { type, detail, _, _ in if type == "stream_end" { end = detail } else { events.append(type + " " + detail) } }
+    func push(_ t: Double) { r.take(.init(t: t, world: "w", T: matrix_identity_float4x4, K: K, tracking: "normal", exposure: nil, image: b!, depth: d, confidence: nil)) }
+    let t0 = ProcessInfo.processInfo.systemUptime
+    for i in 0..<300 { push(Double(i) / 30) }
+    let took = ProcessInfo.processInfo.systemUptime - t0
+    check("handing over a frame takes no time", took / 300 < 0.0005, String(format: "%.3f ms each", took / 0.3))
+    r.sync()
+    check("it has video", r.hasVideo)
+    // At the pace of the camera: 10 pictures and 10 depth maps a second, each map with a picture.
+    do {
+        let d2 = dir.appendingPathComponent("pace"); try fm.createDirectory(at: d2, withIntermediateDirectories: true)
+        let p = StreamRecorder(dir: d2)
+        for i in 0..<180 { p.take(.init(t: Double(i) / 60, world: "w", T: matrix_identity_float4x4, K: K, tracking: "normal", exposure: nil, image: b!, depth: d, confidence: nil)); Thread.sleep(forTimeInterval: 1.0 / 60) }
+        let over = DispatchSemaphore(value: 0); p.finish { over.signal() }; over.wait()
+        let all = Finalizer.rows(FrameRow.self, d2.appendingPathComponent("frames.jsonl")), film = all.count { $0.video != nil }
+        let maps = all.filter { $0.depth != nil }, alone = maps.count { $0.video == nil }
+        let k = all[0].K!, v = AVURLAsset(url: d2.appendingPathComponent("video/000.mov"))
+        let s = try await v.loadTracks(withMediaType: .video)[0].load(.naturalSize)
+        check("the whole view at 1440x1080, and K to fit", s == CGSize(width: 1440, height: 1080) && all[0].size == [1440, 1080] && abs(k[0][0] - K[0][0] * 0.75) < 0.01 && abs((k[0][2] + 0.5) / 0.75 - 0.5 - K[2][0]) < 0.01 && abs((k[1][2] + 0.5) / 0.75 - 0.5 - K[2][1]) < 0.01, "\(s) \(k)")
+        check("10 pictures and 10 depth maps a second, each with a picture", abs(film - 30) <= 1 && abs(maps.count - 30) <= 1 && alone == 0, "\(film) \(maps.count) \(alone)")
+    }
+    // Then an interruption, heat, and cooling down.
+    r.cut(); push(11); r.sync()
+    let files = { (try? fm.contentsOfDirectory(atPath: dir.appendingPathComponent("video").path).sorted()) ?? [] }
+    check("after an interruption another file", files() == ["000.mov", "001.mov"], "\(files())")
+    r.conditions = { (.critical, .max, 0) }
+    push(20); r.sync(); push(20.5); push(21); r.sync()
+    check("and says when it has none", !r.hasVideo)
+    r.conditions = { (.nominal, .max, 0) }
+    push(26); r.sync(); push(90); r.sync(); push(90.5); r.sync()
+    check("heat stops it and calm brings it back", events.count == 2 && events[0].hasPrefix("stream_level photos only") && events[1].hasPrefix("stream_level everything") && files().count == 3, "\(events)")
+    let gone = DispatchSemaphore(value: 0)
+    r.finish { gone.signal() }
+    gone.wait()
+    let rows = Finalizer.rows(FrameRow.self, dir.appendingPathComponent("frames.jsonl")), film = rows.count { $0.video != nil }
+    check("no row is lost, pictures are, at most 3 wait", rows.count == 307 && film < 303 && end.contains("at most 3 waiting"), end)
+    check("none while it was hot", rows.filter { $0.t > 20.2 && $0.t < 80 }.allSatisfy { $0.video == nil && $0.depth == nil })
+    let again = dir.appendingPathComponent("frames.jsonl/in-a-file")
+    let broken = StreamRecorder(dir: again)
+    var errors = 0
+    broken.onError = { _ in errors += 1 }
+    for i in 0..<300 { broken.take(.init(t: Double(i) / 30, world: "w", T: matrix_identity_float4x4, K: K, tracking: "normal", exposure: nil, image: b!, depth: d, confidence: nil)); if i % 30 == 29 { broken.sync() } }
+    check("a disk that takes nothing is told, once for each part", errors >= 1 && errors <= 3, "\(errors)")
+}
+
+print("writing it again with the app's writer")
+// The generator's mesh, cut into two chunks per world as ARKit would deliver it.
+let ply = try text("mesh.ply"), cut = ply.range(of: Data("end_header\n".utf8))!.upperBound
+let header = String(decoding: ply[..<cut], as: UTF8.self).split(separator: "\n")
+func count(_ e: String) -> Int { Int(header.first { $0.hasPrefix("element \(e)") }!.split(separator: " ")[2])! }
+let body = Data(ply[cut...]), nv = count("vertex"), nf = count("face")
+var V: [SIMD3<Float>] = [], F: [SIMD3<UInt32>] = [], S: [UInt8] = []
+body.withUnsafeBytes { b in
+    func f(_ o: Int) -> Float { b.loadUnaligned(fromByteOffset: o, as: Float.self) }
+    func u(_ o: Int) -> UInt32 { b.loadUnaligned(fromByteOffset: o, as: UInt32.self) }
+    for i in 0..<nv { V.append([f(i * 13), f(i * 13 + 4), f(i * 13 + 8)]) }
+    for i in 0..<nf { let o = nv * 13 + i * 14; F.append([u(o + 1), u(o + 5), u(o + 9)]); S.append(b[o + 13]) }
+}
+let lines = { (n: String) in try text(n).split(separator: 0x0A).map { Data($0) } }
+
+for killed in [false, true] {
+    let id = killed ? "2030-01-01_100000-killed" : "2030-01-01_100000-walk"
+    try? FileManager.default.removeItem(at: out.appendingPathComponent(id))
+    var info = SessionInfo(id: id, mode: "walk", started_utc: "2030-01-01T10:00:00.000Z", device: "synthetic", os: "0", lidar: true)
+    info.clock.started_uptime = 1000
+    let w = try SessionWriter(root: out, info: info)
+    w.onError = { check("writer error: \($0)", false) }
+    for l in try lines("events.jsonl") { w.append(try json.decode(Event.self, from: l), to: "events.jsonl") }
+    for l in try lines("poses.jsonl") { w.append(try json.decode(PathRow.self, from: l), to: "poses.jsonl") }
+    for l in try lines("transcript.jsonl") { w.append(try json.decode(Phrase.self, from: l), to: "transcript.jsonl") }
+    var anchors: [String: [AnchorRow]] = [:]
+    for (s, jpg, depth, conf) in stills {
+        var s = s
+        anchors[s.world, default: []].append(AnchorRow(still: s.id, T: s.photo.T_refined!))
+        s.photo.T_refined = nil
+        w.perform { [s] w in
+            try w.writeNow(jpg, to: s.photo.file); try w.writeNow(depth, to: s.depth!.file); try w.writeNow(conf, to: s.depth!.confidence!)
+            try w.writeNow(json: s, to: "stills/\(s.id).json")
+        }
+    }
+    let film = src.deletingLastPathComponent().appendingPathComponent("stream")
+    // A pin in the middle of it, which tells the same correction as the photos.
+    if let s = stills.map(\.0).first(where: { $0.id == "0003" }), let frames = try JSONSerialization.jsonObject(with: Data(contentsOf: film.appendingPathComponent("frames.json"))) as? [String: Any],
+       let f = (frames["frames"] as? [[String: Any]])?[60], let T = f["T"] as? [[Double]] {
+        let live = simd_float4x4(rows: T.map { SIMD4($0.map(Float.init)) }), fix = simd_float4x4(rows: s.photo.T_refined!.map { SIMD4($0) }) * simd_float4x4(rows: s.photo.T.map { SIMD4($0) }).inverse
+        w.append(Event(t: f["t"] as! Double, type: "pin", world: "w-a", detail: "p0001", T: live.rows), to: "events.jsonl")
+        w.append(Event(t: 40, type: "pin", world: "w-a", detail: "p0002", T: live.rows), to: "events.jsonl")       // ARKit lost this one
+        anchors["w-a"]!.append(AnchorRow(still: "p0001", T: (fix * live).rows))
+    }
+    // The recording of every frame. The killed one is made by another process, which is shot after six seconds.
+    if killed {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+        p.arguments = ["--play", film.path, w.dir.path]
+        try p.run()
+        Thread.sleep(forTimeInterval: 6)
+        kill(p.processIdentifier, SIGKILL)
+        p.waitUntilExit()
+        try Data([0, 0, 0, 8]).write(to: w.dir.appendingPathComponent("video/001.mov"))       // one that had not begun
+    } else {
+        let r = StreamRecorder(dir: w.dir), gone = DispatchSemaphore(value: 0)
+        r.onEvent = { type, detail, t, world in print("       \(type): \(detail)"); w.append(Event(t: t, type: type, world: world, detail: detail), to: "events.jsonl") }
+        r.onError = { check("recorder error: \($0)", false) }
+        try play(film, to: r, speed: 2)
+        r.finish { gone.signal() }
+        gone.wait()
+    }
+    let half = nf / 2
+    for (n, r) in [0..<half, half..<nf].enumerated() {
+        let chunk = MeshChunk(vertices: V, faces: Array(F[r]), classes: Array(S[r]))
+        w.perform { try $0.writeNow(chunk.data, to: "work/mesh-w-a/\(n).chunk") }
+    }
+    let planes = try json.decode([PlaneRow].self, from: text("planes.json"))
+    w.perform { w in
+        try w.writeNow(json: planes, to: "work/planes-w-a.json")
+        for (world, rows) in anchors { try w.writeNow(json: rows, to: "work/anchors-\(world).json") }
+    }
+    // Ten seconds of tone, a gap, five more: two files that must come out as one with a map of the times.
+    for (t0, secs) in [(1.0, 10), (30.0, 5)] {
+        for s in 0..<(secs * 10) {
+            let tone = (0..<4800).map { Int16(8000 * sin(Double($0 + s * 4800) * 440 * 2 * .pi / 48000)) }
+            w.audio(tone, t: t0 + Double(s) / 10, newSegment: s == 0)
+        }
+    }
+    let dir = out.appendingPathComponent(id)
+    if killed {
+        w.sync()
+        let h = try FileHandle(forWritingTo: dir.appendingPathComponent("events.jsonl"))
+        try h.seekToEnd(); try h.write(contentsOf: Data("{\"t\": 75.1, \"type\": \"pre".utf8)); try h.close()
+        check("a killed session is seen as unfinished", Finalizer.isPending(dir))
+        // Left as the kill left it, for trying the app's own recovery in the simulator.
+        let raw = out.appendingPathComponent("unfinished")
+        try FileManager.default.createDirectory(at: raw, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: dir, to: raw.appendingPathComponent(id))
+        try Finalizer.run(dir)
+    } else {
+        w.finish(endedAt: 75, world: "w-b") {}
+        w.sync()
+    }
+    check("finalized", !Finalizer.isPending(dir))
+    check("its video is there, and no scraps", (try? FileManager.default.contentsOfDirectory(atPath: dir.appendingPathComponent("video").path)) == ["000.mov"])
+    let pins = try json.decode([PinRow].self, from: Data(contentsOf: dir.appendingPathComponent("pins.json")))
+    check("pins are kept with their correction", pins.map(\.id) == ["p0001", "p0002"] && pins[0].T_refined != nil && pins[0].T_refined! != pins[0].T && pins[1].T_refined == nil)
+    let done = try json.decode(SessionInfo.self, from: Data(contentsOf: dir.appendingPathComponent("session.json")))
+    check("end is known", done.ended_cleanly == !killed && abs((done.ended_t ?? 0) - 75) < 5.2, "\(done.ended_t ?? -1) \(done.ended_utc ?? "")")
+    let seg = done.audio?.segments ?? []
+    check("audio joined", seg.count == 2 && abs(seg[0].duration_s - 10) < 0.01 && seg[1].t == 30 && abs(seg[1].at_s - 10) < 0.01)
+    try Finalizer.run(dir)                                          // a second run changes nothing
+    let zip = try Zip.export(dir, into: out)
+    check("zipped", FileManager.default.fileExists(atPath: zip.path), zip.lastPathComponent)
+    let bytes = try Data(contentsOf: zip)
+    var back = Data()
+    try Zip.check(zip, of: dir) { back.append($0) }
+    check("read back, every byte once", back == bytes)
+    func bad(_ d: Data) -> Bool {
+        let u = out.appendingPathComponent("bad.zip")
+        try! d.write(to: u)
+        defer { try? FileManager.default.removeItem(at: u) }
+        do { try Zip.check(u, of: dir); return false } catch { return error is Zip.Broken }
+    }
+    check("cut anywhere is seen", (0..<40).allSatisfy { bad(bytes.prefix(bytes.count * $0 / 40)) } && bad(bytes.dropLast()) && bad(bytes + Data([0])))
+    var rng = SystemRandomNumberGenerator(), missed = 0
+    for n in 0..<400 {
+        var d = bytes
+        let at = n < 200 ? Int.random(in: 0..<d.count, using: &rng) : d.count - Int.random(in: 1...2000, using: &rng)
+        d[at] ^= 1 << UInt8.random(in: 0..<8, using: &rng)
+        if !bad(d) { missed += 1 }
+    }
+    check("and any single wrong bit", missed == 0, "\(missed) of 400 passed")
+    let extra = dir.appendingPathComponent("stills/extra.jpg")
+    try Data([1]).write(to: extra)
+    check("a file of the session that is not in it is seen", bad(bytes))
+    try FileManager.default.removeItem(at: extra)
+    try FileManager.default.removeItem(at: dir)
+}
+print(failures == 0 ? "all ok" : "FAILED \(failures)")
+exit(failures == 0 ? 0 : 1)
