@@ -4,7 +4,8 @@ setting() {     # NAME: the last value that App.xcconfig and then Local.xcconfig
   [ -n "$v" ] || v=$(cat Config/App.xcconfig Config/Local.xcconfig 2>/dev/null | sed -nE "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\1/p" | tail -1)
   echo "$v"
 }
-BUNDLE=$(setting APP_BUNDLE_ID)
+BUNDLE=$(setting APP_BUNDLE_ID)           # the app from TestFlight
+DEV=$BUNDLE.dev                           # the one that phone.sh and fakes.sh build
 SKILL=$(setting HOUSE_CAPTURE); SKILL=${SKILL:-../../.claude/skills/house-capture}
 [[ $SKILL = /* ]] || SKILL=$PWD/$SKILL
 READER="$SKILL/scripts/capture"

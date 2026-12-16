@@ -44,12 +44,10 @@
 			baseConfigurationReference = A00000000000000000000004;
 			name = Debug;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Room Capture";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 			};
 		};
@@ -75,12 +73,10 @@
 			baseConfigurationReference = A00000000000000000000004;
 			name = Release;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Room Capture";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 			};
 		};

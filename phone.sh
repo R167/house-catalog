@@ -1,10 +1,10 @@
 #!/bin/bash
-# Build, sign, install on the iPhone; with "test", also have the app take one photo, then copy it here and read it.
+# Build, sign and install Room Capture Dev on the iPhone, beside the app from TestFlight; with "test", also have the app take one photo, then copy it here and read it.
 set -uo pipefail
 cd "$(dirname "$0")"; . ./settings.sh
 need APP_BUNDLE_ID APP_TEAM_ID LOGIN_HOST CATALOG_HOST PHONE_ID
 mkdir -p build
-U=$(setting PHONE_ID) B=$BUNDLE A=build/device/Build/Products/Debug-iphoneos/RoomCapture.app
+U=$(setting PHONE_ID) B=$DEV A=build/device/Build/Products/Debug-iphoneos/RoomCapture.app
 xcodebuild -project RoomCapture.xcodeproj -scheme RoomCapture -configuration Debug -destination "id=$U" -derivedDataPath build/device \
   -allowProvisioningUpdates CURRENT_PROJECT_VERSION="$BUILD" build > build/device.log 2>&1 || { grep -E 'error:' build/device.log; exit 1; }
 xcrun devicectl device install app --device $U "$A" > build/install.log 2>&1 || { cat build/install.log; exit 1; }

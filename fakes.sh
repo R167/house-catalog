@@ -6,7 +6,7 @@
 # Make things go wrong while it runs, see fakes/main.go: curl 'http://127.0.0.1:18480/set?speed=2000000&lose=30000000'
 set -euo pipefail
 cd "$(dirname "$0")"; . ./settings.sh
-N=roomcapture-fakes${PHONE:+-${PHONE// /-}} B=$BUNDLE
+N=roomcapture-fakes${PHONE:+-${PHONE// /-}} B=$DEV
 U=$(xcrun simctl list devices available -j | /usr/bin/python3 -c "import json,sys; print(next((d['udid'] for v in json.load(sys.stdin)['devices'].values() for d in v if d['name']=='$N'),''))")
 [ -n "$U" ] || U=$(xcrun simctl create $N "${PHONE:-iPhone 17 Pro}")
 xcrun simctl bootstatus "$U" -b > /dev/null

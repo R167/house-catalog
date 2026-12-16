@@ -18,7 +18,19 @@ VARIANTS = {  # left wall, right wall, floor, mark
 }
 
 
-def svg(left, right, floor, mark):
+# Room Capture Dev, the app that phone.sh installs: blue walls and a word, so that nobody opens the wrong one.
+DEV = {
+    "light": ("#1d7f9c", "#3fb4d1", "#3a5468", "#ffffff"),
+    "dark": ("#123a4a", "#1c5a70", "#557086", "#7fdcf5"),
+    "tinted": VARIANTS["tinted"],
+}
+
+
+def svg(left, right, floor, mark, word=""):
+    if word:
+        word = f'''
+  <rect y="744" width="1024" height="280" fill="#101820"/>
+  <text x="512" y="958" text-anchor="middle" font-family="Helvetica" font-weight="bold" font-size="220" letter-spacing="24" fill="#ffffff">{word}</text>'''
     return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
   <rect width="1024" height="1024" fill="{floor}"/>
   <path d="M0 0H320V690L0 850Z" fill="{left}"/>
@@ -27,7 +39,7 @@ def svg(left, right, floor, mark):
   <g transform="matrix(0.92 0.368 0 1 650 455)">
     <circle r="202" fill="none" stroke="{mark}" stroke-width="84"/>
     <circle r="78" fill="{mark}"/>
-  </g>
+  </g>{word}
 </svg>
 """
 
@@ -37,12 +49,18 @@ def run(*a):
 
 
 def main():
+    draw(SET, VARIANTS)
+    draw(SET.with_name("AppIconDev.appiconset"), DEV, "DEV", "dev-")
+    preview()
+
+
+def draw(SET, variants, word="", prefix=""):
     SET.mkdir(parents=True, exist_ok=True)
     images = []
-    for name, colors in VARIANTS.items():
-        (HERE / f"{name}.svg").write_text(svg(*colors))
+    for name, colors in variants.items():
+        (HERE / f"{prefix}{name}.svg").write_text(svg(*colors, word))
         with tempfile.TemporaryDirectory() as tmp:
-            run("rsvg-convert", "-w", 1024, HERE / f"{name}.svg", "-o", f"{tmp}/i.png")
+            run("rsvg-convert", "-w", 1024, HERE / f"{prefix}{name}.svg", "-o", f"{tmp}/i.png")
             run("magick", f"{tmp}/i.png", "-alpha", "off", "-strip", f"PNG24:{SET / f'{name}.png'}")
         image = {"filename": f"{name}.png", "idiom": "universal", "platform": "ios", "size": "1024x1024"}
         if name != "light":
@@ -51,7 +69,6 @@ def main():
     info = {"author": "xcode", "version": 1}
     (SET / "Contents.json").write_text(json.dumps({"images": images, "info": info}, indent=2) + "\n")
     (SET.parent / "Contents.json").write_text(json.dumps({"info": info}, indent=2) + "\n")
-    preview()
 
 
 def preview():
