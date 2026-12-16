@@ -16,9 +16,10 @@ echo "== checks"; ./check.sh > build/check.log 2>&1 || { tail -20 build/check.lo
 
 echo "== archive of $VERSION ($BUILD)"
 rm -rf "$OUT"; mkdir -p "$OUT"
-# Signed for development here. The upload signs it again, for the store.
+# Signed for development here. The upload signs it again, for the store. Only then may Xcode renew or make profiles at Apple.
+MAY=(-allowProvisioningUpdates); [ "${1:-}" = --dry-run ] && MAY=()
 xcodebuild archive -project RoomCapture.xcodeproj -scheme RoomCapture -configuration Release -destination generic/platform=iOS \
-  -derivedDataPath build/release -archivePath "$OUT/RoomCapture.xcarchive" CURRENT_PROJECT_VERSION="$BUILD" > "$OUT/archive.log" 2>&1 || { grep error: "$OUT/archive.log"; exit 1; }
+  -derivedDataPath build/release -archivePath "$OUT/RoomCapture.xcarchive" ${MAY[@]+"${MAY[@]}"} CURRENT_PROJECT_VERSION="$BUILD" > "$OUT/archive.log" 2>&1 || { grep error: "$OUT/archive.log"; exit 1; }
 grep -E '(warning|note): ' "$OUT/archive.log" | grep -v appintentsmetadataprocessor | sort -u || true
 
 echo "== what is in it"
@@ -26,6 +27,7 @@ APP="$OUT/RoomCapture.xcarchive/Products/Applications/RoomCapture.app" BAD=0
 bad() { echo "  NOT RIGHT: $1"; BAD=1; }
 is() { local v; v=$(plutil -extract "$1" raw "$APP/Info.plist" 2>/dev/null || true); [ "$v" = "$2" ] && echo "  $1: $v" || bad "$1 is '$v', not '$2'"; }
 is CFBundleIdentifier "$BUNDLE"
+is CFBundleDisplayName "Room Capture"
 is CFBundleShortVersionString "$VERSION"
 is CFBundleVersion "$BUILD"
 is LoginAddress "https://$(setting LOGIN_HOST)"
@@ -38,6 +40,29 @@ codesign --verify --strict "$APP" || bad "the signature"
 # Test hooks read the environment or the command line, or name the stand-ins. Short texts do not show up in the program, these do.
 nm -u "$APP/RoomCapture" > "$OUT/uses.txt"; strings -a "$APP/RoomCapture" > "$OUT/strings.txt"
 if grep -q 'CommandLine' "$OUT/uses.txt" || grep -qE '^environment$|localhost|18443|18480' "$OUT/strings.txt"; then bad "there are test hooks in it"; else echo "  no test hooks"; fi
+for i in RoomCapture/Assets.xcassets/AppIcon.appiconset/*.png; do sips -g hasAlpha -g pixelWidth "$i" | tr -d '\n' | grep -q 'hasAlpha: no.*pixelWidth: 1024' || bad "$i has to be 1024 px, without transparency"; done
+# The app names two private addresses, the login page and the catalog: it could not send without them. No other, and nothing of this Mac or phone.
+/usr/bin/python3 - "$APP" "$(setting LOGIN_HOST)" "$(setting CATALOG_HOST)" "$HOME" "$(setting PHONE_ID)" <<'P' || BAD=1
+import os, re, sys
+app, *allowed = sys.argv[1:4]
+mine = [x.encode() for x in sys.argv[4:] if x]
+# The login page answers to the app itself on the phone; the other two are in files that Xcode writes, and in a host that stands for "not set".
+allowed += ["127.0.0.1", "www.apple.com", "not-set.invalid"]
+ours = b".".join(re.escape(x.encode()) for x in allowed[0].split(".")[-2:])
+bad = []
+for d, _, files in os.walk(app):
+    for f in files:
+        if f == "embedded.mobileprovision" or f.endswith(".md"):        # the upload puts the store's profile in its place
+            if f.endswith(".md"): bad.append(f"the document {f}")
+            continue
+        data = open(os.path.join(d, f), "rb").read()
+        hosts = set(re.findall(rb"https?://([A-Za-z0-9.-]+)", data)) | set(re.findall(rb"[A-Za-z0-9.-]*\." + ours + rb"\b", data))
+        bad += [f"the address {h.decode()} in {f}" for h in sorted(hosts) if h.decode() not in allowed]
+        bad += [f"this Mac's folder or the phone's identifier in {f}" for m in mine if m in data]
+for b in bad: print("  NOT RIGHT:", b)
+if bad: sys.exit(1)
+print("  no address but", allowed[0], "and", allowed[1])
+P
 [ $BAD = 0 ] || exit 1
 [ "${1:-}" = --dry-run ] && { echo "ready; nothing was sent. The archive is $OUT/RoomCapture.xcarchive"; exit 0; }
 
@@ -54,7 +79,8 @@ cat > "$OUT/options.plist" <<P
 	<key>uploadSymbols</key><true/>
 </dict></plist>
 P
-xcodebuild -exportArchive -archivePath "$OUT/RoomCapture.xcarchive" -exportOptionsPlist "$OUT/options.plist" -exportPath "$OUT/export" -allowProvisioningUpdates > "$OUT/upload.log" 2>&1 \
+# The system's own tools only: Xcode packs with rsync, and with Homebrew's it fails with "Copy failed".
+PATH=/usr/bin:/bin:/usr/sbin:/sbin xcodebuild -exportArchive -archivePath "$OUT/RoomCapture.xcarchive" -exportOptionsPlist "$OUT/options.plist" -exportPath "$OUT/export" -allowProvisioningUpdates > "$OUT/upload.log" 2>&1 \
   || { grep -iE 'error' "$OUT/upload.log"; echo "not uploaded; all of it is in $OUT/upload.log"; exit 1; }
 git tag -a "$TAG" -m "TestFlight: $VERSION ($BUILD)"
 echo "uploaded and tagged $TAG. App Store Connect works on it for some minutes before testers can have it."

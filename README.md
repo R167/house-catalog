@@ -33,7 +33,9 @@ A simulator has no LiDAR, so recording itself is only tested on a phone.
 
     ./phone.sh          # build, sign, install over the cable or Wi-Fi
     ./phone.sh test     # also let the app take one photo, copy it here and read it
-    ./pull.sh           # copy every capture off the phone
+    ./pull.sh dev       # copy every capture off the phone; without "dev", those of the app from TestFlight
+
+This installs **Room Capture Dev**, with a blue icon and the bundle ID `<yours>.dev`. It sits beside the app from TestFlight and shares nothing with it: it has its own captures, and you sign in to it once more. iOS may refuse `pull.sh` the files of the app from TestFlight. Its captures are in the catalog once sent, and in the Files app.
 
 `pull.sh` puts captures in `captures/`, or where `CAPTURES` says. They are pictures of the inside of a house: git ignores them.
 
@@ -46,7 +48,9 @@ It publishes what git has, so commit first. The upload uses the account that is 
 
 A Release build has none of what only serves tests: `--photo-test`, the stand-ins' addresses, the switches that the simulator tests use. They are inside `#if DEBUG`, and `publish.sh` refuses a build that still has any.
 
-**Before the first TestFlight build goes over one that `phone.sh` installed, run `./pull.sh`.** Both have the same bundle ID and team, so iOS treats the second as an update, which normally keeps the captures and the sign-in. Apple promises this nowhere, and some people report losing data. Never delete the app to make room for the other one: that deletes the captures.
+A new build is an update: the captures and the sign-in stay. Deleting the app deletes the captures that are only on the phone; those that were sent are in the catalog.
+
+The build names the login page and the catalog, as it cannot send without them. `publish.sh` refuses any other address, and anything of this Mac or phone.
 
 What TestFlight sets:
 
@@ -72,4 +76,4 @@ What TestFlight sets:
 | `fakes/` | Stand-ins for the login page and the catalog, in Go. |
 | `reader/` | The invented room that `check.sh` uses, and what the reader must find in it. |
 | `mactools/` | `main.swift` writes a transcript on the Mac with the app's own transcriber; `walk.py` says how well a walk was recorded. |
-| `icon/` | `make.py` draws the icon. |
+| `icon/` | `make.py` draws both icons. |
