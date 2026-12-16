@@ -25,7 +25,7 @@ The checks need the skill `house-capture`. They look for it in `../../.claude/sk
 |---|---|
 | `./check.sh` | All that can be checked without a phone or simulator: the app's core against an invented room, the reader of the captures, and signing in and sending against stand-ins on this Mac. A few minutes. |
 | `./fakes.sh` | The app in a simulator, with invented captures and the stand-ins. Ctrl-C ends it. |
-| `./fakes.sh test` | The same, driven by the tests in `uitest/`. Screenshots are in `build/shots/send`. About half an hour. `./fakes.sh test testDelete` runs one. |
+| `./fakes.sh test` | The same, driven by the tests in `uitest/`. Screenshots are in `build/shots/send`. About twenty minutes. `./fakes.sh test testDelete` runs one. |
 
 A simulator has no LiDAR, so recording itself is only tested on a phone.
 
