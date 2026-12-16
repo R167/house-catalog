@@ -1,0 +1,11 @@
+// What the app is built with. The real values are in Local.xcconfig beside this file, which git ignores; make it from Local.xcconfig.example.
+// phone.sh and publish.sh refuse to build with the invented addresses below.
+APP_BUNDLE_ID = com.example.roomcapture
+APP_TEAM_ID =
+LOGIN_HOST = login.example.com
+CATALOG_HOST = catalog.example.com
+
+#include? "Local.xcconfig"
+
+PRODUCT_BUNDLE_IDENTIFIER = $(APP_BUNDLE_ID)
+DEVELOPMENT_TEAM = $(APP_TEAM_ID)
