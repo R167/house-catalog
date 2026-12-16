@@ -37,6 +37,31 @@ A simulator has no LiDAR, so recording itself is only tested on a phone.
 
 `pull.sh` puts captures in `captures/`, or where `CAPTURES` says. They are pictures of the inside of a house: git ignores them.
 
+## Publish through TestFlight
+
+    ./publish.sh --dry-run      # checks, builds and inspects; nothing leaves the Mac
+    ./publish.sh                # the same, then uploads and tags the commit
+
+It publishes what git has, so commit first. The upload uses the account that is signed in to Xcode. The app needs a record in App Store Connect before the first one. The version is `MARKETING_VERSION` in `Config/App.xcconfig`. The build number is the number of commits, because TestFlight takes each number once.
+
+A Release build has none of what only serves tests: `--photo-test`, the stand-ins' addresses, the switches that the simulator tests use. They are inside `#if DEBUG`, and `publish.sh` refuses a build that still has any.
+
+**Before the first TestFlight build goes over one that `phone.sh` installed, run `./pull.sh`.** Both have the same bundle ID and team, so iOS treats the second as an update, which normally keeps the captures and the sign-in. Apple promises this nowhere, and some people report losing data. Never delete the app to make room for the other one: that deletes the captures.
+
+What TestFlight sets:
+
+- A build ends 90 days after its upload. The captures stay on the phone, and the next build opens them.
+- Up to 100 internal testers. They are people with a role in the App Store Connect account, and get a build without a review.
+- Up to 10,000 outside testers, by invitation or a public link. Apple reviews the first build for them.
+
+### Encryption
+
+`Info.plist` says `ITSAppUsesNonExemptEncryption` = `NO`. The app makes https connections with the system's URLSession, hashes with the system's CryptoKit, and keeps its sign-in in the system's Keychain. It has no encryption of its own. Apple asks for no documents when an app's encryption is "limited to that within the Apple operating system". With another kind, this answer has to change.
+
+### Privacy
+
+`RoomCapture/PrivacyInfo.xcprivacy` lists what leaves the phone when somebody taps Send: photos and video, sound, the scan of the room, what was said and named, and the account's email address. The catalog keeps all of it, so Apple counts it as collected. It also lists the two system features that need a reason: the app's own settings, and the free space. A new kind of data, or a new use of such a feature, has to be added there.
+
 ## What is where
 
 | | |
