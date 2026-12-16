@@ -1,0 +1,578 @@
+// The AR session and the recording state. Main thread only; slow work goes to the session's writer queue.
+import ARKit
+import SwiftUI
+import UIKit
+
+/// The screen stays on while anything here needs it. One switch for both: a send that ends during a walk must not let the phone lock itself.
+@MainActor enum Awake {
+    private static var reasons: Set<String> = []
+    static func keep(_ reason: String, _ on: Bool) {
+        if on { reasons.insert(reason) } else { reasons.remove(reason) }
+        again()
+    }
+    /// Also said again when the app comes back to the front.
+    static func again() { UIApplication.shared.isIdleTimerDisabled = !reasons.isEmpty }
+}
+
+final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Sendable {
+    enum Mode: Equatable { case idle, photo, walk }
+
+    @Published var mode = Mode.idle
+    @Published var tracking = Tracking(state: "unavailable", reason: "initializing")
+    @Published var storage = StorageLevel.ok
+    @Published var distance: Float?
+    @Published var marks = 0
+    @Published var stills = 0
+    @Published var startedAt: Date?
+    @Published var said = ""
+    @Published var notice = ""
+    @Published var problem: String?                 // stays until the next start
+    @Published var speech = "starting"              // "ready" or why not
+    @Published var finishing: Set<String> = []      // sessions still being wrapped up
+    /// Told before a walk begins, and once it is saved: nothing else may take the disk, the memory or the radio then.
+    @MainActor var walking: ((Bool) -> Void)?
+
+    /// A page covers the camera: info, files, or anything opened from them.
+    @MainActor var pageOpen = false { didSet { settleCamera() } }
+    @Published private(set) var cameraOn = false
+    private var camera = CameraSwitch()
+    #if targetEnvironment(simulator)
+    @Published private(set) var cameraLog = "camera:"       // every start and stop, for uitest/
+    #endif
+
+    let session = ARSession()
+    static let supported = ARWorldTrackingConfiguration.isSupported
+        && ARWorldTrackingConfiguration.supportsSceneReconstruction(.meshWithClassification)
+        && ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth)
+    static let root = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("sessions")
+
+    /// Names one world frame. Every pose in it is comparable; poses in different worlds are not.
+    private var world = "w-none"
+    private var worldReason = ""
+    private var worldSince = 0.0                    // uptime
+    private var worldBefore = "w-none"
+    private var relocalizeBy: Double?
+
+    private var writer: SessionWriter?
+    private var t0 = 0.0                            // uptime at t = 0
+    private var audio: AudioRecorder?
+    private var stream: StreamRecorder?             // walks only
+    private var locale: Locale?
+    private var policy = ContextPolicy(), pins = PinPolicy(), nextPin = 1
+    private var nextID = 1
+    private var photoDeadline: Double?
+
+    /// A still that was asked for. It knows its own session, so one pressed just before Stop is still saved.
+    private struct Pending { var id: String; var kind: String; var frame: ARFrame?; var press: Press?; var writer: SessionWriter; var t0: Double }
+    private var pending: [Pending] = []
+    private var capturing: UUID?
+    private var dirty: Set<UUID> = []               // mesh chunks changed since the last save
+    private var lastFrame: (t: Double, T: simd_float4x4)?
+    private var speed: (linear: Float, angular: Float) = (0, 0)
+    private var lastPath = 0.0, lastFlush = 0.0, lastStorage = 0.0, lastDistance = 0.0
+    private let press = UIImpactFeedbackGenerator(style: .heavy), result = UINotificationFeedbackGenerator()
+
+    // MARK: start up
+
+    private var started = false
+    private var plainFormat = false                 // set after a failure: the large format may not go with depth on every phone
+
+    @MainActor func start() {
+        guard !started else { return }
+        started = true
+        try? FileManager.default.createDirectory(at: Self.root, withIntermediateDirectories: true)
+        checkStorage()
+        recoverUnfinished()
+        try? FileManager.default.removeItem(at: SessionsView.exports)
+        Task { @MainActor in
+            #if !targetEnvironment(simulator)
+            _ = await AudioRecorder.requestPermission()
+            #endif
+            guard let l = await Transcriber.bestLocale() else { speech = "not available on this phone"; return }
+            do { try await Transcriber.prepare(l); locale = l; speech = "ready" } catch { speech = error.localizedDescription }
+        }
+        camera.ready = true
+        guard Self.supported else { problem = "This needs an iPhone Pro with LiDAR."; settleCamera(); return }
+        session.delegate = self
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.flush() }
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in MainActor.assumeIsolated { Awake.again() } }
+        settleCamera()
+        // A check from the Mac: take one photo without anyone touching the phone.
+        if CommandLine.arguments.contains("--photo-test") { DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.takePhoto() } }
+    }
+
+    /// The only place that starts or pauses the camera. Called whenever something CameraSwitch looks at has changed.
+    private func settleCamera() {
+        camera.pageOpen = MainActor.assumeIsolated { pageOpen }
+        camera.recording = mode != .idle
+        camera.stillsWaiting = capturing != nil || !pending.isEmpty
+        guard let step = camera.settle() else { return }
+        cameraOn = camera.isOn
+        MainActor.assumeIsolated { Awake.keep("camera", cameraOn) }      // between photos too, not only during a walk
+        #if targetEnvironment(simulator)
+        cameraLog += step == .start ? " on" : " off"
+        #endif
+        guard Self.supported else { return }
+        if step == .stop { session.pause() }
+        // The phone has moved by the time the page closes, so the old frame of reference is not waited for: that could take long, and fail.
+        else if world == "w-none" { run(reset: false); beginWorld("app_start") } else { newWorld("camera_paused") }
+        (tracking, distance, speed) = (Tracking(state: "limited", reason: "initializing"), nil, (0, 0))
+    }
+
+    /// The latest frame, unless it is from before the current world began.
+    private var currentFrame: ARFrame? { session.currentFrame.flatMap { $0.timestamp >= worldSince ? $0 : nil } }
+
+    private func run(reset: Bool) {
+        let c = ARWorldTrackingConfiguration()
+        c.worldAlignment = .gravity
+        c.planeDetection = [.horizontal, .vertical]
+        c.sceneReconstruction = .meshWithClassification
+        c.frameSemantics = .sceneDepth
+        // A 4:3 format that also serves the large stills; depth is aligned to the same field of view.
+        if !plainFormat, let f = ARWorldTrackingConfiguration.recommendedVideoFormatForHighResolutionFrameCapturing { c.videoFormat = f }
+        session.run(c, options: reset ? [.resetTracking, .removeExistingAnchors, .resetSceneReconstruction] : [])
+    }
+
+    private func now() -> Double { CACurrentMediaTime() - t0 }
+
+    // MARK: buttons
+
+    /// The big button: a photo when idle, Capture while walking.
+    @MainActor func bigButton() { mode == .idle ? takePhoto() : mode == .walk ? mark() : () }
+
+    func takePhoto() {
+        guard mode == .idle, camera.isOn, begin("photo") else { return }
+        press.impactOccurred()
+        mode = .photo
+        photoDeadline = CACurrentMediaTime() + 3       // give tracking a moment to settle, then take it anyway
+        notice = "Hold still"
+    }
+
+    @MainActor func startWalk() {
+        guard mode == .idle, camera.isOn else { return }
+        walking?(true)
+        guard begin("walk") else { walking?(false); return }
+        press.impactOccurred()
+        mode = .walk
+        Awake.keep("walk", true)
+        startStream()
+        startAudio()
+    }
+
+    func mark() {
+        press.impactOccurred(intensity: 1)
+        guard let frame = currentFrame, writer != nil else { result.notificationOccurred(.error); return }
+        marks += 1
+        request("mark", frame)
+    }
+
+    @MainActor func stopWalk() {
+        guard mode == .walk else { return }
+        press.impactOccurred()
+        Awake.keep("walk", false)
+        mode = .idle
+        audio?.stop()
+        end()
+    }
+
+    // MARK: session life
+
+    private func begin(_ kind: String) -> Bool {
+        checkStorage()
+        guard Self.supported, storage != .critical else { result.notificationOccurred(.error); return false }
+        let date = Date(), f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd_HHmmss"
+        var id = "\(f.string(from: date))-\(kind)", n = 2
+        while FileManager.default.fileExists(atPath: Self.root.appendingPathComponent(id).path) { id = "\(f.string(from: date))-\(kind)-\(n)"; n += 1 }
+        var info = SessionInfo(id: id, mode: kind, started_utc: ISO8601DateFormatter.stamp(date), device: Self.model,
+                               os: UIDevice.current.systemVersion, lidar: true, locale: locale?.identifier)
+        t0 = CACurrentMediaTime()
+        info.clock.started_uptime = t0
+        info.video_format = session.configuration.map { "\(Int($0.videoFormat.imageResolution.width))x\(Int($0.videoFormat.imageResolution.height))@\($0.videoFormat.framesPerSecond)" }
+        do {
+            let w = try SessionWriter(root: Self.root, info: info)
+            w.onError = { [weak self] m in DispatchQueue.main.async { self?.problem = "Not saved: \(m)" } }
+            writer = w
+        } catch { problem = "Cannot save: \(error.localizedDescription)"; result.notificationOccurred(.error); return false }
+        (marks, stills, nextID, said, problem, startedAt) = (0, 0, 1, "", nil, date)
+        (policy, pins, nextPin) = (ContextPolicy(), PinPolicy(), 1)
+        (lastPath, lastFlush, lastFrame) = (0, CACurrentMediaTime(), nil)
+        dirty = Set(currentFrame?.anchors.compactMap { ($0 as? ARMeshAnchor)?.identifier } ?? [])
+        log("world_begin", worldReason)
+        log("tracking", [tracking.state, tracking.reason].compactMap { $0 }.joined(separator: " "))
+        return true
+    }
+
+    /// Waits for pictures still on their way, saves the surroundings, then puts the files in their final layout.
+    private func end() {
+        defer { settleCamera() }                    // after the last flush, which needs the camera's frame
+        guard let w = writer else { return }
+        let id = w.dir.lastPathComponent, t = now(), world = world, talk = transcriber, film = stream
+        flush()
+        finishing.insert(id)
+        writer = nil; transcriber = nil; audio = nil; stream = nil; startedAt = nil
+        Task { @MainActor in
+            if let film { await withCheckedContinuation { c in film.finish { c.resume() } } }
+            await talk?.finish(limit: 20)
+            for _ in 0..<100 where self.late[id, default: 0] > 0 { try? await Task.sleep(for: .milliseconds(100)) }
+            w.finish(endedAt: t, world: world) { DispatchQueue.main.async { self.finishing.remove(id); if self.mode != .walk, !self.finishing.contains(where: { $0.contains("-walk") }) { self.walking?(false) } } }
+        }
+    }
+
+    /// Sessions cut short by a kill or crash, including any left by an older run.
+    private func recoverUnfinished() {
+        let found = Self.sessions().filter(Finalizer.isPending)
+        finishing.formUnion(found.map(\.lastPathComponent))
+        DispatchQueue.global(qos: .utility).async {
+            for dir in found {
+                let error = Result { try Finalizer.run(dir) }
+                DispatchQueue.main.async {
+                    self.finishing.remove(dir.lastPathComponent)
+                    if case .failure(let e) = error { self.problem = "\(dir.lastPathComponent): \(e.localizedDescription)" }
+                }
+            }
+        }
+    }
+
+    static func sessions() -> [URL] {
+        let all = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        return all.filter { FileManager.default.fileExists(atPath: $0.appendingPathComponent("session.json").path) }
+            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+    }
+
+    private func log(_ type: String, _ detail: String? = nil, still: String? = nil, T: simd_float4x4? = nil, before: simd_float4x4? = nil, hit: Hit? = nil, utc: Bool = false) {
+        writer?.append(Event(t: now(), type: type, world: world, detail: detail, still: still, T: T?.rows, T_before: before?.rows, hit: hit,
+                             utc: utc ? ISO8601DateFormatter.stamp(Date()) : nil), to: "events.jsonl")
+    }
+
+    // MARK: video and depth
+
+    private func startStream() {
+        guard let w = writer else { return }
+        let s = StreamRecorder(dir: w.dir)
+        s.onEvent = { type, detail, t, world in w.append(Event(t: t, type: type, world: world, detail: detail), to: "events.jsonl") }
+        s.onError = { [weak self] m in DispatchQueue.main.async { self?.problem = "Photos and sound are kept, but not all of the video and depth: \(m)" } }
+        stream = s
+    }
+
+    // MARK: audio and speech
+
+    private var transcriber: Transcriber?
+
+    private func startAudio() {
+        guard let w = writer else { return }
+        let a = AudioRecorder(), start = t0
+        let feed = SpeechFeed()
+        a.onSamples = { samples, uptime, fresh in
+            w.audio(samples, t: uptime - start, newSegment: fresh)
+            feed.add(samples, uptime - start)
+        }
+        a.onEvent = { [weak self] type, detail in self?.log(type, detail) }
+        do { try a.start(); audio = a } catch {
+            problem = "No sound is being recorded: \(error.localizedDescription)"
+            log("audio_failed", error.localizedDescription)
+            return
+        }
+        guard let locale else { log("transcript_unavailable", speech); return }
+        Task { @MainActor in
+            do {
+                let t = try await Transcriber(locale: locale)
+                try await t.start { p in
+                    w.append(p, to: "transcript.jsonl")
+                    DispatchQueue.main.async { if self.writer === w { self.said = p.text } }
+                }
+                feed.connect(t)
+                if self.writer === w { self.transcriber = t } else { await t.finish(limit: 20) }
+            } catch { self.log("transcript_unavailable", error.localizedDescription); self.speech = error.localizedDescription }
+        }
+    }
+
+    // MARK: stills
+
+    private var late: [String: Int] = [:]           // stills requested but not yet handed to the writer, per session
+
+    private func request(_ kind: String, _ frame: ARFrame) {
+        guard let w = writer else { return }
+        let id = String(format: "%04d", nextID)
+        nextID += 1
+        var p = Pending(id: id, kind: kind, frame: pending.count < 3 ? frame : nil, writer: w, t0: t0)
+        if kind != "context" {
+            // On disk before the photo is: even a kill in the next instant keeps where and when the button was pressed.
+            let hits = session.centerHits(frame) + depthHit(frame)
+            let hit = hits.first { $0.source == "depth" } ?? hits.first
+            p.press = Press(t: frame.timestamp - t0, T: frame.camera.transform.rows, hit: hit)
+            log("press", still: id, T: frame.camera.transform, hit: hit)
+        }
+        policy.saved(t: frame.timestamp, T: frame.camera.transform)
+        pins.marked(t: frame.timestamp, T: frame.camera.transform)      // a photo is one
+        pending.append(p)
+        late[w.dir.lastPathComponent, default: 0] += 1
+        pump()
+    }
+
+    /// ARKit takes one large photo at a time and refuses a second, so they queue here.
+    private func pump() {
+        guard capturing == nil, !pending.isEmpty else { return }
+        let p = pending.removeFirst(), ticket = UUID()
+        capturing = ticket
+        let done: (ARFrame?, String?) -> Void = { [weak self] frame, error in
+            guard let self, self.capturing == ticket else { return }
+            self.capturing = nil
+            if let error { self.log("highres_failed", error, still: p.id) }
+            self.save(p, frame)
+            self.late[p.writer.dir.lastPathComponent, default: 1] -= 1
+            self.pump()
+            self.settleCamera()
+        }
+        session.captureHighResolutionFrame { frame, error in
+            DispatchQueue.main.async { done(frame, error?.localizedDescription) }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { done(nil, "no answer in 3 s") }
+    }
+
+    private func depthHit(_ frame: ARFrame) -> [Hit] {
+        guard let d = frame.sceneDepth, let s = Self.grid(d, PinholeCamera(frame.camera)).surface else { return [] }
+        return [Hit(source: "depth", position: s.position.list, distance: s.distance, normal: s.normal.list)]
+    }
+
+    private static func grid(_ d: ARDepthData, _ cam: PinholeCamera) -> (values: Data, confidence: Data?, camera: PinholeCamera, surface: DepthGrid.Surface?) {
+        let values = d.depthMap.packed(bytesPerPixel: 4), conf = d.confidenceMap?.packed(bytesPerPixel: 1)
+        let c = cam.resampled(width: CVPixelBufferGetWidth(d.depthMap), height: CVPixelBufferGetHeight(d.depthMap))
+        let g = DepthGrid(values: values.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }, confidence: conf.map { [UInt8]($0) } ?? [], camera: c)
+        return (values, conf, c, g.surface(at: c.center))
+    }
+
+    /// `large` is the high-resolution frame; without it the video frame from the moment of the press is used.
+    private func save(_ p: Pending, _ large: ARFrame?) {
+        guard let photo = large ?? p.frame ?? session.currentFrame else { saved(p.kind, ok: false); return }
+        let w = p.writer, t0 = p.t0, world = photo.timestamp >= worldSince ? world : worldBefore
+        // The large frame may come without depth. Then the nearest video frame lends its own, with its own pose.
+        let near = [session.currentFrame, p.frame].compactMap { $0 }.filter { $0.sceneDepth != nil }
+            .min { abs($0.timestamp - photo.timestamp) < abs($1.timestamp - photo.timestamp) }
+        let source = photo.sceneDepth != nil ? photo : near
+        let cam = PinholeCamera(photo.camera).resampled(width: CVPixelBufferGetWidth(photo.capturedImage), height: CVPixelBufferGetHeight(photo.capturedImage)), id = p.id, kind = p.kind
+        let track = Tracking(photo.camera.trackingState)
+        var hits = session.centerHits(photo), depth: DepthRef?, blobs: (Data, Data?)?
+        if let source, let d = source.sceneDepth {
+            let g = Self.grid(d, PinholeCamera(source.camera))
+            blobs = (g.values, g.confidence)
+            depth = DepthRef(file: "stills/\(id).depth", confidence: g.confidence == nil ? nil : "stills/\(id).conf", shape: [g.camera.height, g.camera.width],
+                             same_frame: source === photo, t: source.timestamp - t0, K: g.camera.K.rows, T: g.camera.T.rows)
+            if let s = g.surface {
+                hits.insert(Hit(source: "depth", position: s.position.list, distance: simd_distance(s.position, cam.origin), normal: s.normal.list), at: 0)
+            }
+        }
+        // Ask ARKit to project a point off to one side: the reader compares it with its own maths and so proves the axes.
+        let probe = cam.unproject([Float(cam.width) * 0.8, Float(cam.height) * 0.3], depth: 2)
+        let theirs = photo.camera.projectPoint(probe, orientation: .landscapeRight, viewportSize: CGSize(width: cam.width, height: cam.height))
+        let row = Still(id: id, kind: kind, trigger: kind == "context" ? "automatic" : "press", t: photo.timestamp - t0, world: world, tracking: track,
+                        placement_trusted: track.state == "normal", mapping: photo.worldMappingStatus.name,
+                        photo: PhotoRef(file: "stills/\(id).jpg", width: cam.width, height: cam.height, source: large == nil ? "video" : "highres",
+                                        t: photo.timestamp - t0, K: cam.K.rows, T: cam.T.rows, exposure_s: photo.camera.exposureDuration),
+                        depth: depth, up_camera: cam.upInCamera.list, upright_cw_deg: cam.uprightClockwiseDegrees, hit: nil, hits: hits, press: p.press,
+                        speed_mps: speed.linear, turn_rps: speed.angular, blur_px: blur(photo.camera),
+                        check: ConventionCheck(world: probe.list, arkit_px: [Float(theirs.x), Float(theirs.y)], own_px: cam.project(probe)?.list ?? []))
+        // ARKit moves this anchor when it corrects its map, which tells us afterwards where the camera really was.
+        session.add(anchor: ARAnchor(name: "still-\(id)-\(w.dir.lastPathComponent)", transform: cam.T))
+
+        let pixels = photo.capturedImage, meshes = (session.currentFrame ?? photo).anchors.compactMap { $0 as? ARMeshAnchor }
+        w.perform { [weak self] w in
+            var row = row
+            do {
+                if let m = meshHit(meshes, origin: cam.origin, direction: cam.ray(cam.center)) { row.hits.append(m) }
+                // Best position: depth, then mesh, then ARKit's planes. Best name: whichever close-by hit has one.
+                // Work on copies: `row` is shared with closures, and Swift stops the app if it is read while being changed.
+                let all = row.hits
+                var best = ["depth", "mesh", "plane", "estimated_plane"].lazy.compactMap { s in all.first { $0.source == s } }.first
+                if let at = best?.distance { best?.surface = all.first { $0.surface != nil && abs($0.distance - at) < 0.15 }?.surface }
+                row.hit = best
+                guard let jpeg = autoreleasepool(invoking: { pixels.jpeg(quality: 0.9) }) else { throw CocoaError(.fileWriteUnknown) }
+                try w.writeNow(jpeg, to: row.photo.file)
+                if let d = row.depth, let blobs {
+                    try w.writeNow(blobs.0, to: d.file)
+                    if let c = blobs.1, let name = d.confidence { try w.writeNow(c, to: name) }
+                }
+                try w.writeNow(json: row, to: "stills/\(id).json")
+                try w.appendNow(Event(t: row.t, type: "still", world: world, detail: kind, still: id), to: "events.jsonl")
+                DispatchQueue.main.async { self?.saved(kind, ok: true) }
+            } catch {
+                DispatchQueue.main.async { self?.saved(kind, ok: false) }
+                throw error
+            }
+        }
+    }
+
+    private func saved(_ kind: String, ok: Bool) {
+        if ok { stills += 1 } else { problem = problem ?? "A photo was not saved" }
+        if kind != "context" || !ok { result.notificationOccurred(ok ? .success : .error) }
+        if mode == .photo, kind == "photo" {
+            // One more second lets the mesh take in what the photo shows.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                guard self.mode == .photo else { return }
+                self.mode = .idle
+                self.notice = ok ? "Saved" : ""
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if self.notice == "Saved" { self.notice = "" } }
+                self.end()
+            }
+        }
+    }
+
+    // MARK: surroundings
+
+    /// Saves what changed in the mesh, all planes, and the corrected still poses of the current world.
+    private func flush() {
+        lastFlush = CACurrentMediaTime()
+        // Not a frame from before a reset: it still shows the old world's surfaces.
+        guard let w = writer, let frame = currentFrame else { return }
+        let eye = frame.camera.transform.columns.3.xyz, world = world, single = mode == .photo || w.dir.lastPathComponent.contains("-photo")
+        let chunks = frame.anchors.compactMap { $0 as? ARMeshAnchor }.filter {
+            // One photo needs the room it was taken in, not everything seen since the app was opened.
+            dirty.contains($0.identifier) && (!single || simd_distance($0.transform.columns.3.xyz, eye) < 7)
+        }
+        dirty = []
+        let planes = frame.anchors.compactMap { ($0 as? ARPlaneAnchor)?.row(world: world) }
+        let suffix = "-" + w.dir.lastPathComponent
+        let stills = frame.anchors.compactMap { a -> AnchorRow? in
+            guard let n = a.name, n.hasSuffix(suffix), n.hasPrefix("still-") || n.hasPrefix("pin-") else { return nil }
+            return AnchorRow(still: String(n.split(separator: "-")[1]), T: a.transform.rows)
+        }
+        w.perform { w in
+            for c in chunks { try autoreleasepool { try w.writeNow(c.chunk().data, to: "work/mesh-\(world)/\(c.identifier).chunk") } }
+            try w.writeNow(json: planes, to: "work/planes-\(world).json")
+            try w.writeNow(json: stills, to: "work/anchors-\(world).json")
+        }
+    }
+
+    // MARK: the world frame
+
+    private func beginWorld(_ reason: String) {
+        worldBefore = world
+        worldSince = CACurrentMediaTime()
+        world = "w-" + UUID().uuidString.prefix(8).lowercased()
+        worldReason = reason
+        relocalizeBy = nil
+        lastFrame = nil
+        policy.newWorld(); pins.newWorld()
+        log("world_begin", reason)
+    }
+
+    private func newWorld(_ reason: String) {
+        flush()                                     // the old world's last state, before ARKit forgets it
+        run(reset: true)
+        dirty = []
+        beginWorld(reason)
+    }
+
+    func sessionWasInterrupted(_ session: ARSession) {
+        log("interrupted", utc: true)
+        flush()
+        stream?.cut()
+    }
+
+    /// Only a walk is worth finding the old place again for; otherwise start fresh at once.
+    func sessionShouldAttemptRelocalization(_ session: ARSession) -> Bool { mode == .walk }
+
+    func sessionInterruptionEnded(_ session: ARSession) {
+        log("interruption_ended", utc: true)
+        if mode == .walk {
+            relocalizeBy = CACurrentMediaTime() + 20
+            audio?.resume("interruption")
+        } else if camera.isOn { newWorld("interruption") }      // else it stays paused until the page is closed
+    }
+
+    func session(_ session: ARSession, cameraDidChangeTrackingState camera: ARCamera) {
+        let before = tracking
+        tracking = Tracking(camera.trackingState)
+        log("tracking", [tracking.state, tracking.reason].compactMap { $0 }.joined(separator: " "), T: camera.transform)
+        if before.reason == "relocalizing", tracking.state == "normal" {
+            relocalizeBy = nil
+            log("relocalized", "back in the same world")
+        }
+    }
+
+    func session(_ session: ARSession, didFailWithError error: Error) {
+        log("session_failed", error.localizedDescription)
+        if (error as? ARError)?.code == .cameraUnauthorized { problem = "Allow the camera in Settings > Privacy > Camera."; return }
+        problem = error.localizedDescription
+        if let c = (error as? ARError)?.code, [.unsupportedConfiguration, .invalidConfiguration, .sensorFailed].contains(c) { plainFormat = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { if self.camera.isOn { self.newWorld("session_failed") } }
+    }
+
+    // MARK: every frame
+
+    func session(_ session: ARSession, didUpdate frame: ARFrame) {
+        guard camera.isOn, frame.timestamp >= worldSince else { return }      // a late one, from before a pause or reset
+        let t = frame.timestamp, T = frame.camera.transform, normal = tracking.state == "normal"
+        if let last = lastFrame, t > last.t {
+            let dt = Float(t - last.t)
+            speed = (0.7 * speed.linear + 0.3 * Geometry.distance(T, last.T) / dt, 0.7 * speed.angular + 0.3 * Geometry.angle(T, last.T) / dt)
+            if normal, PoseJump.isJump(last.T, T, dt: t - last.t) { log("pose_jump", "the map was corrected", T: T, before: last.T) }
+        }
+        lastFrame = (t, T)
+        if let by = relocalizeBy, t > by, tracking.reason == "relocalizing" { newWorld("relocalization_failed"); return }
+        if t - lastDistance > 0.2 {
+            lastDistance = t
+            distance = frame.sceneDepth.flatMap { Self.grid($0, PinholeCamera(frame.camera)).surface?.distance }
+        }
+        if t - lastStorage > 5 { lastStorage = t; checkStorage() }
+        guard let w = writer else { return }
+
+        if t - lastPath >= 0.1 {
+            lastPath = t
+            w.append(PathRow(t: t - t0, world: world, T: T.rows, tracking: tracking.reason ?? tracking.state), to: "poses.jsonl")
+        }
+        if mode == .photo, let by = photoDeadline, (normal && speed.angular < 0.4) || t > by {
+            photoDeadline = nil
+            notice = ""
+            request("photo", frame)
+        }
+        if mode == .walk {
+            if storage == .critical { problem = "Storage is full. The walk was stopped and saved."; MainActor.assumeIsolated { stopWalk() }; return }
+            stream?.take(.init(t: t - t0, world: world, T: T, K: frame.camera.intrinsics, tracking: tracking.reason ?? tracking.state, exposure: frame.camera.exposureDuration,
+                               image: frame.capturedImage, depth: frame.sceneDepth?.depthMap, confidence: frame.sceneDepth?.confidenceMap))
+            if capturing == nil, pending.isEmpty, policy.wants(t: t, T: T, blur: stream?.hasVideo == true ? blur(frame.camera) : nil, angularSpeed: speed.angular, trackingNormal: normal) {
+                request("context", frame)
+            }
+            if pins.wants(t: t, T: T, trackingNormal: normal) { pin(T, t) }
+            if t - lastFlush > 10 { flush() }
+        }
+    }
+
+    /// In pixels of the large photo, as wide as `photoWidth`, if it is taken now.
+    private func blur(_ c: ARCamera) -> Float {
+        ContextPolicy.blur(turning: speed.angular, moving: speed.linear, distance: distance, focal: c.intrinsics[0][0] * Self.photoWidth / Float(c.imageResolution.width), exposure: c.exposureDuration)
+    }
+    private static let photoWidth: Float = 4032
+
+    /// ARKit moves the anchor when it corrects its map; what is recorded between photos is put right by these.
+    private func pin(_ T: simd_float4x4, _ t: Double) {
+        guard let w = writer else { return }
+        let id = String(format: "p%04d", nextPin)
+        nextPin += 1
+        pins.marked(t: t, T: T)
+        w.append(Event(t: t - t0, type: "pin", world: world, detail: id, T: T.rows), to: "events.jsonl")
+        session.add(anchor: ARAnchor(name: "pin-\(id)-\(w.dir.lastPathComponent)", transform: T))
+    }
+
+    func session(_ session: ARSession, didAdd anchors: [ARAnchor]) { changed(anchors) }
+    func session(_ session: ARSession, didUpdate anchors: [ARAnchor]) { changed(anchors) }
+    private func changed(_ anchors: [ARAnchor]) { for case let m as ARMeshAnchor in anchors { dirty.insert(m.identifier) } }
+
+    func session(_ session: ARSession, didRemove anchors: [ARAnchor]) {
+        let gone = anchors.compactMap { ($0 as? ARMeshAnchor)?.identifier }, world = world
+        guard !gone.isEmpty else { return }
+        dirty.subtract(gone)
+        writer?.perform { w in for g in gone { w.removeNow("work/mesh-\(world)/\(g).chunk") } }
+    }
+
+    private func checkStorage() {
+        let v = try? Self.root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        if let free = v?.volumeAvailableCapacityForImportantUsage { storage = StorageLevel(freeBytes: free) }
+    }
+
+    private static let model: String = {
+        var u = utsname(); uname(&u)
+        return withUnsafeBytes(of: &u.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    }()
+}

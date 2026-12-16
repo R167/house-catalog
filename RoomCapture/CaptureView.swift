@@ -1,0 +1,226 @@
+import ARKit
+import AVKit
+import SwiftUI
+
+struct CameraView: UIViewRepresentable {
+    let session: ARSession
+    let on: Bool
+    func makeUIView(context: Context) -> ARSCNView {
+        let v = ARSCNView()
+        v.session = session
+        v.automaticallyUpdatesLighting = false
+        return v
+    }
+    func updateUIView(_ v: ARSCNView, context: Context) { v.rendersContinuously = on }
+}
+
+struct CaptureView: View {
+    @EnvironmentObject var engine: Engine
+    @State private var showList = ProcessInfo.processInfo.environment["SHOW"] == "list"     // for screenshots
+    @State private var showHelp = ProcessInfo.processInfo.environment["SHOW"] == "help"
+    @State private var hint = false                 // during a walk, instead of the info page
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                CameraView(session: engine.session, on: engine.cameraOn).ignoresSafeArea(edges: .top)
+                Crosshair(good: engine.tracking.state == "normal")
+                VStack {
+                    if engine.mode == .idle {
+                        Button { showHelp = true } label: { Image(systemName: "info.circle").font(.title2).frame(width: 48, height: 48).background(.black.opacity(0.5), in: .circle) }
+                            .foregroundStyle(.white).frame(maxWidth: .infinity, alignment: .trailing).accessibilityLabel("How to use it")
+                    }
+                    Status()
+                    if engine.mode == .walk { WalkRow(hint: $hint) }
+                    Spacer()
+                    SendLine(walking: engine.mode == .walk)
+                    if let d = engine.distance { Text(String(format: "%.2f m", d)).font(.headline.monospacedDigit()).padding(.horizontal, 10).padding(.vertical, 4).background(.black.opacity(0.5), in: .capsule) }
+                    if !engine.said.isEmpty { Text(engine.said).font(.callout).lineLimit(2).padding(8).background(.black.opacity(0.5), in: .rect(cornerRadius: 8)) }
+                }
+                .padding(12)
+                // Larger than this, the lines would cover the aiming mark and push the word off the Stop button.
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)
+            }
+            controls
+        }
+        .background(.black)
+        .statusBarHidden()
+        // The volume and Camera Control buttons do the same as the big one, for a thumb that cannot see.
+        .onCameraCaptureEvent(isEnabled: !showList && !showHelp) { if $0.phase == .began { engine.bigButton() } }
+        .onChange(of: showList || showHelp, initial: true) { engine.pageOpen = $1 }
+        #if targetEnvironment(simulator)
+        .overlay { if ProcessInfo.processInfo.environment["CAMERA"] != nil { Text(engine.cameraLog).font(.system(size: 10)).background(.black).allowsHitTesting(false) } }
+        #endif
+        .onChange(of: engine.mode) { hint = false }
+        .sheet(isPresented: $showList) { SessionsView() }
+        .sheet(isPresented: $showHelp) { HelpView() }
+    }
+
+    @ViewBuilder private var controls: some View {
+        let walking = engine.mode == .walk
+        VStack(spacing: 12) {
+            Button { engine.bigButton() } label: {
+                Text(walking ? "Capture" : engine.mode == .photo ? "Hold still" : "ONE PHOTO")
+                    .font(.system(size: walking ? 30 : 34, weight: .heavy)).lineLimit(1).minimumScaleFactor(0.5)
+                    .frame(maxWidth: .infinity).frame(height: walking ? 92 : 190)
+                    .background(walking ? Color.orange : .white, in: .rect(cornerRadius: 28))
+                    .foregroundStyle(.black)
+            }
+            .buttonStyle(Pressed())
+            .disabled(engine.mode == .photo)
+            .sensoryFeedback(.selection, trigger: engine.mode)
+            if !walking {
+                HStack(spacing: 12) {
+                    Button { engine.startWalk() } label: { Label("Walk and talk", systemImage: "record.circle").lineLimit(1).minimumScaleFactor(0.5).frame(maxWidth: .infinity).frame(height: 60) }
+                        .buttonStyle(.borderedProminent).tint(.red)
+                    FolderButton { showList = true }
+                }
+                .font(.title3.bold())
+                .disabled(engine.mode == .photo)
+            }
+        }
+        .padding(12)
+    }
+}
+
+/// During a walk neither page opens: the list waits, and info gives two lines over the running camera, beside the buttons so that they cover nothing.
+private struct WalkRow: View {
+    @Binding var hint: Bool
+    private let text = "Aim, capture, then say what it is.\nWrong one? Say \u{201C}ignore that one\u{201D}."
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            if hint {
+                Text(text).font(.subheadline).padding(.horizontal, 10).padding(.vertical, 4).frame(minHeight: 48)
+                    .background(.black.opacity(0.6), in: .rect(cornerRadius: 8)).allowsHitTesting(false)
+            }
+            Spacer(minLength: 0)
+            Button {} label: { icon("folder").opacity(0.4) }.disabled(true).accessibilityLabel("Sessions, not during a walk")
+            Button { hint.toggle() } label: { icon(hint ? "info.circle.fill" : "info.circle") }
+                .accessibilityLabel(hint ? "Hide the hint" : "Hint for the walk")
+        }
+        .foregroundStyle(.white)
+        .task(id: hint) {
+            guard hint else { return }
+            AccessibilityNotification.Announcement(text).post()
+            try? await Task.sleep(for: .seconds(7))
+            if !Task.isCancelled { hint = false }
+        }
+    }
+
+    private func icon(_ name: String) -> some View { Image(systemName: name).font(.title2).frame(width: 48, height: 48).background(.black.opacity(0.5), in: .circle) }
+}
+
+private struct Pressed: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label.opacity(configuration.isPressed ? 0.6 : 1) }
+}
+
+/// The way to the list. It shows how many are not sent, a ring while one is on its way, and yellow when somebody should look.
+private struct FolderButton: View {
+    @EnvironmentObject var sender: Sender
+    let open: () -> Void
+
+    private var progress: Double { switch sender.step { case .packing: 0.02; case .sending(let p): max(0.02, p); case .filing: 1 } }
+    private var trouble: Bool { switch sender.hold { case .catalog?, .access?, .house?: true; default: sender.stopped } }
+
+    var body: some View {
+        Button(action: open) {
+            ZStack {
+                Image(systemName: "folder")
+                if sender.going {
+                    Circle().stroke(.white.opacity(0.2), lineWidth: 4).frame(width: 46)
+                    Circle().trim(from: 0, to: progress).stroke(.orange, style: .init(lineWidth: 4, lineCap: .round)).rotationEffect(.degrees(-90)).frame(width: 46)
+                }
+            }
+            .frame(width: 50, height: 60)
+        }
+        .buttonStyle(.bordered)
+        .overlay(alignment: .topTrailing) {
+            if sender.notSent + sender.lost > 0 {
+                Text("\(sender.notSent + sender.lost)").font(.system(size: 14, weight: .bold)).monospacedDigit().foregroundStyle(.black)
+                    .padding(.horizontal, 6).frame(minWidth: 24, minHeight: 24).background(trouble ? .yellow : .orange, in: .capsule)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+        .accessibilityLabel("Sessions\(sender.notSent + sender.lost > 0 ? ", \(sender.left)" : "")\(sender.going ? ", sending" : "")")
+    }
+}
+
+/// One line over the picture when the sending does not go on. Nothing to tap, so it cannot take a press meant for the big button.
+private struct SendLine: View {
+    @EnvironmentObject var sender: Sender
+
+    let walking: Bool
+
+    private var text: String? {
+        switch sender.hold {
+        case _ where walking && sender.hold != .walk: nil
+        case .walk?: "Sending waits until the walk is saved."
+        case .catalog?: "Waiting for the catalog. \(sender.left)."
+        case .access?, .house?: "Sending stopped. \(sender.left)."
+        default: sender.stopped && sender.notSent + sender.lost > 0 ? "Sending stopped. \(sender.left)." : nil
+        }
+    }
+
+    var body: some View {
+        if let text {
+            Text(text).font(.subheadline).foregroundStyle(sender.hold == .walk ? .white : .yellow)
+                .padding(.horizontal, 10).padding(.vertical, 4).background(.black.opacity(0.5), in: .rect(cornerRadius: 8)).allowsHitTesting(false)
+        }
+    }
+}
+
+private struct Crosshair: View {
+    let good: Bool
+    var body: some View {
+        ZStack {
+            Circle().stroke(lineWidth: 2).frame(width: 44)
+            Rectangle().frame(width: 2, height: 16)
+            Rectangle().frame(width: 16, height: 2)
+        }
+        .foregroundStyle(good ? .white : .yellow).shadow(radius: 2).accessibilityHidden(true)
+    }
+}
+
+private struct Status: View {
+    @EnvironmentObject var engine: Engine
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if let start = engine.startedAt, engine.mode == .walk {
+                HStack {
+                    Image(systemName: "record.circle.fill").foregroundStyle(.red)
+                    Text(start, style: .timer).monospacedDigit()
+                    Spacer()
+                    Text("\(engine.marks) captured, \(engine.stills) photos")
+                    Spacer()
+                    // Far from the big button, so that a thumb working by feel cannot end the walk.
+                    Button { engine.stopWalk() } label: { Label("Stop", systemImage: "stop.fill").padding(.vertical, 6) }
+                        .buttonStyle(.borderedProminent).tint(.red)
+                }
+                .font(.headline).padding(8).background(.black.opacity(0.5), in: .rect(cornerRadius: 8))
+            }
+            if let p = engine.problem { banner(p, .red) }
+            if let t = trackingText { banner(t, .yellow) }
+            if engine.storage != .ok { banner(engine.storage == .low ? "Storage is getting low" : "Storage is full", engine.storage == .low ? .yellow : .red) }
+            if engine.speech != "ready", engine.mode != .photo { banner("No live transcript (\(engine.speech)). Sound is still recorded.", .gray) }
+            if engine.mode == .walk, engine.marks < 2 { banner("Aim, capture, then say what it is", .green) }
+            if !engine.notice.isEmpty { banner(engine.notice, .green) }
+        }
+    }
+
+    private func banner(_ text: String, _ color: Color) -> some View {
+        Text(text).font(.headline).frame(maxWidth: .infinity).padding(8).background(color, in: .rect(cornerRadius: 8)).foregroundStyle(color == .yellow || color == .green ? .black : .white)
+    }
+
+    private var trackingText: String? {
+        guard Engine.supported || engine.tracking.state != "unavailable", engine.tracking.state != "normal" else { return nil }
+        return switch engine.tracking.reason {
+        case "initializing": "Finding its position. Move the phone around a little."
+        case "relocalizing": "Lost its position. Point at something you already walked past."
+        case "excessive_motion": "Too fast. Slow down."
+        case "insufficient_features": "Can't see enough. Turn on a light or step back."
+        default: "Not tracking"
+        }
+    }
+}
