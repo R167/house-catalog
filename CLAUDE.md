@@ -11,7 +11,8 @@ Read [README.md](README.md) first: what the app is, how to build, test and insta
 
 ## Rules
 
-- **Nothing personal goes in git.** No captures, photos, names, addresses, phone identifiers. They belong in `Config/Local.xcconfig` or outside the repository. Invented data uses the year 2030 and `example.com`.
+- **This repository is public** (github.com/R167/room-capture, MIT). Anybody can read every file, picture, commit message, branch and tag that is pushed, and a later commit does not take anything back. Pushing is for the owner to ask for.
+- **Nothing personal goes in git.** No captures or photos, no names, emails or street addresses, no real houses or rooms of theirs, no real server names, network addresses, team or phone identifiers, and no links to a session. They belong in `Config/Local.xcconfig` or outside the repository. Invented data uses the year 2030 and `example.com`. Before a commit, read `git diff --cached` for them, pictures too.
 - **Debug is Room Capture Dev, Release is the app itself.** The bundle ID, name and icon follow from the configuration (`Config/App.xcconfig`). Never put a Debug build on a phone under the bundle ID of the app from TestFlight.
 - **The bundle ID and the login page's address must not change for an installed app.** A new bundle ID is a new app, without the captures. Another login address, or another Keychain name (`KeychainStore.service`), signs the person out.
 - **A capture on the phone may be the only one.** Nothing deletes one without a tap, and `Finalizer` must be able to run again after the app was stopped at any point.
