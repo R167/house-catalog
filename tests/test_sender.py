@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Callable
 from datetime import timedelta
+from itertools import pairwise
 import time
 
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
@@ -70,15 +71,93 @@ async def test_only_connected(
     assert receiver.reports[1]["values"] == {"full": True, "values": []}
 
 
-async def test_urgent(
+LAMPS = [f"light.lamp_{number}" for number in range(20)]
+
+
+@pytest.fixture
+def lamps(hass: HomeAssistant, house: House) -> Callable[[str], None]:
+    """Add lamps to the kitchen, and return what switches all of them."""
+    for lamp in LAMPS:
+        house.entity(lamp, "off", house.device(lamp, "Kitchen"))
+
+    def switch(state: str) -> None:
+        for lamp in LAMPS:
+            hass.states.async_set(lamp, state)
+
+    return switch
+
+
+async def test_scene(
+    hass: HomeAssistant,
+    lamps: Callable[[str], None],
+    entry: MockConfigEntry,
+    receiver: Receiver,
+) -> None:
+    """Lights arrive when they are switched, many in one message."""
+    await start(hass, entry, receiver)
+    before = len(receiver.reports)
+    lamps("on")
+    await until(lambda: receiver.value(LAMPS[-1])["yes"], 5)
+    assert len(receiver.reports) == before + 1
+    assert len(receiver.reports[-1]["values"]["values"]) == len(LAMPS)
+    # Only its brightness: the catalog doesn't get that.
+    hass.states.async_set(LAMPS[0], "on", {"brightness": 100})
+    await asyncio.sleep(3.5)
+    assert len(receiver.reports) == before + 1
+
+
+async def test_changed_back_meanwhile(
+    hass: HomeAssistant,
+    lamps: Callable[[str], None],
+    entry: MockConfigEntry,
+    receiver: Receiver,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What changes back while a message is on its way is sent after it."""
+    await start(hass, entry, receiver)
+    send = sender.call
+
+    async def slow(hass: HomeAssistant, *message: object) -> dict:
+        monkeypatch.setattr(sender, "call", send)
+        lamps("off")
+        return await send(hass, *message)
+
+    monkeypatch.setattr(sender, "call", slow)
+    lamps("on")
+    await until(lambda: receiver.value(LAMPS[0])["yes"])
+    await until(lambda: not receiver.value(LAMPS[0])["yes"], 5)
+
+
+async def test_flapping(
+    hass: HomeAssistant,
+    lamps: Callable[[str], None],
+    entry: MockConfigEntry,
+    receiver: Receiver,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What switches all the time is sent now and then."""
+    monkeypatch.setattr(sender, "GATHER", 0.1)
+    monkeypatch.setattr(sender, "APART", 0.5)
+    await start(hass, entry, receiver)
+    # The answer to the first Report asks for the second at once.
+    before = len(receiver.times) - 1
+    for number in range(100):
+        lamps("on" if number % 2 else "off")
+        await asyncio.sleep(0.02)
+    times = receiver.times[before:]
+    assert len(times) > 2
+    assert min(b - a for a, b in pairwise(times)) > 0.4
+
+
+async def test_measured(
     hass: HomeAssistant, entry: MockConfigEntry, receiver: Receiver
 ) -> None:
-    """A lock arrives within 5 seconds, with what else changed."""
+    """A temperature waits, and goes with a lock that changed."""
     await start(hass, entry, receiver)
     hass.states.async_set(
         "sensor.hall_temperature", "70", {"unit_of_measurement": "°F"}
     )
-    await asyncio.sleep(0.5)
+    await asyncio.sleep(3.5)
     assert len(receiver.reports) == 2
     changed = time.monotonic()
     hass.states.async_set(LOCK, "unlocked")
@@ -92,9 +171,8 @@ async def test_sign_of_life(
     hass: HomeAssistant,
     entry: MockConfigEntry,
     receiver: Receiver,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """With nothing to say it says so, and a light waits for its turn."""
+    """With nothing to say it says so."""
     await start(hass, entry, receiver)
     due = entry.runtime_data
     due._due = 0.0

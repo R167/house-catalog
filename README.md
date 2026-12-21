@@ -23,7 +23,7 @@ When you connect, the version of House Catalog and an ID made from the ID of you
 | | When | What |
 |---|---|---|
 | Devices | At the start, when they change, and every hour | Name, room, floor, maker, model, serial number, network (MAC) address, and the names and IDs of the entities below |
-| Values | Every minute, if they changed. Locks, doors, windows and leak sensors within 5 seconds | Only of devices that have a record in the catalog |
+| Values | When they change, within 5 seconds. Temperature, humidity and power once a minute, if they changed | Only of devices that have a record in the catalog |
 
 Entities that are shared:
 

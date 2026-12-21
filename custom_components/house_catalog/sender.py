@@ -22,13 +22,16 @@ from homeassistant.util import dt as dt_util
 
 from .api import CatalogError, call
 from .const import CONF_KEY, CONF_ROOMS, DOMAIN
-from .shared import MEASURED, URGENT, Shared, shared, timestamp, value
+from .shared import MEASURED, Shared, shared, timestamp, value
 
 _LOGGER = logging.getLogger(__name__)
 
 HOUR = 3600
 FIRST_RETRY = 5
 LAST_RETRY = 300
+# Seconds from the first change to its Report, which takes along what follows, and
+# from one Report to the next. The catalog takes one a second for long.
+GATHER, APART = 1, 3
 # How long it may fail before a person is told.
 QUIET = 180
 # A measurement that stays the same is sent again when it is this much newer.
@@ -95,12 +98,12 @@ class Sender:
         self._soon(10)
 
     @callback
-    def _on_urgent(self, event: Event) -> None:
-        """Send now, if a lock, door, window or leak sensor changed."""
+    def _on_change(self, event: Event) -> None:
+        """Send now, if it says something else than it did."""
         entity_id = event.data["entity_id"]
         now = value(entity_id, self.shared.kinds[entity_id], event.data["new_state"])
         if _is_news(self._sent.get(entity_id), now):
-            self._soon(max(1, self._last + 3 - monotonic()))
+            self._soon(max(GATHER, self._last + APART - monotonic()))
 
     def _soon(self, seconds: float) -> None:
         if not self._waiting and not self.paused:
@@ -114,12 +117,14 @@ class Sender:
             self._unwatch = None
 
     def _watch(self) -> None:
-        """Listen to the urgent ones of what is connected."""
+        """Listen to the states of what is connected. Measurements wait their turn."""
         self._stop_watching()
         kinds = self.shared.kinds
-        if urgent := [i for i in self._connected_entities() if kinds[i] in URGENT]:
+        if states := [
+            i for i in self._connected_entities() if kinds[i] not in MEASURED
+        ]:
             self._unwatch = async_track_state_change_event(
-                self.hass, urgent, self._on_urgent
+                self.hass, states, self._on_change
             )
 
     def _connected_entities(self) -> list[str]:
@@ -160,12 +165,12 @@ class Sender:
             "sentAt": timestamp(dt_util.utcnow()),
             "connectedRevision": self._revision,
         }
-        sent = self._sent
         if not self.paused:
             self._add_devices(body)
-            sent = self._add_values(body)
+            # Before it is there, so that what changes back meanwhile is news. After
+            # an error all values are sent anyway.
+            self._sent = self._add_values(body)
         answer = await call(self.hass, "Report", body, self.entry.data[CONF_KEY])
-        self._sent = sent
         self._answered(answer)
 
     def _add_devices(self, body: dict[str, Any]) -> None:

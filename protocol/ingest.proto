@@ -112,7 +112,7 @@ message ReportResponse {
   bool send_devices = 3;
   // The next Report has all values.
   bool send_values = 4;
-  // Seconds between two Reports when nothing urgent happens. 0 means 60.
+  // Seconds between two Reports when no state changes. 0 means 60.
   uint32 interval_seconds = 5;
   // What was not kept, the first 20. The rest of the message was.
   repeated Refused refused = 6;
@@ -248,15 +248,15 @@ enum Kind {
   KIND_UNSPECIFIED = 0;
   // A light, switch, fan, humidifier or media player is on. yes or word.
   KIND_ON = 1;
-  // A lock is locked. yes or word. Urgent.
+  // A lock is locked. yes or word.
   KIND_LOCKED = 2;
-  // A door, window, gate or garage door is open. yes or word. Urgent.
+  // A door, window, gate or garage door is open. yes or word.
   KIND_OPEN = 3;
   // A blind, curtain, shade, shutter or awning is open. yes or word.
   KIND_SHADE = 4;
   // A valve is open. yes or word.
   KIND_VALVE = 5;
-  // A leak sensor is wet. yes. Urgent.
+  // A leak sensor is wet. yes.
   KIND_WET = 6;
   // What heating or cooling does: "heating", "cooling", "idle", "off". word.
   KIND_HVAC = 7;

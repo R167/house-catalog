@@ -55,7 +55,7 @@ SENSORS = {
 }
 SHADES = {"awning", "blind", "curtain", "damper", "shade", "shutter"}
 
-URGENT = {"KIND_LOCKED", "KIND_OPEN", "KIND_WET"}
+# These change all the time. All other kinds are states.
 MEASURED = set(SENSORS.values())
 
 # The states that are yes and no. Any other is sent as the word it is.
