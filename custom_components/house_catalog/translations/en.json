@@ -54,12 +54,23 @@
   "options": {
     "step": {
       "init": {
-        "title": "Rooms to share with {house}",
-        "description": "The devices and values of a room that you untick are deleted from the catalog.",
+        "title": "Settings for {house}",
         "data": {
-          "rooms": "Rooms"
+          "rooms": "Rooms to share",
+          "control": "Devices the catalog can operate",
+          "assistants": "AI assistants can operate them"
+        },
+        "data_description": {
+          "rooms": "The devices and values of a room that you untick are deleted from the catalog.",
+          "control": "Everybody who can edit {house} in the catalog can turn these on and off. Sharing a room does not allow it. Don't choose a switch that opens a door or a valve, or runs a heater: Home Assistant can't tell what a switch controls.",
+          "assistants": "An assistant can do what the person who uses it can do in the catalog."
         }
       }
+    },
+    "error": {
+      "not_in_shared_rooms": "Not in a room that you share: {wrong}. Share its room too, or take it off the list.",
+      "only_lights_and_switches": "The catalog can operate only lights and switches, not {wrong}.",
+      "unknown_room": "There is no such room: {wrong}. Use the ID of an area, or no_area."
     }
   },
   "exceptions": {

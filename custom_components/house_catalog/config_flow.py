@@ -21,6 +21,7 @@ from homeassistant.helpers.config_entry_oauth2_flow import (
 )
 from homeassistant.helpers.http import current_request
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
@@ -32,6 +33,8 @@ import voluptuous as vol
 from .api import CatalogError, call
 from .const import (
     ADDRESS,
+    CONF_ASSISTANTS,
+    CONF_CONTROL,
     CONF_HOUSE,
     CONF_KEY,
     CONF_ROOMS,
@@ -39,7 +42,7 @@ from .const import (
     DOMAIN,
     NO_AREA,
 )
-from .shared import rooms
+from .shared import OPERABLE, can_operate, rooms
 
 APP = "home-assistant"
 # This Home Assistant's own address, where the public internet can't reach it. The
@@ -65,8 +68,18 @@ ERRORS = {
 }
 
 
-def _rooms_schema(hass: HomeAssistant, chosen: list[str] | None = None) -> vol.Schema:
-    """Return the list of rooms. At first all are ticked but "No area"."""
+class _Choices(SelectSelector):
+    """A list that the options flow checks itself, so that it can say what is wrong."""
+
+    def __call__(self, data: Any) -> list[str]:
+        """Take any list of IDs."""
+        return vol.Schema([str])(data)
+
+
+def _rooms_field(
+    hass: HomeAssistant, chosen: list[str] | None = None
+) -> tuple[list[str], SelectSelectorConfig]:
+    """Return the ticked rooms and the list. At first all are ticked but "No area"."""
     areas = {area.id: area.name for area in ar.async_get(hass).async_list_areas()}
     counts = rooms(hass)
     names = dict(sorted(areas.items(), key=lambda area: area[1].casefold()))
@@ -79,14 +92,32 @@ def _rooms_schema(hass: HomeAssistant, chosen: list[str] | None = None) -> vol.S
         count = counts.get(room, 0)
         devices = "1 device" if count == 1 else f"{count} devices"
         options.append(SelectOptionDict(value=room, label=f"{names[room]} ({devices})"))
-    ticked = [room for room in offered if room in chosen]
+    return [room for room in offered if room in chosen], SelectSelectorConfig(
+        options=options, multiple=True, mode=SelectSelectorMode.LIST
+    )
+
+
+def _options_schema(hass: HomeAssistant, options: Mapping[str, Any]) -> vol.Schema:
+    """Return the options as plain fields. One that is left out stays as it is."""
+    ticked, offered_rooms = _rooms_field(hass, options[CONF_ROOMS])
+    names = can_operate(hass, ticked)
+    control = [i for i in options.get(CONF_CONTROL, []) if i in names]
+    offered = SelectSelectorConfig(
+        options=[
+            SelectOptionDict(value=entity_id, label=name)
+            for entity_id, name in sorted(
+                names.items(), key=lambda item: item[1].casefold()
+            )
+        ],
+        multiple=True,
+        mode=SelectSelectorMode.DROPDOWN,
+    )
+    assistants = options.get(CONF_ASSISTANTS, False)
     return vol.Schema(
         {
-            vol.Required(CONF_ROOMS, default=ticked): SelectSelector(
-                SelectSelectorConfig(
-                    options=options, multiple=True, mode=SelectSelectorMode.LIST
-                )
-            )
+            vol.Optional(CONF_ROOMS, default=ticked): _Choices(offered_rooms),
+            vol.Optional(CONF_CONTROL, default=control): _Choices(offered),
+            vol.Optional(CONF_ASSISTANTS, default=assistants): BooleanSelector(),
         }
     )
 
@@ -135,7 +166,7 @@ class HouseCatalogConfigFlow(ConfigFlow, domain=DOMAIN):
     @staticmethod
     @callback
     def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlowWithReload:
-        """Return the form to change rooms."""
+        """Return the form to change the options."""
         return HouseCatalogOptionsFlow()
 
     async def async_step_user(
@@ -247,24 +278,59 @@ class HouseCatalogConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_create_entry(
                 title=data[CONF_HOUSE], data=data, options=user_input
             )
+        ticked, offered = _rooms_field(self.hass)
         return self.async_show_form(
             step_id="rooms",
-            data_schema=_rooms_schema(self.hass),
+            data_schema=vol.Schema(
+                {vol.Required(CONF_ROOMS, default=ticked): SelectSelector(offered)}
+            ),
             description_placeholders={"house": data[CONF_HOUSE]},
         )
 
 
 class HouseCatalogOptionsFlow(OptionsFlowWithReload):
-    """Change the rooms."""
+    """Change the rooms, and what the catalog can operate."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Ask which rooms to share."""
+        """Ask for all options in one form."""
+        options = self.config_entry.options
+        schema = _options_schema(self.hass, options)
+        placeholders = {"house": self.config_entry.data[CONF_HOUSE], "wrong": ""}
+        errors = {}
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            errors, wrong = self._wrong(user_input)
+            if not errors:
+                operable = can_operate(self.hass, user_input[CONF_ROOMS])
+                # What is not shared any more leaves the list, so that sharing it
+                # again later does not let the catalog operate it.
+                control = [i for i in operable if i in user_input[CONF_CONTROL]]
+                return self.async_create_entry(
+                    data=user_input | {CONF_CONTROL: control}
+                )
+            placeholders["wrong"] = ", ".join(wrong)
+            schema = self.add_suggested_values_to_schema(schema, user_input)
         return self.async_show_form(
             step_id="init",
-            data_schema=_rooms_schema(self.hass, self.config_entry.options[CONF_ROOMS]),
-            description_placeholders={"house": self.config_entry.data[CONF_HOUSE]},
+            data_schema=schema,
+            errors=errors,
+            description_placeholders=placeholders,
         )
+
+    def _wrong(self, given: dict[str, Any]) -> tuple[dict[str, str], list[str]]:
+        """Return the error of a field, and which of its values are wrong."""
+        options = self.config_entry.options
+        known = {area.id for area in ar.async_get(self.hass).async_list_areas()}
+        known |= {NO_AREA, *options[CONF_ROOMS]}
+        if wrong := [room for room in given[CONF_ROOMS] if room not in known]:
+            return {CONF_ROOMS: "unknown_room"}, wrong
+        control = given[CONF_CONTROL]
+        if wrong := [i for i in control if i.partition(".")[0] not in OPERABLE]:
+            return {CONF_CONTROL: "only_lights_and_switches"}, wrong
+        # One that was on the list may just have left with its room.
+        fine = {*can_operate(self.hass, given[CONF_ROOMS])}
+        fine |= {*options.get(CONF_CONTROL, [])}
+        if wrong := [i for i in control if i not in fine]:
+            return {CONF_CONTROL: "not_in_shared_rooms"}, wrong
+        return {}, []

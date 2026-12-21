@@ -1,10 +1,11 @@
-"""Sends to the catalog what changed. It does nothing else, and takes no orders.
+"""Sends to the catalog what changed, and has the commands run that come back.
 
 It keeps a connection open and sends nothing over it while nothing changes. Where there
 can be none it sends each Report as a request of its own, and one each minute.
 """
 
 import asyncio
+from collections.abc import Coroutine
 from datetime import datetime, timedelta
 import logging
 import random
@@ -24,8 +25,16 @@ from homeassistant.helpers import (
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import dt as dt_util
 
-from .api import CatalogError, Connection, call
-from .const import CONF_KEY, CONF_ROOMS, DOMAIN
+from . import control
+from .api import CatalogError, Connection, Line, call
+from .const import (
+    CONF_ASSISTANTS,
+    CONF_CONTROL,
+    CONF_KEY,
+    CONF_ROOMS,
+    CONF_SOURCE,
+    DOMAIN,
+)
 from .shared import MEASURED, Shared, shared, timestamp, value
 
 _LOGGER = logging.getLogger(__name__)
@@ -49,6 +58,8 @@ RETURN = 3
 STEADY = 300
 SHORT_ONES = 3
 WITHOUT = (600, 1200)
+# Seconds that the result of a command waits at most for the Report before it.
+STATE_FIRST = 10
 MAX_DEVICES, MAX_PLACES, MAX_VALUES = 2000, 500, 5000
 
 type HouseCatalogEntry = ConfigEntry[Sender]
@@ -70,7 +81,9 @@ class Sender:
         self.last_error: str | None = None
         self.shared = Shared()
         self.connected: set[str] = set()
-        self.connection = Connection(hass, self._on_answer, self._on_ended)
+        self.connection = Connection(
+            hass, self._on_answer, self._on_command, self._on_ended
+        )
         self.no_connection: str | None = None  # why there is none
         self._opened = self._next_open = 0.0
         self._short = 0
@@ -85,6 +98,9 @@ class Sender:
         self._next_full = 0.0
         self._due = self._last = 0.0
         self._wake = asyncio.Event()
+        # While a Report is under way, and what is set when it has ended.
+        self._reporting = False
+        self._reported = asyncio.Event()
         self._waiting = False
         self._failures = 0
         self._failing_since: float | None = None
@@ -95,6 +111,8 @@ class Sender:
         """Have the next Report say everything, whatever the catalog has."""
         self._run = secrets.token_hex(16)
         self._number = 0
+        # The IDs of its commands. A command is for one run, so no longer.
+        self._commands: set[str] = set()
         self._all_devices = self._all_values = True
 
     @callback
@@ -122,15 +140,95 @@ class Sender:
     @callback
     def _on_change(self, event: Event) -> None:
         """Send now, if it says something else than it did."""
-        entity_id = event.data["entity_id"]
-        now = value(entity_id, self.shared.kinds[entity_id], event.data["new_state"])
-        if _is_news(self._sent.get(entity_id), now):
+        if self._has_news(event.data["entity_id"]):
             self._soon(max(GATHER, self._last + APART - monotonic()))
 
     @callback
     def _on_answer(self, answer: dict[str, Any]) -> None:
         """Take what the catalog says without being asked."""
         self._answered(answer)
+
+    @callback
+    def _on_command(self, signed: dict[str, Any], line: Line) -> None:
+        """Have a command run, beside the reports and other commands."""
+        try:
+            command = control.check(
+                signed,
+                self.entry.data[CONF_SOURCE],
+                self._run,
+                dt_util.utcnow(),
+                self._commands,
+            )
+        except control.Refusal as err:
+            _LOGGER.warning("Refused a command: %s", err)
+            if command_id := control.unchecked_id(signed):
+                self._in_background(
+                    self._result(line, command_id, err.outcome, err.detail)
+                )
+            return
+        self._commands.add(command.id)
+        self._in_background(self._run_command(command, line))
+
+    def _in_background(self, what: Coroutine[Any, Any, None]) -> None:
+        # Unloading the entry cancels it.
+        self.entry.async_create_background_task(self.hass, what, f"{DOMAIN} command")
+
+    async def _run_command(self, command: control.Command, line: Line) -> None:
+        """Run one, and send the new state and then the result."""
+        try:
+            # As it is now: a room or a device may just have been taken away.
+            entity_id = control.allowed(
+                command, self._look(), self.entry.options.get(CONF_ASSISTANTS, False)
+            )
+            outcome, detail = await control.perform(self.hass, entity_id, command)
+        except control.Refusal as err:
+            _LOGGER.warning("Did not run a command: %s", err)
+            outcome, detail = err.outcome, err.detail
+        except Exception:
+            _LOGGER.exception("Could not run a command")
+            outcome, detail = control.FAILED, "See the log of Home Assistant"
+        else:
+            await self._state_first(entity_id, line)
+        await self._result(line, command.id, outcome, detail)
+
+    async def _state_first(self, entity_id: str, line: Line) -> None:
+        """Wait until the catalog has what the entity shows now."""
+        try:
+            async with asyncio.timeout(STATE_FIRST):
+                while self.connection.holds(line) and not self.paused:
+                    if not self._reporting:
+                        if not self._has_news(entity_id):
+                            return
+                        self._soon(0)
+                    await self._reported.wait()
+        except TimeoutError:
+            pass
+
+    async def _result(
+        self, line: Line, command_id: str, outcome: str, why: str
+    ) -> None:
+        body = {"id": command_id, "outcome": outcome}
+        if why:
+            body["detail"] = why[:200]
+        await self.connection.result(line, body)
+
+    def _look(self) -> Shared:
+        """Return what is shared, and what of it the catalog can operate."""
+        options = self.entry.options
+        return shared(
+            self.hass,
+            options[CONF_ROOMS],
+            options.get(CONF_CONTROL, []),
+            options.get(CONF_ASSISTANTS, False),
+        )
+
+    def _has_news(self, entity_id: str) -> bool:
+        """Return whether the catalog wants an entity's value and has an older one."""
+        if not self.shared.ids.get(entity_id, set()) & self.connected:
+            return False
+        state = self.hass.states.get(entity_id)
+        now = value(entity_id, self.shared.kinds[entity_id], state)
+        return _is_news(self._sent.get(entity_id), now)
 
     @callback
     def _on_ended(self) -> None:
@@ -165,6 +263,7 @@ class Sender:
         try:
             while True:
                 await self._until_due()
+                self._reporting = True
                 try:
                     if self.connection.error:
                         raise self.connection.error
@@ -181,6 +280,10 @@ class Sender:
                     self._failed(
                         CatalogError("internal", "See the log of Home Assistant")
                     )
+                finally:
+                    self._reporting = False
+                    self._reported.set()
+                    self._reported = asyncio.Event()
         finally:
             await self.connection.close()
 
@@ -256,7 +359,7 @@ class Sender:
             return
         self._registry_changed = False
         before = self.shared
-        now = self.shared = shared(self.hass, self.entry.options[CONF_ROOMS])
+        now = self.shared = self._look()
         self._watch()
         if len(now.devices) > MAX_DEVICES or len(now.places) > MAX_PLACES:
             raise CatalogError("too_large", "More is shared than the catalog takes")

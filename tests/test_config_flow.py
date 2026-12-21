@@ -226,17 +226,120 @@ async def test_reauth(
     assert entry.options["rooms"] == ["hall", "kitchen"]
 
 
-async def test_options(
-    hass: HomeAssistant, entry: MockConfigEntry, receiver: Receiver
-) -> None:
-    """The rooms can be changed."""
-    assert await hass.config_entries.async_setup(entry.entry_id)
+async def _options(hass: HomeAssistant, entry: MockConfigEntry, *tries: dict) -> dict:
+    """Answer the options form, each time in the same flow."""
     flow = await hass.config_entries.options.async_init(entry.entry_id)
-    (field,) = flow["data_schema"].schema
-    assert field.default() == ["hall", "kitchen"]
-    flow = await hass.config_entries.options.async_configure(
-        flow["flow_id"], {"rooms": ["bedroom"]}
-    )
-    assert flow["type"] is FlowResultType.CREATE_ENTRY
+    for given in tries:
+        flow = await hass.config_entries.options.async_configure(flow["flow_id"], given)
     await hass.async_block_till_done()
-    assert entry.options == {"rooms": ["bedroom"]}
+    return flow
+
+
+async def test_options(
+    hass: HomeAssistant, house: House, entry: MockConfigEntry, receiver: Receiver
+) -> None:
+    """Each field can be set by itself, and one that is left out stays."""
+    house.entity("light.hall", "off", house.device("Hall lamp", "Hall"))
+    house.entity("switch.fan", "off", house.device("Fan", "Kitchen"))
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    form = await _options(hass, entry)
+    fields = {str(key): key.default() for key in form["data_schema"].schema}
+    assert fields == {"rooms": ["hall", "kitchen"], "control": [], "assistants": False}
+    offered = form["data_schema"].schema["control"].config["options"]
+    # No lock, and nothing of the rooms that are not shared.
+    assert offered == [
+        {"value": "switch.fan", "label": "fan, Kitchen (switch.fan)"},
+        {"value": "light.hall", "label": "hall, Hall (light.hall)"},
+    ]
+
+    async def then(given: dict, **now: object) -> None:
+        flow = await _options(hass, entry, given)
+        assert flow["type"] is FlowResultType.CREATE_ENTRY
+        assert entry.options == now
+
+    both = ["hall", "kitchen"]
+    await then({}, rooms=both, control=[], assistants=False)
+    lamps = ["light.hall", "switch.fan"]
+    await then({"control": lamps}, rooms=both, control=lamps, assistants=False)
+    await then({"assistants": True}, rooms=both, control=lamps, assistants=True)
+    # What leaves with its room does not come back with it, also if it is named.
+    await then(
+        {"rooms": ["hall"], "control": lamps},
+        rooms=["hall"],
+        control=["light.hall"],
+        assistants=True,
+    )
+    await then({"rooms": both}, rooms=both, control=["light.hall"], assistants=True)
+    await then(
+        {"control": [], "assistants": False}, rooms=both, control=[], assistants=False
+    )
+    await then({"rooms": ["bedroom"]}, rooms=["bedroom"], control=[], assistants=False)
+
+
+@pytest.mark.parametrize(
+    ("given", "field", "error", "wrong"),
+    [
+        ({"rooms": ["hall", "attic"]}, "rooms", "unknown_room", "attic"),
+        (
+            {"control": ["light.bed", "light.made_up"]},
+            "control",
+            "not_in_shared_rooms",
+            "light.bed, light.made_up",
+        ),
+        (
+            {"control": ["lock.front_door"]},
+            "control",
+            "only_lights_and_switches",
+            "lock.front_door",
+        ),
+        ({"control": ["Bed"]}, "control", "only_lights_and_switches", "Bed"),
+    ],
+)
+async def test_options_errors(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    receiver: Receiver,
+    given: dict,
+    field: str,
+    error: str,
+    wrong: str,
+) -> None:
+    """It says which value is wrong, saves nothing, and takes a second try."""
+    before = dict(entry.options)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    flow = await _options(hass, entry, given)
+    assert flow["errors"] == {field: error}
+    assert flow["description_placeholders"]["wrong"] == wrong
+    assert entry.options == before
+    flow = await _options(hass, entry, given, {"rooms": ["bedroom"], "control": []})
+    assert flow["type"] is FlowResultType.CREATE_ENTRY
+    # The light of a room that is chosen in the same answer.
+    flow = await _options(hass, entry, {"rooms": ["bedroom"], "control": ["light.bed"]})
+    assert entry.options["control"] == ["light.bed"]
+
+
+async def test_options_api(
+    hass: HomeAssistant, entry: MockConfigEntry, receiver: Receiver, hass_client
+) -> None:
+    """What an assistant sees and sends over Home Assistant's API."""
+    assert await async_setup_component(hass, "config", {})
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    browser = await hass_client()
+    url = "/api/config/config_entries/options/flow"
+    answer = await browser.post(url, json={"handler": entry.entry_id})
+    form = await answer.json()
+    assert [(f["name"], f.get("required", False)) for f in form["data_schema"]] == [
+        ("rooms", False),
+        ("control", False),
+        ("assistants", False),
+    ]
+    assert "select" in form["data_schema"][1]["selector"]
+    url = f"{url}/{form['flow_id']}"
+    answer = await browser.post(url, json={"control": ["light.bed"]})
+    assert (await answer.json())["errors"] == {"control": "not_in_shared_rooms"}
+    answer = await browser.post(url, json={"control": "light.bed"})
+    assert answer.status == 400
+    given = {"rooms": ["bedroom"], "control": ["light.bed"], "assistants": True}
+    answer = await browser.post(url, json=given)
+    assert (await answer.json())["type"] == "create_entry"
+    assert entry.options == given

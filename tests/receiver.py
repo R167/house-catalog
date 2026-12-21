@@ -110,6 +110,8 @@ class Receiver:
         self.exchanges: list[dict] = []
         self.reports: list[dict] = []
         self.times: list[float] = []
+        self.results: list[dict] = []
+        self.order: list[str] = []  # "report" or "result", as they came
         self.wrong: list[str] = []  # what broke the protocol
         self.disconnected = False
         self.devices: list[dict] = []
@@ -199,6 +201,10 @@ class Receiver:
                 break
             said = json.loads(message.data)
             self.check(said, pb.FromHouse)
+            self.order.append(next(iter(said)))
+            if result := said.get("result"):
+                self.results.append(result)
+                continue
             report = said["report"]
             if report["run"] in runs:
                 self.wrong.append("a connection does not begin a new run")
@@ -222,6 +228,10 @@ class Receiver:
         """Say what is connected now, as after somebody changed it."""
         answer = {"paused": True} if self.paused else self._answer("")
         await self.socket.send_json(self.checked({"changed": answer}))
+
+    async def command(self, signed: dict) -> None:
+        """Pass on a command."""
+        await self.socket.send_json(self.checked({"command": signed}))
 
     def check(self, message: dict, kind: type) -> None:
         """Note what is not in the .proto."""

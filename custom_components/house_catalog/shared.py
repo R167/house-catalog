@@ -5,7 +5,7 @@ kind for people, phones, cameras, motion, alarms, calendars, lists or what is
 playing.
 """
 
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 import math
@@ -53,6 +53,8 @@ SENSORS = {
     "humidity": "KIND_HUMIDITY",
     "power": "KIND_POWER",
 }
+# All that the catalog can ever turn on and off, whatever is on the house's list.
+OPERABLE = {"light", "switch"}
 SHADES = {"awning", "blind", "curtain", "damper", "shade", "shutter"}
 
 # These change all the time. All other kinds are states.
@@ -79,6 +81,8 @@ class Shared:
     kinds: dict[str, str] = field(default_factory=dict)
     # The IDs by which the catalog may name each: its own, and its device's.
     ids: dict[str, set[str]] = field(default_factory=dict)
+    # The entities that the catalog can turn on and off.
+    operable: set[str] = field(default_factory=set)
 
 
 def _kind(entry: er.RegistryEntry) -> str | None:
@@ -147,8 +151,29 @@ def rooms(hass: HomeAssistant) -> dict[str, int]:
     return {room: len(devices) for room, devices in found.items()}
 
 
-def shared(hass: HomeAssistant, chosen: list[str]) -> Shared:
-    """Return what the chosen rooms share."""
+def can_operate(hass: HomeAssistant, chosen: Collection[str]) -> dict[str, str]:
+    """Return the lights and switches of the chosen rooms, with a name for each."""
+    names = {}
+    for entry, _, device, room in _candidates(hass):
+        if room not in chosen or entry.domain not in OPERABLE:
+            continue
+        state = hass.states.get(entry.entity_id)
+        name = state.name if state else entry.name or entry.original_name
+        area = ar.async_get(hass).async_get_area(room)
+        where = f", {area.name}" if area else ""
+        names[entry.entity_id] = (
+            f"{name or _name(device) or entry.entity_id}{where} ({entry.entity_id})"
+        )
+    return names
+
+
+def shared(
+    hass: HomeAssistant,
+    chosen: Collection[str],
+    control: Collection[str] = (),
+    assistants: bool = False,
+) -> Shared:
+    """Return what the chosen rooms share, and what of it the catalog can operate."""
     out = Shared()
     devices: dict[str, dict[str, Any]] = {}
     places: dict[str, dict[str, Any]] = {}
@@ -164,6 +189,9 @@ def shared(hass: HomeAssistant, chosen: list[str]) -> Shared:
         part = {"id": entity, "stableId": entry.id} | _said(
             name=entry.name or entry.original_name
         )
+        if entry.domain in OPERABLE and entry.entity_id in control:
+            out.operable.add(entry.entity_id)
+            part["operable"] = {"onOff": True, "agents": assistants}
         if device is None:
             devices[entity] = part | _said(place=where)
         else:

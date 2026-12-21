@@ -105,22 +105,27 @@ async def _no_redirect(
     return response
 
 
+type Line = aiohttp.ClientWebSocketResponse
+
+
 class Connection:
     """A WebSocket to the catalog, over which reports go and answers come.
 
-    The catalog can also say that something changed there. It can say nothing
-    else: any other message is dropped.
+    The catalog can also say that something changed there, and pass on a command. It
+    can say nothing else: any other message is dropped.
     """
 
     def __init__(
         self,
         hass: HomeAssistant,
         changed: Callable[[dict[str, Any]], None],
+        commanded: Callable[[dict[str, Any], Line], None],
         ended: Callable[[], None],
     ) -> None:
-        """Have changed called for such a message, and ended when it breaks."""
+        """Have the first two called for such a message, and ended when it breaks."""
         self._hass = hass
         self._changed = changed
+        self._commanded = commanded
         self._ended = ended
         self._session = async_create_clientsession(hass, middlewares=(_no_redirect,))
         self._socket: aiohttp.ClientWebSocketResponse | None = None
@@ -187,6 +192,20 @@ class Connection:
         finally:
             self._answer = None
 
+    def holds(self, line: Line) -> bool:
+        """Return whether the connection that a command came over is still open."""
+        return self.is_open and self._socket is line
+
+    async def result(self, line: Line, body: dict[str, Any]) -> None:
+        """Send the result of a command over the connection it came by, or not at all."""
+        if not self.holds(line):
+            return
+        try:
+            async with asyncio.timeout(TIMEOUT):
+                await line.send_str(_message({"result": body}).decode())
+        except aiohttp.ClientError, ConnectionError, TimeoutError:
+            pass  # the reader or the next report finds out what is wrong
+
     def _is_waiting(self) -> bool:
         return self._answer is not None and not self._answer.done()
 
@@ -210,6 +229,8 @@ class Connection:
                     continue
                 if isinstance(changed := said.get("changed"), dict):
                     self._changed(changed)
+                if isinstance(command := said.get("command"), dict):
+                    self._commanded(command, socket)
                 answer = said.get("report")
                 if isinstance(answer, dict) and self._is_waiting():
                     self._answer.set_result(answer)

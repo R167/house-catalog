@@ -138,27 +138,98 @@ message ReportResponse {
 
 // FromHouse is a message of the house on a connection.
 message FromHouse {
-  // 2 is kept for the result of a command.
-  reserved 2;
   // What it is. A reader ignores one that it does not know.
   oneof message {
     // A report, as in Report. The next one waits for the answer.
     ReportRequest report = 1;
+    // What became of a command.
+    CommandResult result = 2;
   }
 }
 
 // ToHouse is a message of the catalog on a connection.
 message ToHouse {
-  // 2 is kept for a command.
-  reserved 2;
   // What it is. A reader ignores one that it does not know.
   oneof message {
     // The answer to the report that is open.
     ReportResponse report = 1;
+    // A command for the house.
+    SignedCommand command = 2;
     // The same, without a report: something changed in the catalog. The sender
     // does what it asks for with its next report, which it sends now.
     ReportResponse changed = 3;
   }
+}
+
+// SignedCommand is passed on by the receiver as the web app made it.
+message SignedCommand {
+  // A Command in proto3 JSON. The signature is checked over these bytes,
+  // before they are read.
+  bytes command = 1;
+  // Ed25519, over "house.ingest.v1.Command", a zero byte, and `command`.
+  bytes signature = 2;
+  // Which of the integration's public keys to check with.
+  string key_id = 3;
+}
+
+// Command asks for one thing, once.
+message Command {
+  // A random ID. A second command with it is not run.
+  string id = 1;
+  // The source that it is for, from ExchangeResponse.source_id.
+  string source_id = 2;
+  // The run of the connection that it is for.
+  string run = 3;
+  // Not begun after this, by the house's clock. One that is more than a
+  // minute away is refused.
+  google.protobuf.Timestamp expires_at = 4;
+  // The part, such as "entity_id:light.hall".
+  string part = 5;
+  // Who asked, for the house's own record.
+  string by = 6;
+  // An AI assistant asked, for the person in `by`.
+  bool agent = 7;
+  oneof action {
+    // Turn on, or off.
+    bool on = 8;
+  }
+}
+
+// CommandResult follows the Report that has the new state.
+message CommandResult {
+  // The command's ID.
+  string id = 1;
+  Outcome outcome = 2;
+  // For a log: why it failed. At most 200 characters.
+  string detail = 3;
+}
+
+enum Outcome {
+  OUTCOME_UNSPECIFIED = 0;
+  // The device shows what was asked for.
+  OUTCOME_DONE = 1;
+  // Home Assistant sent it, and the device doesn't report its state.
+  OUTCOME_SENT = 2;
+  // Home Assistant sent it, and the state did not follow within 5 seconds.
+  OUTCOME_NO_CHANGE = 3;
+  // The device can't be reached. Nothing was sent to it.
+  OUTCOME_UNAVAILABLE = 4;
+  // The house doesn't allow this device, this action or assistants.
+  OUTCOME_NOT_ALLOWED = 5;
+  // Too late, or the house's clock is wrong.
+  OUTCOME_EXPIRED = 6;
+  // Wrong signature, source or run, or an ID that was used.
+  OUTCOME_REFUSED = 7;
+  // Home Assistant reported an error.
+  OUTCOME_FAILED = 8;
+}
+
+// Operable is what the house allows with a part.
+message Operable {
+  // It can be turned on and off.
+  bool on_off = 1;
+  // AI assistants may do so too.
+  bool agents = 2;
 }
 
 // DisconnectRequest is empty: the key says which source.
@@ -203,12 +274,12 @@ message Device {
   repeated Part parts = 9;
   // An ID that stays when `id` changes, or empty.
   string stable_id = 10;
+  // As in Part, for a device that is its own only part.
+  Operable operable = 11;
 }
 
 // Part is one function or channel of a device: a relay, a sensor, a port.
 message Part {
-  // 5 is kept for whether the house lets the catalog operate the part.
-  reserved 5;
   // The part's ID, unique in the whole list.
   string id = 1;
   // Its name without the device's, or empty for the main one.
@@ -217,6 +288,8 @@ message Part {
   string stable_id = 3;
   // The place it is in, where that is not the device's.
   string place = 4;
+  // What the house allows with it. Missing: nothing.
+  Operable operable = 5;
 }
 
 // Place is a room or a floor.

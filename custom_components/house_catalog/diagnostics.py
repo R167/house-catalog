@@ -4,7 +4,14 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 
-from .const import ADDRESS, CONF_KEY, CONF_ROOMS
+from .const import (
+    ADDRESS,
+    COMMAND_KEYS,
+    CONF_ASSISTANTS,
+    CONF_CONTROL,
+    CONF_KEY,
+    CONF_ROOMS,
+)
 from .sender import HouseCatalogEntry
 
 
@@ -16,6 +23,9 @@ async def async_get_config_entry_diagnostics(
         "address": ADDRESS,
         "has_key": CONF_KEY in entry.data,
         "rooms": len(entry.options[CONF_ROOMS]),
+        "control": len(entry.options.get(CONF_CONTROL, [])),
+        "assistants": entry.options.get(CONF_ASSISTANTS, False),
+        "command_keys": list(COMMAND_KEYS),
     }
     if sender := getattr(entry, "runtime_data", None):
         out |= {
@@ -27,5 +37,6 @@ async def async_get_config_entry_diagnostics(
             "devices": len(sender.shared.devices),
             "entities": len(sender.shared.kinds),
             "connected": len(sender.connected),
+            "operable": len(sender.shared.operable),
         }
     return out
