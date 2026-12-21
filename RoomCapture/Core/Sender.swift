@@ -18,8 +18,8 @@ import Network
     func closePage()
     func stayAwake(_ on: Bool)
     func title(_ dir: URL, house: [String: [String]]) async throws -> Title
-    /// Some time to go on with after the app was left. `over`: it ends now. What this gives has to be called at the end, or iOS ends the app.
-    func time(_ name: String, over: @escaping @MainActor () -> Void) -> @MainActor () -> Void
+    /// Some time to go on with after the app was left. `over`: it ends now. What this gives has to be called at the end, or iOS ends the app. nil: iOS refuses.
+    func time(_ name: String, over: @escaping @MainActor () -> Void) -> (@MainActor () -> Void)?
     func mayAskToNotify() async -> Bool
     func askToNotify() async
     func notify(_ text: String, then: @escaping @MainActor () -> Void)
@@ -620,13 +620,13 @@ final class Sender: ObservableObject {
         // Leaving the app gives a few seconds. What is not done by then is done at the next start.
         var over: @MainActor () -> Void = {}
         let end = phone.time("delete") { over() }
-        over = end
+        over = { end?() }
         Task {
             let bad = trash.restore(await d.check?.value ?? [])
             let gone = d.ids.filter { !bad.contains($0) }
             if !bad.isEmpty { refresh() }
             await clear(gone)
-            end()
+            end?()
         }
     }
 

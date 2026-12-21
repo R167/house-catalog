@@ -29,8 +29,8 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
     var sessions: URL { base.appendingPathComponent("sessions") }
     var support: URL { base.appendingPathComponent("support") }
     var exports: URL { base.appendingPathComponent("exports") }
-    var slowReader = false, code = ""
-    private(set) var pages = 0, asked = 0, awake = false, notes: [String] = [], running = 0
+    var slowReader = false, refuses = false, code = ""        // refuses: no time after leaving
+    private(set) var pages = 0, asked = 0, awake = false, notes: [String] = [], running = 0, times = 0
     private var over: [String: @MainActor () -> Void] = [:]
 
     init(_ base: URL, _ store: CredentialStore, _ defaults: MemoryDefaults = MemoryDefaults([:])) { (self.base, self.store, self.defaults) = (base, store, defaults) }
@@ -52,7 +52,9 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
     func closePage() {}
     func stayAwake(_ on: Bool) { awake = on }
     func title(_ dir: URL, house: [String: [String]]) async throws -> Title { Title(room: "Office") }
-    func time(_ name: String, over: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
+    func time(_ name: String, over: @escaping @MainActor () -> Void) -> (@MainActor () -> Void)? {
+        times += 1
+        if refuses { return nil }
         running += 1; self.over[name] = over
         var ended = false
         return { if !ended { ended = true; self.running -= 1 } }
@@ -266,6 +268,26 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
         check("back: the note goes, and there is time again", a.phone.notes.isEmpty && a.phone.running == 1)
         try await control("speed=0")
         await until("and it is sent") { a.sender.sent(walk)?.code == "CP-1" }
+        a.end(all)
+    }
+
+    print("the app: left, and iOS refuses the time")
+    do {
+        let a = try await App(capture)
+        await a.signIn()
+        try await control("speed=2000000")
+        a.phone.refuses = true
+        let asked = a.phone.times
+        a.send(walk)
+        await until("on its way") { if case .sending(let p) = a.sender.step { p > 0.02 && a.sender.going } else { false } }
+        check("it asked, and got none", a.phone.times == asked + 1 && a.phone.running == 0)
+        a.phone.leave(); a.phone.refuses = false; a.phone.comeBack()
+        check("back: it asks again, and has time for when it is left again", a.phone.times == asked + 2 && a.phone.running == 1)
+        a.phone.leave(long: true)
+        check("then it is told before iOS halts it", a.phone.notes.count == 1 && a.phone.running == 0)
+        a.phone.comeBack()
+        try await control("speed=0")
+        await until("and it is sent") { a.sender.sent(walk)?.code == "CP-1" && a.phone.running == 0 }
         a.end(all)
     }
 

@@ -237,7 +237,9 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         Awake.keep("walk", false)
         mode = .idle
         audio?.stop()
+        #if DEBUG && targetEnvironment(simulator)
         if writer == nil { startedAt = nil; walking?(false) }        // nothing to save, so nobody else says that it is over
+        #endif
         end()
     }
 

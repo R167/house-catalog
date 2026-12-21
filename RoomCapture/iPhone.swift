@@ -33,11 +33,11 @@ import UserNotifications
 
     func title(_ dir: URL, house: [String: [String]]) async throws -> Title { try await Titles.title(dir, house: house) }
 
-    func time(_ name: String, over: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
+    func time(_ name: String, over: @escaping @MainActor () -> Void) -> (@MainActor () -> Void)? {
         var id = UIBackgroundTaskIdentifier.invalid
         let end: @MainActor () -> Void = { if id != .invalid { UIApplication.shared.endBackgroundTask(id); id = .invalid } }
         id = UIApplication.shared.beginBackgroundTask(withName: name) { MainActor.assumeIsolated { over() } }
-        return end
+        return id == .invalid ? nil : end
     }
 
     func mayAskToNotify() async -> Bool {

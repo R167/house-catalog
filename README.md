@@ -33,6 +33,8 @@ A new case of sending or deleting goes in `sendtest/`, which takes milliseconds 
 
 A simulator has no LiDAR, so recording itself is only tested on a phone.
 
+Leaving the app during an upload is tested by hand only, on a phone: upload a long walk, go to the Home Screen, wait for “Upload paused” (about half a minute), tap it, and see the upload go on.
+
 ## Install on your phone
 
     ./phone.sh          # build, sign, install over the cable or Wi-Fi
