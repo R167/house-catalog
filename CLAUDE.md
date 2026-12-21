@@ -5,8 +5,9 @@ Read [README.md](README.md) first: what the app is, how to build, test and insta
 ## Before you commit
 
 - While you work: `./check.sh quick`, about half a minute. Before a commit `./check.sh` must pass, under a minute.
-- After a change to a screen, to `iPhone.swift` or to what iOS asks, and before a release: `./fakes.sh test`, about two minutes. One test: `./fakes.sh test testWalk`.
-- **Five minutes is the ceiling for all of it**, `./check.sh release` from a clean checkout with the simulator off; the usual run is far below. It ends with its time and the slowest screen tests. A new test that would break the budget replaces another or is merged into one; the budget is not raised. What the app decides (sending, pausing, retrying, deleting) is tested in `sendtest/`, not on a screen. No fixed sleeps, no big files.
+- After a change to a screen, to `iPhone.swift` or to what iOS asks: `./check.sh screens`, about two minutes. Before a release: `./check.sh release`. One test: `./fakes.sh test testWalk`.
+- `check.sh` runs only what a change can affect. A group of tests that passed on the same files and tools is skipped, also when it passed in another worktree; each line says why a group runs. `--all` runs everything. `affects` in `passed.sh` says which files belong to which group: when a test begins to read another file, say so there. A file that it does not name makes every group run. `./fakes.sh test` and `./sendtest.sh` always run, and do not count as a pass.
+- **Five minutes is the ceiling for all of it**, `./check.sh release --all` from a clean checkout with the simulator off; the usual run is far below. It ends with its time and the slowest screen tests. A new test that would break the budget replaces another or is merged into one; the budget is not raised. What the app decides (sending, pausing, retrying, deleting) is tested in `sendtest/`, not on a screen. No fixed sleeps, no big files.
 - `xcodebuild`, `swiftc`, `simctl` and `devicectl` do not work in a sandbox.
 - `PHONE="iPhone 17e" ./fakes.sh` uses a simulator of its own. Shut it down when you are done.
 

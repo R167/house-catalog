@@ -4,6 +4,7 @@ made() { echo "$NOW" > "$1.made"; }
 build() {
   local c=build/core t flags=(-O -wmo -num-threads 8 -D DEBUG -D FAULTS -target arm64-apple-macos26.0 -module-cache-path build/mc)
   mkdir -p $c
+  printf '%s\n' RoomCapture/Core/*.swift coretest/*.swift > $c/coretest.files; printf '%s\n' RoomCapture/Core/*.swift sendtest/*.swift > $c/sendtest.files      # check.sh compares them with passed.sh
   if ! same $c/core RoomCapture/Core/*.swift; then
     rm -f $c/*.made
     xcrun swiftc "${flags[@]}" -enable-testing -parse-as-library -module-name Core -emit-library -static -emit-module -emit-module-path $c/Core.swiftmodule -o $c/libCore.a RoomCapture/Core/*.swift

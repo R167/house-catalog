@@ -20,8 +20,8 @@ fi
 if git rev-parse -q --verify "refs/tags/$TAG" > /dev/null; then echo "$TAG is published already: the next one needs a new commit"; exit 1; fi
 
 mkdir -p build
-if [ "$(cat build/checked 2>/dev/null)" = "$(checked)" ]; then echo "== checks: check.sh passed on exactly this already"
-else echo "== checks"; ./check.sh > build/check.log 2>&1 || { tail -20 build/check.log; exit 1; }; fi
+./check.sh > build/check.log 2>&1 || { tail -30 build/check.log; exit 1; }
+grep '^== ' build/check.log
 
 echo "== archive of $VERSION ($BUILD)"
 rm -rf "$OUT"; mkdir -p "$OUT"

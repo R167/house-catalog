@@ -13,7 +13,7 @@ U=$(xcrun simctl list devices available -j | /usr/bin/python3 -c "import json,sy
 # One at a time, from whatever checkout: they share the simulator.
 LOCK=${TMPDIR:-/tmp}/$N.pid; if [ -f "$LOCK" ] && kill -0 "$(cat "$LOCK")" 2>/dev/null; then echo "another fakes.sh is using the simulator $N" >&2; exit 1; fi; echo $$ > "$LOCK"
 WALK=build/synth/2030-01-01_100000-walk
-[ -f $WALK.zip ] || ./check.sh > build/check.log 2>&1 || { tail -20 build/check.log; exit 1; }
+./check.sh captures
 rm -rf build/capture; mkdir -p build/capture; unzip -q $WALK.zip -d build/capture
 xcrun simctl boot "$U" 2>/dev/null || true          # it starts while Xcode builds
 X=(-configuration Debug -destination "id=$U" -quiet)
