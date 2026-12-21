@@ -44,7 +44,7 @@ This installs **Room Capture Dev**, with a blue icon and the bundle ID `<yours>.
     ./publish.sh --dry-run      # checks, builds and inspects; nothing leaves the Mac
     ./publish.sh                # the same, then uploads and tags the commit
 
-It publishes what git has, so commit first. The upload uses the account that is signed in to Xcode. The app needs a record in App Store Connect before the first one. The version is `MARKETING_VERSION` in `Config/App.xcconfig`. The build number is the number of commits, because TestFlight takes each number once.
+It publishes what git has, so commit first. The upload uses the account that is signed in to Xcode. The app needs a record in App Store Connect before the first one. The app that we publish is `dev.r167.apps.roomcapture`; to publish your own, set another `APP_BUNDLE_ID` in `Config/Local.xcconfig`. The version is `MARKETING_VERSION` in `Config/App.xcconfig`. The build number is the number of commits, because TestFlight takes each number once.
 
 With `AFTER_UPLOAD` in `Config/Local.xcconfig`, `publish.sh` runs that command after a successful upload, for example to give the build to the testers.
 
