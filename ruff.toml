@@ -1,0 +1,12 @@
+target-version = "py314"
+
+[lint]
+select = ["E", "F", "W", "I", "UP", "B", "ASYNC", "SIM", "RUF", "D", "S", "PL"]
+ignore = ["D203", "D213", "D413", "E501", "PLR2004", "PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLC0415", "RUF012", "S101", "S311", "PLR0917", "ASYNC109", "ASYNC110"]
+
+[lint.per-file-ignores]
+"tests/*" = ["S", "SLF", "D", "PLR"]
+
+[lint.isort]
+force-sort-within-sections = true
+combine-as-imports = true

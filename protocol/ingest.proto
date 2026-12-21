@@ -1,0 +1,321 @@
+syntax = "proto3";
+
+// What a house sends to the catalog: its devices, and what they show now.
+//
+// Every call is opened by the sender, a program at the house. The service
+// answers over the Connect protocol, so a call is an ordinary POST with JSON:
+//
+//   POST /house.ingest.v1.IngestService/Report
+//   Content-Type: application/json
+//   Connect-Protocol-Version: 1
+//   Authorization: Bearer <source key>
+//
+// Both sides ignore fields they do not know.
+package house.ingest.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// IngestService takes in what one source of a house sends. It gives out no
+// records and calls nobody.
+service IngestService {
+  // Exchange turns a one-time code into a source key. It is the only call
+  // without an Authorization header.
+  //
+  // Errors: not_found, the code is wrong, used or too old;
+  // failed_precondition, the code is for another source than source_id, and
+  // stays valid; resource_exhausted, too many wrong codes.
+  rpc Exchange(ExchangeRequest) returns (ExchangeResponse);
+
+  // Report says that the sender is there, and what is new: devices, values,
+  // both, or nothing. A sender has at most one Report open at a time.
+  //
+  // Errors: unauthenticated, the key is not valid any more; aborted, another
+  // copy of the sender uses the same key and took over; resource_exhausted, too
+  // much or too often; invalid_argument, the message breaks a rule and nothing
+  // of it was kept.
+  rpc Report(ReportRequest) returns (ReportResponse);
+
+  // Disconnect gives up the key, which stops at once. A sender calls it when a
+  // person removes it. The source stays in the catalog until a person removes
+  // it there too.
+  rpc Disconnect(DisconnectRequest) returns (DisconnectResponse);
+}
+
+// ExchangeRequest is a code, and who asks.
+message ExchangeRequest {
+  // The code that the browser brought back, or the one that a person typed:
+  // 12 characters of 0-9 and A-Z without I, L, O and U. In a typed code,
+  // lower case, spaces and hyphens do not matter, and I, L and O are read as
+  // 1, 1 and 0.
+  string code = 1;
+  // The PKCE verifier (RFC 7636, S256) of the attempt that the browser's code
+  // belongs to. Empty for a typed code.
+  string code_verifier = 2;
+  // What sends: lower case letters, digits and hyphens, such as
+  // "home-assistant". The approve page has the same name as client_id.
+  string app = 3;
+  // The sender's version, such as "1.0.0".
+  string app_version = 4;
+  // An ID of this installation that stays the same when it connects again:
+  // 16 to 128 letters, digits, hyphens and underscores that say nothing about
+  // the house. By it, a source that was removed and added again is found.
+  string instance = 5;
+  // To connect a source again: its ID from the first ExchangeResponse. A code
+  // for another source is then refused, as the rooms were chosen for this one.
+  string source_id = 6;
+}
+
+// ExchangeResponse has the key. It is shown this once.
+message ExchangeResponse {
+  // "hcsk_" and 43 letters and digits. It can only send for this source. Any
+  // earlier key of the source stopped with this answer.
+  string key = 1;
+  // The source's ID, for ExchangeRequest.source_id. It is no secret.
+  string source_id = 2;
+  // The source's name, as typed in the catalog.
+  string source_name = 3;
+  // The name of the house that the values go to.
+  string house_name = 4;
+}
+
+// ReportRequest is one message. Without devices and values it is a sign of
+// life.
+message ReportRequest {
+  // A random ID, 16 to 64 letters, digits, hyphens and underscores, that the
+  // sender makes at each start and after each Report that failed or had no
+  // answer.
+  string run = 1;
+  // 1 for the first Report of a run, then one more each time.
+  uint32 number = 2;
+  // The sender's clock when it sent this. Times in the message are corrected
+  // by it.
+  google.protobuf.Timestamp sent_at = 3;
+  // The revision of the last Connected that the sender got, or empty.
+  string connected_revision = 4;
+  // The complete list of shared devices: in the first Report of a run, when it
+  // changed, and once an hour. Missing means that nothing changed; present and
+  // empty means that nothing is shared.
+  DeviceList devices = 5;
+  // Values of connected devices.
+  ValueList values = 6;
+}
+
+// ReportResponse says what the sender does next.
+message ReportResponse {
+  // The source is paused in the catalog and what came was dropped. The sender
+  // sends signs of life only, until this is false.
+  bool paused = 1;
+  // What to send values of. Set only when it differs from
+  // connected_revision. The next Report then has all values.
+  Connected connected = 2;
+  // The next Report has the device list.
+  bool send_devices = 3;
+  // The next Report has all values.
+  bool send_values = 4;
+  // Seconds between two Reports when nothing urgent happens. 0 means 60.
+  uint32 interval_seconds = 5;
+  // What was not kept, the first 20. The rest of the message was.
+  repeated Refused refused = 6;
+}
+
+// DisconnectRequest is empty: the key says which source.
+message DisconnectRequest {}
+
+// DisconnectResponse is empty.
+message DisconnectResponse {}
+
+// DeviceList is everything that the house shares. What is missing from it is
+// not shared any more, and its values are dropped.
+message DeviceList {
+  // At most 2,000.
+  repeated Device devices = 1;
+  // The rooms and floors that devices name, and no others. At most 500.
+  repeated Place places = 2;
+}
+
+// Device is a thing in the house, as the sending system knows it.
+//
+// An ID is a kind and a value with a colon between, at most 255 bytes, such as
+// "device_id:3f2a" or "entity_id:lock.front_door". It stays the same for as
+// long as the thing does.
+message Device {
+  // The device's ID.
+  string id = 1;
+  // Its name there. Names have at most 200 characters.
+  string name = 2;
+  // What it is.
+  DeviceType type = 3;
+  // Maker, model and serial number, where the device says so.
+  string make = 4;
+  // See make.
+  string model = 5;
+  // See make. Together with macs it finds the recorded device.
+  string serial = 6;
+  // Its network addresses, as "02:00:5e:10:00:01".
+  repeated string macs = 7;
+  // The ID of the place it is in, or empty.
+  string place = 8;
+  // What it is made of. Values belong to a part, or to the device itself. A
+  // device has at most 200.
+  repeated Part parts = 9;
+  // An ID that stays when `id` changes, or empty.
+  string stable_id = 10;
+}
+
+// Part is one function or channel of a device: a relay, a sensor, a port.
+message Part {
+  // The part's ID, unique in the whole list.
+  string id = 1;
+  // Its name without the device's, or empty for the main one.
+  string name = 2;
+  // An ID that stays when `id` changes, or empty.
+  string stable_id = 3;
+  // The place it is in, where that is not the device's.
+  string place = 4;
+}
+
+// Place is a room or a floor.
+message Place {
+  // The place's ID.
+  string id = 1;
+  // Its name.
+  string name = 2;
+  // What it is.
+  PlaceType type = 3;
+  // The ID of the floor that a room is on, or empty.
+  string floor = 4;
+  // A floor's number. 0 is the ground floor; missing means not known.
+  optional int32 level = 5;
+}
+
+// Connected is what in the catalog has a record, so what values are wanted of.
+message Connected {
+  // Names this list.
+  string revision = 1;
+  // IDs of devices and parts. A device stands for all its parts.
+  repeated string ids = 2;
+}
+
+// ValueList is what connected devices show now.
+message ValueList {
+  // These are all values, so what is not here has none any more. When false,
+  // these are the ones that changed, and all others are as last sent.
+  bool full = 1;
+  // At most 5,000, each pair of id and kind once.
+  repeated Value values = 2;
+}
+
+// Value is one thing that a device or part shows.
+message Value {
+  // The device or part.
+  string id = 1;
+  // What is said about it.
+  Kind kind = 2;
+  // When it was so by the sender's clock: when a state began, or when a
+  // measurement was last taken.
+  google.protobuf.Timestamp at = 3;
+  // What it is. A sender always says one of these: nothing is left out
+  // because it is not known.
+  oneof state {
+    // Yes or no, for the kinds that say so.
+    bool yes = 4;
+    // A measurement, in `unit`.
+    double number = 5;
+    // Neither yes nor no, or a mode: "jammed", "heating". Lower case letters
+    // and underscores, at most 32.
+    string word = 6;
+    // There is no value, and why.
+    Missing missing = 7;
+  }
+  // The unit of `number`.
+  Unit unit = 8;
+}
+
+// Refused is something that the catalog did not keep.
+message Refused {
+  // The device, part or place.
+  string id = 1;
+  // The value's kind, when it was a value.
+  Kind kind = 2;
+  // Why, for a person who reads a log.
+  string reason = 3;
+}
+
+// Kind is what a value says. There is no kind for people, phones, cameras,
+// motion, alarms, calendars, lists or what is playing, and none is planned.
+enum Kind {
+  // Not said, or newer than the reader. A value with it is refused.
+  KIND_UNSPECIFIED = 0;
+  // A light, switch, fan, humidifier or media player is on. yes or word.
+  KIND_ON = 1;
+  // A lock is locked. yes or word. Urgent.
+  KIND_LOCKED = 2;
+  // A door, window, gate or garage door is open. yes or word. Urgent.
+  KIND_OPEN = 3;
+  // A blind, curtain, shade, shutter or awning is open. yes or word.
+  KIND_SHADE = 4;
+  // A valve is open. yes or word.
+  KIND_VALVE = 5;
+  // A leak sensor is wet. yes. Urgent.
+  KIND_WET = 6;
+  // What heating or cooling does: "heating", "cooling", "idle", "off". word.
+  KIND_HVAC = 7;
+  // number, in degrees Celsius or Fahrenheit.
+  KIND_TEMPERATURE = 8;
+  // number, in percent.
+  KIND_HUMIDITY = 9;
+  // number, in watts.
+  KIND_POWER = 10;
+}
+
+// Unit is the unit of a number.
+enum Unit {
+  // Not a number.
+  UNIT_UNSPECIFIED = 0;
+  // Degrees Celsius.
+  UNIT_CELSIUS = 1;
+  // Degrees Fahrenheit.
+  UNIT_FAHRENHEIT = 2;
+  // Percent.
+  UNIT_PERCENT = 3;
+  // Watts.
+  UNIT_WATT = 4;
+}
+
+// Missing is why there is no value. Neither is ever shown as off or closed.
+enum Missing {
+  // Not said. A value with it is refused.
+  MISSING_UNSPECIFIED = 0;
+  // The device is there and has not said it.
+  MISSING_UNKNOWN = 1;
+  // The device cannot be reached.
+  MISSING_UNAVAILABLE = 2;
+}
+
+// DeviceType is what a device is.
+enum DeviceType {
+  // Not known. The device is kept.
+  DEVICE_TYPE_UNSPECIFIED = 0;
+  // A light, switch, plug, media player or anything else that does something.
+  DEVICE_TYPE_SMART_DEVICE = 1;
+  // It only measures.
+  DEVICE_TYPE_SENSOR = 2;
+  // A door lock.
+  DEVICE_TYPE_LOCK = 3;
+  // A thermostat.
+  DEVICE_TYPE_THERMOSTAT = 4;
+  // A blind, curtain or shutter.
+  DEVICE_TYPE_SHADE = 5;
+  // Other heating, cooling or air equipment.
+  DEVICE_TYPE_HVAC_EQUIPMENT = 6;
+}
+
+// PlaceType is what a place is.
+enum PlaceType {
+  // Not said. The place is refused.
+  PLACE_TYPE_UNSPECIFIED = 0;
+  // A room or another area.
+  PLACE_TYPE_AREA = 1;
+  // A floor.
+  PLACE_TYPE_FLOOR = 2;
+}

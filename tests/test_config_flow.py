@@ -1,0 +1,178 @@
+"""Connecting, choosing rooms, and connecting again."""
+
+from urllib.parse import parse_qs, urlsplit
+
+from homeassistant.config_entries import SOURCE_USER
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.setup import async_setup_component
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.house_catalog.const import DOMAIN
+
+from .conftest import House
+from .receiver import Receiver
+
+
+@pytest.fixture(autouse=True)
+def my(hass: HomeAssistant) -> None:
+    """Have My Home Assistant, as an installation has by default."""
+    hass.config.components.add("my")
+
+
+async def _way(hass: HomeAssistant, flow: dict, way: str) -> dict:
+    assert flow["type"] is FlowResultType.MENU
+    return await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {"next_step_id": way}
+    )
+
+
+async def _new(hass: HomeAssistant, way: str) -> dict:
+    flow = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    return await _way(hass, flow, way)
+
+
+async def test_code(hass: HomeAssistant, house: House, receiver: Receiver) -> None:
+    """A wrong code is refused, a right one leads to the rooms."""
+    flow = await _new(hass, "code")
+    flow = await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {"code": "K7QM-4TXR-92HD"}
+    )
+    assert flow["errors"] == {"code": "wrong_code"}
+    code = receiver.new_code()
+    typed = f"{code[:4]}-{code[4:8]}-{code[8:]}".lower()
+    flow = await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {"code": typed}
+    )
+    assert flow["step_id"] == "rooms"
+    assert flow["description_placeholders"] == {"house": "Larkspur Lane"}
+    (field,) = flow["data_schema"].schema
+    assert field.default() == ["bedroom", "hall", "kitchen"]
+    options = flow["data_schema"].schema[field].config["options"]
+    assert [option["label"] for option in options] == [
+        "Bedroom (1 device)",
+        "Hall (2 devices)",
+        "Kitchen (1 device)",
+        "No area (1 device)",
+    ]
+    assert receiver.reports == []
+    flow = await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {"rooms": ["hall"]}
+    )
+    assert flow["type"] is FlowResultType.CREATE_ENTRY
+    assert flow["title"] == "Larkspur Lane"
+    assert flow["options"] == {"rooms": ["hall"]}
+    assert flow["data"]["key"] == receiver.key
+    asked = receiver.exchanges[-1]
+    assert len(asked["instance"]) == 32
+    assert "sourceId" not in asked
+
+
+async def test_approve(
+    hass: HomeAssistant, house: House, receiver: Receiver, hass_client_no_auth
+) -> None:
+    """The browser goes to the catalog, and comes back with a code for this attempt."""
+    assert await async_setup_component(hass, "auth", {})
+    flow = await _new(hass, "approve")
+    assert flow["type"] is FlowResultType.EXTERNAL_STEP
+    query = parse_qs(urlsplit(flow["url"]).query)
+    assert query["redirect_uri"] == ["https://my.home-assistant.io/redirect/oauth"]
+    assert urlsplit(flow["url"]).path == "/approve"
+    receiver.codes["approved-code"] = query["code_challenge"][0]
+
+    browser = await hass_client_no_auth()
+    wrong = await browser.get(
+        "/auth/external/callback?code=approved-code&state=made-up"
+    )
+    assert wrong.status == 400
+    answer = await browser.get(
+        "/auth/external/callback",
+        params={"code": "approved-code", "state": query["state"][0]},
+    )
+    assert answer.status == 200
+    flow = await hass.config_entries.flow.async_configure(flow["flow_id"])
+    assert flow["step_id"] == "rooms"
+    assert receiver.exchanges[-1]["codeVerifier"]
+
+
+async def test_not_approved(
+    hass: HomeAssistant, receiver: Receiver, hass_client_no_auth
+) -> None:
+    """Somebody says no."""
+    assert await async_setup_component(hass, "auth", {})
+    flow = await _new(hass, "approve")
+    state = parse_qs(urlsplit(flow["url"]).query)["state"][0]
+    browser = await hass_client_no_auth()
+    await browser.get(
+        "/auth/external/callback", params={"error": "access_denied", "state": state}
+    )
+    flow = await hass.config_entries.flow.async_configure(flow["flow_id"])
+    assert (flow["type"], flow["reason"]) == (FlowResultType.ABORT, "not_approved")
+
+
+async def test_without_my(hass: HomeAssistant, receiver: Receiver) -> None:
+    """Without My Home Assistant the browser could not come back."""
+    hass.config.components.remove("my")
+    flow = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    assert flow["step_id"] == "code"
+
+
+@pytest.mark.parametrize(
+    ("fail", "error"),
+    [
+        ("unavailable", "cannot_connect"),
+        ("resource_exhausted", "too_many"),
+        ("unimplemented", "too_old"),
+    ],
+)
+async def test_errors(
+    hass: HomeAssistant, receiver: Receiver, fail: str, error: str
+) -> None:
+    """Each error has its text."""
+    receiver.fail = fail
+    flow = await _new(hass, "code")
+    flow = await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {"code": "K7QM-4TXR-92HD"}
+    )
+    assert flow["errors"] == {"code": error}
+
+
+async def test_reauth(
+    hass: HomeAssistant, entry: MockConfigEntry, receiver: Receiver
+) -> None:
+    """Connecting again keeps the rooms, and takes only the same source."""
+    old = entry.data["key"]
+    flow = await _way(hass, await entry.start_reauth_flow(hass), "code")
+    code, receiver.source = receiver.new_code(), "another"
+    flow = await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {"code": code}
+    )
+    assert flow["errors"] == {"code": "other_source"}
+    receiver.source = "main-house-ha"
+    flow = await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {"code": code}
+    )
+    assert flow["reason"] == "reauth_successful"
+    assert entry.data["key"] == receiver.key != old
+    assert entry.options["rooms"] == ["hall", "kitchen"]
+
+
+async def test_options(
+    hass: HomeAssistant, entry: MockConfigEntry, receiver: Receiver
+) -> None:
+    """The rooms can be changed."""
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    (field,) = flow["data_schema"].schema
+    assert field.default() == ["hall", "kitchen"]
+    flow = await hass.config_entries.options.async_configure(
+        flow["flow_id"], {"rooms": ["bedroom"]}
+    )
+    assert flow["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert entry.options == {"rooms": ["bedroom"]}

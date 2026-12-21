@@ -1,0 +1,88 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to House Catalog",
+        "menu_options": {
+          "approve": "Approve in the browser",
+          "code": "Use a code"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Connect to House Catalog again",
+        "description": "The catalog no longer accepts this connection: an admin of the house replaced the key, or removed this Home Assistant there. The rooms you chose stay.",
+        "menu_options": {
+          "approve": "Approve in the browser",
+          "code": "Use a code"
+        }
+      },
+      "approve": {
+        "title": "Approve in the catalog"
+      },
+      "code": {
+        "title": "Use a code",
+        "description": "An admin of the house gets the code in the catalog, under Data sources.",
+        "data": {
+          "code": "Code from the catalog"
+        }
+      },
+      "rooms": {
+        "title": "Rooms to share with {house}",
+        "description": "Everybody with access to {house} in the catalog can see the lights, locks, doors, leak sensors, climate and power of these rooms. People, phones, cameras, motion and alarms are never sent.",
+        "data": {
+          "rooms": "Rooms"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "The catalog can't be reached. Check the internet connection of Home Assistant, then try again.",
+      "other_source": "This code is for another source. Get one for this source in the catalog, or remove House Catalog here and add it again.",
+      "too_many": "Too many tries. Wait an hour, then get a new code in the catalog.",
+      "too_old": "This version of House Catalog is too old. Update it, then try again.",
+      "wrong_code": "This code is wrong, used or expired. Get a new one in the catalog."
+    },
+    "abort": {
+      "cannot_connect": "The catalog can't be reached. Check the internet connection of Home Assistant, then start again.",
+      "not_approved": "The connection was not approved in the catalog.",
+      "other_source": "Another source was approved. Start again and approve this one, or remove House Catalog here and add it again.",
+      "reauth_successful": "Connected again.",
+      "too_many": "Too many tries. Wait an hour, then start again.",
+      "too_old": "This version of House Catalog is too old. Update it, then start again.",
+      "wrong_code": "The approval has expired. Start again."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Rooms to share with {house}",
+        "description": "The devices and values of a room that you untick are deleted from the catalog.",
+        "data": {
+          "rooms": "Rooms"
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "not_connected": {
+      "message": "The catalog no longer accepts this connection"
+    }
+  },
+  "issues": {
+    "not_sending": {
+      "title": "House Catalog can't send",
+      "description": "Nothing has reached the catalog for a few minutes: {error}\n\nCheck the internet connection of Home Assistant. When it works again, everything is sent."
+    },
+    "other_copy": {
+      "title": "House Catalog runs twice",
+      "description": "Another Home Assistant, such as a restored backup, sends with the same connection. This one has stopped.\n\nRemove House Catalog from the one you don't use. To send from here, reload House Catalog."
+    },
+    "too_large": {
+      "title": "Too much is shared with House Catalog",
+      "description": "The catalog takes at most 2,000 devices and 5,000 values. Nothing is sent until there are fewer.\n\nOpen the settings of House Catalog and share fewer rooms."
+    },
+    "unimplemented": {
+      "title": "House Catalog is too old",
+      "description": "The catalog needs a newer version. Update House Catalog in the Marketplace, then restart Home Assistant."
+    }
+  }
+}

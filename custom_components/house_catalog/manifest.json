@@ -1,0 +1,14 @@
+{
+  "domain": "house_catalog",
+  "name": "House Catalog",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": ["auth"],
+  "documentation": "https://example.com/house-catalog-homeassistant",
+  "integration_type": "service",
+  "iot_class": "cloud_push",
+  "issue_tracker": "https://example.com/house-catalog-homeassistant/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}
