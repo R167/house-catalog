@@ -11,7 +11,7 @@ Home Assistant 2026.11 and later have HACS built in, as the Marketplace. Add thi
 1. Under Settings, Marketplace, select **Add from link**, enter `https://github.com/R167/house-catalog-homeassistant`, and select **Add**. If you have not connected a GitHub account, it asks you to do that first.
 2. Open House Catalog in the list and install it. Restart Home Assistant if it asks you to. After copying by hand, always restart it.
 3. Under Settings, Devices & services, choose Add integration, then House Catalog.
-4. Choose **Approve in the browser**, and approve in the catalog. If you sign in to the catalog in another browser, choose **Use a code**: an admin of the house gets one in the catalog under Data sources. It works once, for one hour.
+4. Choose **Approve in the browser**, and approve in the catalog. If you opened Home Assistant at an address that the internet can reach, the browser returns through My Home Assistant, which may ask you for that address. If you sign in to the catalog in another browser, choose **Use a code**: an admin of the house gets one in the catalog under Data sources. It works once, for one hour.
 5. Choose the rooms to share.
 
 Without the Marketplace, copy `custom_components/house_catalog` into the `custom_components` folder of your configuration, and go on with step 2. Then you also copy every update.
@@ -53,7 +53,7 @@ Everybody with access to your house in the catalog sees what you share. Locks an
 - The connection has a key that can only send, and only for this house. Home Assistant stores it like the passwords of other integrations, in `.storage/core.config_entries` and in your backups.
 - An admin of the house can replace the key or remove this Home Assistant in the catalog. The old key stops at once.
 - Everything goes over HTTPS to `https://house-ingest.ext.r167.dev`, which is set in [`const.py`](custom_components/house_catalog/const.py). It opens no port and takes no commands.
-- Like every custom integration, it runs with full access to your Home Assistant. It is about 970 lines and needs no other packages, so you or Claude Code can read all of it before you install it, and the changes before you update.
+- Like every custom integration, it runs with full access to your Home Assistant. It is about 1,000 lines and needs no other packages, so you or Claude Code can read all of it before you install it, and the changes before you update.
 
 A prompt for Claude Code, in a copy of this repository:
 
@@ -83,7 +83,7 @@ To stop for good:
 
 ## Development
 
-[`protocol/ingest.proto`](protocol/ingest.proto) describes every message.
+[`protocol/ingest.proto`](protocol/ingest.proto) describes every message, and [`protocol/returns.json`](protocol/returns.json) the addresses to which the catalog sends the browser back. Both are copies of the catalog's.
 
 ```sh
 python3.14 -m venv .venv

@@ -1,14 +1,19 @@
 """Connecting, choosing rooms, and connecting again."""
 
+import json
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.http import current_request
 from homeassistant.setup import async_setup_component
+from multidict import CIMultiDict
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.house_catalog.config_flow import OWN_RETURN
 from custom_components.house_catalog.const import DOMAIN
 
 from .conftest import House
@@ -96,6 +101,61 @@ async def test_approve(
     flow = await hass.config_entries.flow.async_configure(flow["flow_id"])
     assert flow["step_id"] == "rooms"
     assert receiver.exchanges[-1]["codeVerifier"]
+
+
+def test_own_return() -> None:
+    """The rule is the catalog's, so that it refuses no address that is sent."""
+    rule = json.loads(
+        (Path(__file__).parent.parent / "protocol/returns.json").read_text()
+    )
+    assert OWN_RETURN.pattern == rule["pattern"]
+    assert [a for a in rule["accepted"] if not OWN_RETURN.fullmatch(a)] == []
+    assert [a for a in rule["refused"] if OWN_RETURN.fullmatch(a)] == []
+
+
+MY = "https://my.home-assistant.io/redirect/oauth"
+LOCAL = "http://homeassistant.local:8123"
+PUBLIC = "https://ha.example.com"
+
+
+@pytest.mark.parametrize(
+    ("my_loaded", "opened_at", "comes_back_to"),
+    [
+        (True, LOCAL, f"{LOCAL}/auth/external/callback"),
+        (False, LOCAL, f"{LOCAL}/auth/external/callback"),
+        (True, PUBLIC, MY),
+        (True, None, MY),
+        (False, PUBLIC, None),
+    ],
+)
+async def test_return_address(
+    hass: HomeAssistant,
+    receiver: Receiver,
+    my_loaded: bool,
+    opened_at: str | None,
+    comes_back_to: str | None,
+) -> None:
+    """The browser comes straight back where it can. A code is always a way too."""
+    if not my_loaded:
+        hass.config.components.remove("my")
+
+    class Request:
+        headers = CIMultiDict({"HA-Frontend-Base": opened_at} if opened_at else {})
+
+    token = current_request.set(Request())
+    try:
+        flow = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+        if comes_back_to is None:
+            assert flow["step_id"] == "code"
+            return
+        assert flow["menu_options"] == ["approve", "code"]
+        flow = await _way(hass, flow, "approve")
+    finally:
+        current_request.reset(token)
+    query = parse_qs(urlsplit(flow["url"]).query)
+    assert query["redirect_uri"] == [comes_back_to]
 
 
 async def test_not_approved(

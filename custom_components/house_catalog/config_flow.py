@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 import hashlib
+import re
 from typing import Any
 
 from homeassistant.config_entries import (
@@ -14,8 +15,11 @@ from homeassistant.config_entries import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar, instance_id
 from homeassistant.helpers.config_entry_oauth2_flow import (
+    AUTH_CALLBACK_PATH,
+    HEADER_FRONTEND_BASE,
     LocalOAuth2ImplementationWithPkce,
 )
+from homeassistant.helpers.http import current_request
 from homeassistant.helpers.selector import (
     SelectOptionDict,
     SelectSelector,
@@ -38,6 +42,19 @@ from .const import (
 from .shared import rooms
 
 APP = "home-assistant"
+# This Home Assistant's own address, where the public internet can't reach it. The
+# catalog takes no other: it is the pattern of protocol/returns.json.
+OCTET = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])"
+OWN_RETURN = re.compile(
+    "^https?://("
+    f"(10|127)([.]{OCTET}){{3}}"
+    "|(192[.]168|169[.]254|172[.](1[6-9]|2[0-9]|3[01])"
+    f"|100[.](6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))([.]{OCTET}){{2}}"
+    r"|\[(::1|(f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):[0-9a-f:]*)\]"
+    "|[a-z][a-z0-9_-]*"
+    "|([a-z0-9_-]+[.])+(local|lan|home[.]arpa|internal)"
+    ")(:[0-9]{1,5})?/auth/external/callback$"
+)
 # The catalog's error codes that have a text of their own.
 ERRORS = {
     "not_found": "wrong_code",
@@ -74,10 +91,27 @@ def _rooms_schema(hass: HomeAssistant, chosen: list[str] | None = None) -> vol.S
     )
 
 
+def _own_return() -> str | None:
+    """Return where the browser can come straight back to, if the catalog takes it."""
+    request = current_request.get()
+    base = request.headers.get(HEADER_FRONTEND_BASE) if request else None
+    address = f"{base}{AUTH_CALLBACK_PATH}"
+    return address if OWN_RETURN.fullmatch(address) else None
+
+
+class _Approval(LocalOAuth2ImplementationWithPkce):
+    """Comes back through My Home Assistant only from where it has to."""
+
+    @property
+    def redirect_uri(self) -> str:
+        """Return the address that the browser comes back to."""
+        return _own_return() or super().redirect_uri
+
+
 class HouseCatalogConfigFlow(ConfigFlow, domain=DOMAIN):
     """Connect this Home Assistant to a house in the catalog."""
 
-    _oauth: LocalOAuth2ImplementationWithPkce
+    _oauth: _Approval
     _approval: dict[str, Any]
     _connected: dict[str, Any]
 
@@ -106,9 +140,8 @@ class HouseCatalogConfigFlow(ConfigFlow, domain=DOMAIN):
         return await self._async_ways("reauth_confirm")
 
     async def _async_ways(self, step_id: str) -> ConfigFlowResult:
-        # The browser comes back through My Home Assistant, the only return
-        # address that the catalog takes.
-        if "my" not in self.hass.config.components:
+        # Without either, the browser has no way back that the catalog takes.
+        if not _own_return() and "my" not in self.hass.config.components:
             return await self.async_step_code()
         return self.async_show_menu(step_id=step_id, menu_options=["approve", "code"])
 
@@ -119,9 +152,7 @@ class HouseCatalogConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is None:
             # Home Assistant's helper signs the state, which names this flow, and
             # its callback view checks it.
-            self._oauth = LocalOAuth2ImplementationWithPkce(
-                self.hass, DOMAIN, APP, f"{ADDRESS}/approve", ""
-            )
+            self._oauth = _Approval(self.hass, DOMAIN, APP, f"{ADDRESS}/approve", "")
             url = await self._oauth.async_generate_authorize_url(self.flow_id)
             return self.async_external_step(step_id="approve", url=url)
         self._approval = user_input
