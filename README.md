@@ -1,6 +1,8 @@
 # House Catalog for Home Assistant
 
-Shows in a house catalog what your devices show in Home Assistant: which lights are on, whether the doors are locked, where a leak sensor is wet. You choose the rooms. It only sends, to `https://house-ingest.ext.r167.dev`. This version can't operate any device, and the catalog gets no access to your Home Assistant.
+Shows in a house catalog what your devices show in Home Assistant: which lights are on, whether the doors are locked, where a leak sensor is wet. You choose the rooms. It sends to `https://house-ingest.ext.r167.dev`, and the catalog gets no access to your Home Assistant.
+
+This version can't control any device. A later one will be able to turn on and off the lights and switches that you choose for it. That will be a list of its own in the settings of House Catalog, empty at first: sharing a room will not let the catalog control anything in it.
 
 You need Home Assistant 2026.11 or later, and an admin of your house in the catalog, which may be you.
 
@@ -54,7 +56,7 @@ Everybody with access to your house in the catalog sees what you share. Locks an
 
 - The connection has a key that can only send, and only for this house. Home Assistant stores it like the passwords of other integrations, in `.storage/core.config_entries` and in your backups.
 - An admin of the house can replace the key or remove this Home Assistant in the catalog. The old key stops at once.
-- Everything goes over HTTPS to `https://house-ingest.ext.r167.dev`, which is set in [`const.py`](custom_components/house_catalog/const.py). It opens no port and takes no commands: over the open connection the catalog can only answer, and say that something changed there, such as which devices have a record.
+- Everything goes over HTTPS to `https://house-ingest.ext.r167.dev`, which is set in [`const.py`](custom_components/house_catalog/const.py). It opens no port, and this version takes no commands: over the open connection the catalog can only answer, and say that something changed there, such as which devices have a record.
 - Like every custom integration, it runs with full access to your Home Assistant. It is about 1,300 lines and needs no other packages, so you or Claude Code can read all of it before you install it, and the changes before you update.
 
 A prompt for Claude Code, in a copy of this repository:
@@ -71,7 +73,7 @@ If the catalog no longer accepts the key, Home Assistant asks you to connect aga
 
 ## Change the rooms
 
-Settings, Devices & services, House Catalog, then the gear. The devices and values of a room that you untick are deleted from the catalog.
+Settings, Devices & services, House Catalog, then the gear. An AI assistant that is connected to your Home Assistant and may change its settings can do it for you: the field is `rooms`, with the IDs of the areas, and `no_area`. The devices and values of a room that you untick are deleted from the catalog.
 
 ## Stop sending
 
