@@ -68,7 +68,7 @@ final class SendTests: XCTestCase {
     func testSend() {
         start()
         see("Not signed in"); see("3 not uploaded."); see("tap Register to connect this app"); shot("01-signed-out")
-        control("speed=6000000")
+        control("speed=1000000")                    // slow enough that it is still on its way when the page has closed
         button("Upload Walk").tap(); register()
         see("Uploading 1 of 1", 30); see("Uploading, ")
         shot("02-uploading")
