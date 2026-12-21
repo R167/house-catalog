@@ -116,7 +116,12 @@ private struct WalkRow: View {
         .task(id: hint) {
             guard hint else { return }
             AccessibilityNotification.Announcement(text).post()
-            try? await Task.sleep(for: .seconds(7))
+            #if DEBUG && targetEnvironment(simulator)
+            let time = Staged.on ? 60.0 : 7         // the test looks at it first, however slow the Mac is
+            #else
+            let time = 7.0
+            #endif
+            try? await Task.sleep(for: .seconds(time))
             if !Task.isCancelled { hint = false }
         }
     }

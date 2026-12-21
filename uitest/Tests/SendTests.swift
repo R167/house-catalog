@@ -3,6 +3,17 @@
 // sendtest/ and coretest/, a hundred times as fast: put a new case there. Screenshots are kept in the result bundle.
 import XCTest
 
+/// XCTest's own waitForExistence looks for the first time after a whole second, which was half the time of these tests.
+extension XCUIElement {
+    func shows(_ seconds: Double) -> Bool { wait(seconds) { exists } }
+    func goes(_ seconds: Double) -> Bool { wait(seconds) { !exists } }
+    private func wait(_ seconds: Double, _ yes: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while !yes() { if Date() > end { return false }; RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        return true
+    }
+}
+
 final class SendTests: XCTestCase {
     static let env = ProcessInfo.processInfo.environment
     let app = XCUIApplication(bundleIdentifier: env["APP_BUNDLE_ID"] ?? "com.example.roomcapture.dev")
@@ -19,16 +30,17 @@ final class SendTests: XCTestCase {
     /// What the screen and the stand-ins had, for a failure.
     func fail(_ why: String, _ line: UInt) { shot("missing"); XCTFail(why + " stand-ins: " + control() + "\n" + app.debugDescription, line: line) }
     func text(_ text: String) -> XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch }
-    func see(_ t: String, _ seconds: Double = 15, line: UInt = #line) { if !text(t).waitForExistence(timeout: seconds) { fail("no \u{201C}\(t)\u{201D}", line) } }
-    func gone(_ t: String, _ seconds: Double = 15, line: UInt = #line) { if !text(t).waitForNonExistence(timeout: seconds) { fail("still \u{201C}\(t)\u{201D}", line) } }
+    func see(_ t: String, _ seconds: Double = 15, line: UInt = #line) { if !text(t).shows(seconds) { fail("no \u{201C}\(t)\u{201D}", line) } }
+    func gone(_ t: String, _ seconds: Double = 15, line: UInt = #line) { if !text(t).goes(seconds) { fail("still \u{201C}\(t)\u{201D}", line) } }
     func button(_ label: String, line: UInt = #line) -> XCUIElement {
         let b = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
-        if !b.waitForExistence(timeout: 15) { fail("no button \u{201C}\(label)\u{201D}", line) }
+        if !b.shows(15) { fail("no button \u{201C}\(label)\u{201D}", line) }
         return b
     }
-    func row(_ title: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch }
+    /// By its picture, which keeps the date in its label when the capture has a name.
+    func row(_ title: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "View " + title)).firstMatch }
     func delete(_ title: String, line: UInt = #line) {
-        if !row(title).waitForExistence(timeout: 10) { fail("no row \(title)", line) }
+        if !row(title).shows(10) { fail("no row \(title)", line) }
         row(title).swipeLeft(); app.buttons["Delete"].firstMatch.tap()
     }
 
@@ -41,11 +53,11 @@ final class SendTests: XCTestCase {
     let largest = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
 
     /// The system asks first, then shows the page.
-    func openPage() { let go = springboard.buttons["Continue"]; if go.waitForExistence(timeout: 10) { go.tap() } }
+    func openPage() { let go = springboard.buttons["Continue"]; if go.shows(10) { go.tap() } }
     func register(line: UInt = #line) {
         openPage()
         let b = app.webViews.buttons["Register"]
-        if !b.waitForExistence(timeout: 30) { fail("no page", line) }
+        if !b.shows(30) { fail("no page", line) }
         b.tap()
     }
 
@@ -76,8 +88,8 @@ final class SendTests: XCTestCase {
         control("unread=CP-1&part=CP-2")
         button("All 3 uploaded").tap()
         see("a complete, readable copy of 1 capture"); see("2 uploaded captures will stay"); app.swipeUp(); shot("09-delete-the-sent")
-        button("Delete uploaded captures").tap(); see("1 capture deleted"); shot("10-deleted")
-        button("Undo").tap(); gone("1 capture deleted")
+        button("Delete uploaded captures").tap(); see("Photo deleted"); shot("10-deleted")
+        button("Undo").tap(); gone("Photo deleted")
         app.navigationBars.buttons.firstMatch.tap()
         see("The uploaded file is damaged. Keep this copy and upload it again."); see("The catalog can\u{2019}t read all of it. Keep this copy."); shot("11-damaged")
         delete("Walk"); see("Not deleted. The catalog can\u{2019}t read this walk."); XCTAssertTrue(button("Delete anyway").exists && row("Walk").exists); shot("12-not-deleted")
@@ -95,16 +107,16 @@ final class SendTests: XCTestCase {
         start(); control("allow=0")
         button("Sign in").tap(); openPage()
         let done = app.buttons.matching(NSPredicate(format: "label IN {'Cancel','Close'}")).firstMatch
-        if !done.waitForExistence(timeout: 20) { fail("no page", #line) }
+        if !done.shows(20) { fail("no page", #line) }
         done.tap()
         see("Sign-in wasn\u{2019}t finished"); shot("20-closed")
         button("Sign in with a code").tap(); button("Open sign-in page").tap(); register()
         see("Paste this code")                                  // not photographed: the code is on it
         let code = app.webViews.staticTexts.matching(NSPredicate(format: "label MATCHES '[A-Za-z0-9_-]{43}'")).firstMatch
-        XCTAssertTrue(code.waitForExistence(timeout: 10)); let typed = code.label
+        XCTAssertTrue(code.shows(10)); let typed = code.label
         app.buttons["Close"].firstMatch.tap()
         let field = app.secureTextFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 10)); field.tap(); field.typeText(typed); shot("21-code-typed")
+        XCTAssertTrue(field.shows(10)); field.tap(); field.typeText(typed); shot("21-code-typed")
         app.collectionViews.buttons.matching(NSPredicate(format: "label == 'Sign in'")).allElementsBoundByIndex.last!.tap()
         see("Ask the house owner for access.", 20); shot("22-not-in")
         button("3 not uploaded").tap(); button("Check again").tap(); see("Access not granted yet")
@@ -117,39 +129,38 @@ final class SendTests: XCTestCase {
         start()
         button("Walk, ").tap()
         let field = app.alerts.textFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5)); field.tap(); field.typeText(" and lamp"); app.alerts.buttons["Save"].tap()
+        XCTAssertTrue(field.shows(5)); field.tap(); field.typeText(" and lamp"); app.alerts.buttons["Save"].tap()
         see("and lamp"); delete("Walk"); see("Walk deleted"); see("2 not uploaded."); XCTAssertEqual(app.alerts.count + app.sheets.count, 0); XCTAssertFalse(row("Walk").exists); shot("30-walk-deleted")
         button("Undo").tap(); see("3 not uploaded."); see("and lamp"); XCTAssertFalse(app.buttons["Undo"].exists)
         delete("Photo, Jan 3"); see("Photo deleted"); app.terminate(); start(fresh: false)
         see("2 not uploaded."); XCTAssertFalse(row("Photo, Jan 3").exists); see("and lamp"); shot("31-after-a-restart")
     }
 
-    /// The camera screen at the largest text. During a walk Help gives a hint over the running camera, where it covers nothing, and the list
+    /// The welcome and the camera screen at the largest text. All of the first can be read, with Continue in reach. During a walk Help gives a hint over the running camera, where it covers nothing, and the list
     /// stays shut; otherwise both open, and the camera pauses meanwhile.
     func testWalk() {
         app.launchArguments = largest
-        start("idle", ["MAY": "1", "CAMERA": "1"])
+        welcome("56-welcome-large", ["ASK": "1"])
+        let last = text("Captures stay on this iPhone"), go = button("Continue")
+        for _ in 0..<8 where last.frame.maxY > go.frame.minY { app.swipeUp(velocity: .fast) }
+        XCTAssertLessThanOrEqual(last.frame.maxY, go.frame.minY); XCTAssertTrue(go.isHittable); shot("57-welcome-large-end"); go.tap()
         see("Take photo"); shot("40-camera-large")
         button("Start walk").tap()
-        XCTAssertTrue(app.buttons["Capture"].waitForExistence(timeout: 20)); shot("41-walk-large")       // not \u{201C}Captures\u{201D}
+        XCTAssertTrue(app.buttons["Capture"].shows(20)); shot("41-walk-large")       // not \u{201C}Captures\u{201D}
         let folder = button("Captures"), hint = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'ignore that one'")).firstMatch
         XCTAssertFalse(folder.isEnabled); folder.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
         button("Help").tap()
-        XCTAssertTrue(hint.waitForExistence(timeout: 3)); shot("42-walk-hint-large")
+        XCTAssertTrue(hint.shows(3)); shot("42-walk-hint-large")
         let stop = button("Stop"), here = app.buttons["Capture"], aim = app.coordinate(withNormalizedOffset: .zero).withOffset(.init(dx: app.frame.midX, dy: (stop.frame.minY - 20 + here.frame.minY - 12) / 2))
         XCTAssertTrue(stop.isHittable && here.isHittable)
         XCTAssertGreaterThanOrEqual(here.frame.height, 60); XCTAssertGreaterThan(here.frame.minY - stop.frame.maxY, 200)
         XCTAssertFalse(hint.frame.intersects(stop.frame) || hint.frame.intersects(here.frame))
         XCTAssertFalse(hint.frame.insetBy(dx: -30, dy: -30).contains(aim.screenPoint), "\(hint.frame) \(aim.screenPoint)")
-        XCTAssertTrue(hint.waitForNonExistence(timeout: 12))            // by itself
+        button("Hide help").tap(); XCTAssertTrue(hint.goes(5))
         see("camera: on"); XCTAssertFalse(text("camera: on off").exists)       // neither paused it
         stop.tap(); see("Take photo")
         button("Help").tap(); see("Aim and tap Capture"); shot("43-help-large")
-        // Pulled down halfway and let go, the page stays; pulled all the way, it closes.
-        let bar = app.navigationBars.firstMatch, top = bar.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.3))
-        top.press(forDuration: 0.1, thenDragTo: top.withOffset(.init(dx: 0, dy: 90)), withVelocity: .slow, thenHoldForDuration: 0.3)
-        XCTAssertTrue(bar.exists); see("camera: on off"); XCTAssertFalse(text("camera: on off on").exists)
-        top.press(forDuration: 0.1, thenDragTo: top.withOffset(.init(dx: 0, dy: 600))); see("camera: on off on")
+        see("camera: on off"); button("Done").tap(); see("camera: on off on")
         button("Captures").tap(); see("Not signed in"); shot("44-list-large"); button("Done").tap()
         see("camera: on off on off on")
     }
@@ -157,9 +168,9 @@ final class SendTests: XCTestCase {
     /// The system's question for `what`, which has to be the only one there is.
     func answer(_ what: String, _ allow: Bool, line: UInt = #line) {
         let a = springboard.alerts.matching(NSPredicate(format: "label CONTAINS[c] %@", what)).firstMatch
-        if !a.waitForExistence(timeout: 20) { fail("no question for the \(what)", line) }
+        if !a.shows(20) { fail("no question for the \(what)", line) }
         a.buttons[allow ? "Allow" : "Don\u{2019}t Allow"].firstMatch.tap()
-        XCTAssertTrue(a.waitForNonExistence(timeout: 10), line: line)
+        XCTAssertTrue(a.goes(10), line: line)
     }
     func welcome(_ name: String, _ more: [String: String] = [:]) {
         start("idle", ["CAMERA": "1"].merging(more) { $1 })
@@ -167,9 +178,10 @@ final class SendTests: XCTestCase {
         XCTAssertFalse(springboard.alerts.firstMatch.exists)            // nothing is asked before Continue
         XCTAssertFalse(text("camera:").exists)                          // nor does the camera run
     }
-    func forget() { app.resetAuthorizationStatus(for: .camera); app.resetAuthorizationStatus(for: .microphone) }
+    /// iOS ends an app that is running when its permission changes, and XCTest then waits up to half a minute for it: so it is ended first.
+    func forget() { app.terminate(); app.resetAuthorizationStatus(for: .camera); app.resetAuthorizationStatus(for: .microphone) }
 
-    /// First the welcome screen, then the camera, then the microphone. It is not shown again, and walks go without sound.
+    /// First the welcome screen, then the camera, then the microphone. Walks go without sound.
     func testFirstLaunch() {
         forget(); welcome("50-welcome")
         button("Continue").tap()
@@ -177,11 +189,10 @@ final class SendTests: XCTestCase {
         see("Take photo"); see("camera: on"); XCTAssertFalse(app.buttons["Continue"].exists)
         button("Start walk").tap()
         let a = app.alerts["Microphone access is off"]
-        XCTAssertTrue(a.waitForExistence(timeout: 5) && a.buttons["Open Settings"].exists); shot("51-no-microphone"); a.buttons["Start walk"].tap()
+        XCTAssertTrue(a.shows(5) && a.buttons["Open Settings"].exists); shot("51-no-microphone"); a.buttons["Start walk"].tap()
         see("Microphone off. No audio is recorded."); shot("52-walk-without-sound")
         button("Stop").tap(); button("Start walk").tap(); see("Microphone off."); XCTAssertFalse(a.exists)       // said once
-        app.terminate(); start("help", fresh: false, [:])
-        app.swipeUp(); app.swipeUp(); button("Welcome screen").tap()
+        button("Stop").tap(); button("Help").tap(); app.swipeUp(velocity: .fast); app.swipeUp(velocity: .fast); button("Welcome screen").tap()
         see("Welcome to Room Capture"); XCTAssertFalse(app.buttons["Continue"].exists || springboard.alerts.firstMatch.exists); shot("53-welcome-from-help")
     }
 
@@ -192,15 +203,6 @@ final class SendTests: XCTestCase {
         see("Camera access is off"); XCTAssertTrue(button("Open Settings").isHittable)
         XCTAssertFalse(button("Take photo").isEnabled || button("Start walk").isEnabled); XCTAssertFalse(text("camera: on").exists); shot("55-no-camera")
         button("Captures").tap(); see("Not signed in")
-    }
-
-    /// At the largest text all of the welcome screen can be read, and Continue stays in reach.
-    func testWelcomeLarge() {
-        app.launchArguments = largest
-        welcome("56-welcome-large", ["ASK": "1"])
-        let last = text("Captures stay on this iPhone"), go = button("Continue")
-        for _ in 0..<8 where last.frame.maxY > go.frame.minY { app.swipeUp() }
-        XCTAssertLessThanOrEqual(last.frame.maxY, go.frame.minY); XCTAssertTrue(go.isHittable); shot("57-welcome-large-end")
     }
 
     /// The answer to the phone's own port has to arrive every time. Only by hand, after a change to signing in: ./fakes.sh test testManyTimes

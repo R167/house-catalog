@@ -58,13 +58,13 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     private static var camera: AVAuthorizationStatus {
         #if DEBUG && targetEnvironment(simulator)
         if Staged.env["MAY"] != nil { return .authorized }
-        if Staged.env["ASK"] != nil { return .notDetermined }
+        if Staged.env["ASK"] != nil { return MainActor.assumeIsolated { Staged.asked } ? .authorized : .notDetermined }
         #endif
         return AVCaptureDevice.authorizationStatus(for: .video)
     }
     private static var microphone: AVAudioApplication.recordPermission {
         #if DEBUG && targetEnvironment(simulator)
-        if Staged.env["MAY"] != nil { return .granted }
+        if Staged.env["MAY"] ?? Staged.env["ASK"] != nil { return .granted }
         #endif
         return AVAudioApplication.shared.recordPermission
     }
@@ -114,6 +114,9 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     /// Continue on the welcome screen: iOS asks for the camera, then for the microphone. Then the camera starts.
     @MainActor func askForPermissions() {
         guard welcome else { return }
+        #if DEBUG && targetEnvironment(simulator)
+        if Staged.env["ASK"] != nil { (Staged.asked, welcome) = (true, false); return begin() }
+        #endif
         Task { @MainActor in
             _ = await AVCaptureDevice.requestAccess(for: .video)
             _ = await AudioRecorder.requestPermission()

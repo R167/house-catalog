@@ -7,7 +7,7 @@
 // PORT and CONTROL are free ports, so that two checkouts never meet, unless FAKES_PORT and FAKES_CONTROL say which. -ports names the file they are written to.
 //
 // main_test.go signs in to it with the real client, github.com/R167/iap/iapclient. Nothing is kept, and no credential is printed.
-// /set takes: person=, allow=0|1 (is there a grant), revoke=1, lose=N (cut the connection after N more bytes to the catalog), down=0|1,
+// /set takes: person=, allow=0|1 (is there a grant), revoke=1, lose=N (cut the connection after N more bytes to the catalog), down=0|1|2 (2: the catalog only, not the sign-in),
 // speed=N (bytes a second, 0 as fast as it goes), old=0|1 (a catalog that takes no parts), sites=1|2, move=CP-1 (to the second house),
 // delete=CP-1, reset=1, and what the catalog can read of a capture: good=CP-1 (as they all are at first), unread=CP-1 (nothing), part=CP-1
 // (not all of it), cut=CP-1 (all, with a sentence the app does not know), older=CP-1 and olderpart=CP-1 (as a catalog that does not say whether it is complete), fail=CP-1 (an error instead of an answer), odd=CP-1 (an answer that makes no sense)
@@ -90,7 +90,7 @@ type fakes struct {
 	mu       sync.Mutex
 	person   string
 	allow    bool
-	down     bool
+	down     int64
 	old      bool
 	lose     int64 // -1: do not
 	speed    int64
@@ -256,7 +256,7 @@ func refuse(w http.ResponseWriter, status int, why string) {
 
 func (f *fakes) token(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
-	if f.down {
+	if f.down == 1 {
 		refuse(w, 503, "temporarily_unavailable")
 		return
 	}
@@ -344,7 +344,7 @@ func (f *fakes) gate(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	raw, _ := strings.CutPrefix(r.Header.Get("Proxy-Authorization"), "Bearer ")
 	t, ok := f.tokens[raw]
-	allowed, down, up := f.allow, f.down, f.upstream
+	allowed, down, up := f.allow, f.down > 0, f.upstream
 	f.mu.Unlock()
 	r.Header.Del("Proxy-Authorization")
 	switch {
@@ -600,7 +600,7 @@ func (f *fakes) control(w http.ResponseWriter, r *http.Request) {
 			case "lose":
 				f.lose = n
 			case "down":
-				f.down = n == 1
+				f.down = n
 			case "speed":
 				f.speed = n
 			case "old":
@@ -619,7 +619,7 @@ func (f *fakes) control(w http.ResponseWriter, r *http.Request) {
 				f.reads[v[0]] = k
 			case "reset":
 				f.reset()
-				f.allow, f.down, f.old, f.lose, f.speed, f.sites = true, false, false, -1, 0, 1
+				f.allow, f.down, f.old, f.lose, f.speed, f.sites = true, 0, false, -1, 0, 1
 			default:
 				http.Error(w, "unknown: "+k, http.StatusBadRequest)
 				return

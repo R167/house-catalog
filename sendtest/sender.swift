@@ -171,9 +171,8 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
     do {
         let a = try await App(capture)
         a.sender.looking = false
-        await a.signIn()
-        try await control("down=1")
-        a.sendAll()
+        try await control("down=2")
+        a.sendAll()                         // signs in on the way, and has to wait right after
         await until("it waits, and says why") { a.sender.hold == .catalog("The catalog isn\u{2019}t responding (503).") }
         check("all of them wait", all.allSatisfy(a.sender.isQueued) && !a.sender.going && a.sender.notSent == 3)
         try await control("down=0")

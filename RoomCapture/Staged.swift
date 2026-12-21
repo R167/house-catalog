@@ -7,11 +7,14 @@ import UIKit
 ///                  asked whether the app may notify: in a simulator it may take minutes to answer, or never does
 ///   FRESH=FOLDER   as after an installation, with three copies of the capture in that folder of the Mac
 ///   SHOW=list|help|walk|poor     what is open at the start
-///   MAY=1          the camera and the microphone are allowed, whatever iOS says; ASK=1: neither was asked for yet
+///   MAY=1          the camera and the microphone are allowed, whatever iOS says; ASK=1: neither was asked for yet, and Continue on
+///                  the welcome screen allows both without iOS
 ///   CAMERA=1       shows every start and stop of the camera
 enum Staged {
     static let env = ProcessInfo.processInfo.environment
     static let on = env["FAKES"] != nil
+
+    @MainActor static var asked = false
 
     static func config() -> IAPConfig {
         var c = IAPConfig()
