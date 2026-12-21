@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from itertools import pairwise
 import time
 
@@ -149,25 +149,39 @@ async def test_changed_back_meanwhile(
     await until(lambda: not receiver.value(LAMPS[0])["yes"], 5)
 
 
+@pytest.mark.usefixtures("lamps")
 async def test_flapping(
     hass: HomeAssistant,
-    lamps: Callable[[str], None],
     entry: MockConfigEntry,
     receiver: Receiver,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """What switches all the time is sent now and then."""
+    """What switches all the time is sent now and then, and in the end as it is."""
     monkeypatch.setattr(sender, "GATHER", 0.1)
     monkeypatch.setattr(sender, "APART", 0.5)
     await start(hass, entry, receiver)
     # The answer to the first Report asks for the second at once.
-    before = len(receiver.times) - 1
-    for number in range(100):
-        lamps("on" if number % 2 else "off")
+    before = len(receiver.reports) - 1
+    # The lamps count in binary, so together they are never as they were before. If
+    # they were as last sent when a Report is due, there would be nothing to send.
+    counting = LAMPS[:7]
+    for number in range(1, 100):
+        for bit, lamp in enumerate(counting):
+            hass.states.async_set(lamp, "on" if number >> bit & 1 else "off")
         await asyncio.sleep(0.02)
-    times = receiver.times[before:]
-    assert len(times) > 2
+    # When they were sent: on the way one may take longer than the next.
+    times = [
+        datetime.fromisoformat(r["sentAt"]).timestamp()
+        for r in receiver.reports[before:]
+    ]
+    assert len(times) > 3
     assert min(b - a for a, b in pairwise(times)) > 0.4
+    await until(
+        lambda: (
+            [receiver.value(i)["yes"] for i in counting]
+            == [hass.states.is_state(i, "on") for i in counting]
+        )
+    )
 
 
 async def test_measured(
