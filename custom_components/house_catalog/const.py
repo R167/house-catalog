@@ -12,7 +12,7 @@ ADDRESS = os.environ.get("HOUSE_CATALOG_ADDRESS", "https://house-ingest.ext.r167
 # answers. There can be two while one replaces the other. With none, every command is
 # refused.
 COMMAND_KEYS: dict[str, str] = {
-    # TODO(release): the catalog's production key goes here, as "key ID": "base64".
+    "7dffb900717da908": "ohERdLNvNGw1wd4o+emha15SI15LE89mvR36fLyzsOI=",
 }
 
 # Of the config entry: data
