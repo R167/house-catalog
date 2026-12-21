@@ -172,7 +172,7 @@ try await control("reset=1")
 try await signIn(iap)
 let whole = try await up.send(tiny, site: "site_a") { _ in }
 check("one that arrived well", whole.read == .whole && whole.checked == true && !whole.lost)
-for (how, want) in [("unread", Reading.nothing), ("part", .part), ("good", .whole)] {
+for (how, want) in [("unread", Reading.nothing), ("part", .part), ("cut", .whole), ("olderpart", .part), ("older", .whole), ("good", .whole)] {
     try await control("\(how)=CP-1")
     check("\(how): \(want)", try await up.reading(whole.id) == want)
 }

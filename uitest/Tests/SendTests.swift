@@ -197,6 +197,20 @@ final class SendTests: XCTestCase {
         app.terminate(); start(); see("1 to upload again"); XCTAssertFalse(row("Photo, Jan 1").exists); XCTAssertTrue(row("Photo, Jan 3").exists)
     }
 
+    /// The catalog can say that something is missing without saying what: the app has its own words for it.
+    func testIncomplete() {
+        control("reset=1")
+        start()
+        button("Sign in").tap(); register()
+        button("Upload all 3").tap()
+        see("All 3 uploaded", 60); notifications(false)
+        control("part=CP-1")
+        button("All 3 uploaded").tap(); see("1 uploaded capture will stay")
+        app.navigationBars.buttons.firstMatch.tap()
+        see("The catalog can\u{2019}t read all of it. Keep this copy."); shot("89-incomplete")
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Upload again'")).firstMatch.exists)       // another zip would be the same
+    }
+
     func row(_ title: String) -> XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", title + (title == "Walk" ? ", " : ""))).firstMatch }
     func delete(_ title: String, line: UInt = #line) {
         let r = row(title)

@@ -170,6 +170,7 @@ final class Uploader: @unchecked Sendable {
         var capture: Of
         var marks: [Mark]
         var marks_unknown: Bool?
+        var complete: Bool?         // false: something in the file is missing, damaged or unreadable. An older catalog does not say it.
         var problems: [String]
     }
 
@@ -180,11 +181,13 @@ final class Uploader: @unchecked Sendable {
         guard status == 200, let c = try? JSONDecoder().decode(Contents.self, from: data), c.capture.id == id else {
             throw SendError.refused("The catalog couldn\u{2019}t check the capture (\(status)).")
         }
-        if c.marks_unknown == true || c.problems.contains(where: { $0.contains("not a whole zip") }) { return .nothing }
+        if c.marks_unknown == true { return .nothing }
+        if let complete = c.complete { return complete ? .whole : .part }
+        if c.problems.contains(where: { $0.contains("not a whole zip") }) { return .nothing }
         return c.problems.allSatisfy(Self.harmless) ? .whole : .part
     }
 
-    /// The only sentences of the catalog that do not say that something in the file is missing or broken:
+    /// For a catalog that does not say `complete`. The only sentences of the catalog that do not say that something in the file is missing or broken:
     /// the recording itself was cut short, so the phone has no more either, or it shows less than it has. Any other one counts as bad.
     private static func harmless(_ s: String) -> Bool {
         s == "The app was stopped while it recorded, so the last moments may be missing."

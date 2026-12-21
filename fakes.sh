@@ -36,7 +36,7 @@ fresh() {
 if [ "${1:-}" = test ]; then
   rm -rf build/uitest.xcresult build/shots/send/*
   R=0
-  for T in ${2:-testStepByStep testBroken testDelete testHouses testCamera testCameraPauses testWalkHint testWalkHintLargeText testRestart testLeaving testLargeText testCode testFirstLaunch testFirstLargeText testFirstNoCamera}; do
+  for T in ${2:-testStepByStep testBroken testIncomplete testDelete testHouses testCamera testCameraPauses testWalkHint testWalkHintLargeText testRestart testLeaving testLargeText testCode testFirstLaunch testFirstLargeText testFirstNoCamera}; do
     fresh
     TEST_RUNNER_APP_BUNDLE_ID=$B xcodebuild test -only-testing:UITest/SendTests/$T -project uitest/UITest.xcodeproj -scheme UITest -destination "id=$U" -derivedDataPath build/uitest -resultBundlePath build/uitest.xcresult > build/uitest.log 2>&1 || R=1
     sed -i '' -E 's/[A-Za-z0-9_-]{43}/(code)/g' build/uitest.log       # what the test typed

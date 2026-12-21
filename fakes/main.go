@@ -8,7 +8,7 @@
 // /set takes: person=, allow=0|1 (is there a grant), revoke=1, lose=N (cut the connection after N more bytes to the catalog), down=0|1,
 // speed=N (bytes a second, 0 as fast as it goes), old=0|1 (a catalog that takes no parts), sites=1|2, move=CP-1 (to the second house),
 // delete=CP-1, reset=1, and what the catalog can read of a capture: good=CP-1 (as they all are at first), unread=CP-1 (nothing), part=CP-1
-// (not all of it), fail=CP-1 (an error instead of an answer), odd=CP-1 (an answer that makes no sense)
+// (not all of it), cut=CP-1 (all, with a sentence the app does not know), older=CP-1 and olderpart=CP-1 (as a catalog that does not say whether it is complete), fail=CP-1 (an error instead of an answer), odd=CP-1 (an answer that makes no sense)
 package main
 
 import (
@@ -444,12 +444,19 @@ func (f *fakes) catalog(w http.ResponseWriter, r *http.Request) {
 			}
 			how := f.reads[e.Code]
 			f.note("%s read: %s", e.Code, how)
-			c := map[string]any{"capture": map[string]any{"id": e.ID, "code": e.Code, "type": e.Type, "name": e.Name}, "session": "2030", "seconds": 75, "said": []any{}, "transcript": false, "audio": true,
+			c := map[string]any{"capture": map[string]any{"id": e.ID, "code": e.Code, "type": e.Type, "name": e.Name}, "session": "2030", "seconds": 75, "said": []any{}, "transcript": false, "audio": true, "complete": true,
 				"marks": []any{map[string]any{"id": "s001", "t": 3.5, "photo": true, "state": "open"}}, "problems": []string{"The app was stopped while it recorded, so the last moments may be missing."}}
 			switch how {
 			case "unread":
-				c["marks"], c["marks_unknown"], c["audio"], c["problems"] = []any{}, true, false, []string{"The file is not a whole zip, so nothing in it can be read."}
+				c["marks"], c["marks_unknown"], c["audio"], c["complete"], c["problems"] = []any{}, true, false, false, []string{"The file is not a whole zip, so nothing in it can be read."}
 			case "part":
+				c["complete"], c["problems"] = false, []string{} // it need not say what is missing
+			case "cut":
+				c["problems"] = []string{"A sentence that no version of the app knows."}
+			case "older":
+				delete(c, "complete")
+			case "olderpart":
+				delete(c, "complete")
 				c["problems"] = []string{"Recorded, and not in the file: mesh.ply."}
 			case "fail":
 				say(500, "internal", "the object store did not answer")
@@ -605,7 +612,7 @@ func (f *fakes) control(w http.ResponseWriter, r *http.Request) {
 						e.Gone = time.Now().UTC().Format(time.RFC3339)
 					}
 				}
-			case "good", "unread", "part", "fail", "odd":
+			case "good", "unread", "part", "cut", "older", "olderpart", "fail", "odd":
 				f.reads[v[0]] = k
 			case "reset":
 				f.reset()
