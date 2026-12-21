@@ -932,6 +932,9 @@
      "surface": {
       "type": "string"
      },
+     "no_distance": {
+      "type": "string"
+     },
      "state": {
       "$ref": "#/components/schemas/MarkState"
      },
