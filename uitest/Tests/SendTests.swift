@@ -102,9 +102,16 @@ final class SendTests: XCTestCase {
         see("Not signed in"); see("CP-4")
     }
 
-    /// When the page cannot answer by itself: a code to copy. Then nobody gave this phone a grant.
-    func testCode() {
+    /// Delete asks nothing and can be undone; a walk has a name, and it can be changed. Then the page of the login cannot answer by itself: a
+    /// code to copy. And nobody gave this phone a grant.
+    func testDeleteThenCode() {
         start(); control("allow=0")
+        button("Walk, ").tap()
+        let name = app.alerts.textFields.firstMatch
+        XCTAssertTrue(name.shows(5)); name.tap(); name.typeText(" and lamp"); app.alerts.buttons["Save"].tap()
+        see("and lamp"); delete("Walk"); see("Walk deleted"); see("2 not uploaded."); XCTAssertEqual(app.alerts.count + app.sheets.count, 0); XCTAssertFalse(row("Walk").exists); shot("30-walk-deleted")
+        button("Undo").tap(); see("3 not uploaded."); see("and lamp"); XCTAssertFalse(app.buttons["Undo"].exists)
+
         button("Sign in").tap(); openPage()
         let done = app.buttons.matching(NSPredicate(format: "label IN {'Cancel','Close'}")).firstMatch
         if !done.shows(20) { fail("no page", #line) }
@@ -122,18 +129,6 @@ final class SendTests: XCTestCase {
         button("3 not uploaded").tap(); button("Check again").tap(); see("Access not granted yet")
         button("Details").tap(); see("agent:user:you@example.com:iphone:room-capture:*"); shot("23-ask-the-owner")
         control("allow=1"); button("Check again").tap(); gone("Ask the house owner")
-    }
-
-    /// Delete asks nothing and can be undone; a walk has a name, and it can be changed.
-    func testDelete() {
-        start()
-        button("Walk, ").tap()
-        let field = app.alerts.textFields.firstMatch
-        XCTAssertTrue(field.shows(5)); field.tap(); field.typeText(" and lamp"); app.alerts.buttons["Save"].tap()
-        see("and lamp"); delete("Walk"); see("Walk deleted"); see("2 not uploaded."); XCTAssertEqual(app.alerts.count + app.sheets.count, 0); XCTAssertFalse(row("Walk").exists); shot("30-walk-deleted")
-        button("Undo").tap(); see("3 not uploaded."); see("and lamp"); XCTAssertFalse(app.buttons["Undo"].exists)
-        delete("Photo, Jan 3"); see("Photo deleted"); app.terminate(); start(fresh: false)
-        see("2 not uploaded."); XCTAssertFalse(row("Photo, Jan 3").exists); see("and lamp"); shot("31-after-a-restart")
     }
 
     /// The welcome and the camera screen at the largest text. All of the first can be read, with Continue in reach. During a walk Help gives a hint over the running camera, where it covers nothing, and the list

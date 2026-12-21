@@ -2,7 +2,7 @@
 # The app in a simulator of its own, against the local stand-ins for the login page and the catalog. Nothing here reaches the real ones.
 #   fakes.sh            build, start the stand-ins, put three invented captures in the app and open its list. Ctrl-C stops the stand-ins.
 #   fakes.sh test       instead drive it through uitest/, all tests in one run, and keep the screenshots in build/shots/send
-#   fakes.sh test NAME  only that one, such as testDelete
+#   fakes.sh test NAME  only that one, such as testWalk
 #   PHONE="iPhone 17e" fakes.sh ...   the same on another size of phone
 # Make things go wrong while it runs, see fakes/main.go: curl 'http://127.0.0.1:CONTROL/set?speed=2000000&lose=30000000'
 set -euo pipefail

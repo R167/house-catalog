@@ -4,8 +4,8 @@ Read [README.md](README.md) first: what the app is, how to build, test and insta
 
 ## Before you commit
 
-- While you work: `./check.sh quick`, under a minute. Before a commit `./check.sh` must pass, about a minute.
-- After a change to a screen, to `iPhone.swift` or to what iOS asks, and before a release: `./fakes.sh test`, about three minutes. One test: `./fakes.sh test testDelete`.
+- While you work: `./check.sh quick`, about half a minute. Before a commit `./check.sh` must pass, under a minute.
+- After a change to a screen, to `iPhone.swift` or to what iOS asks, and before a release: `./fakes.sh test`, about two minutes. One test: `./fakes.sh test testWalk`.
 - **Five minutes is the ceiling for all of it**, `./check.sh release` from a clean checkout with the simulator off; the usual run is far below. It ends with its time and the slowest screen tests. A new test that would break the budget replaces another or is merged into one; the budget is not raised. What the app decides (sending, pausing, retrying, deleting) is tested in `sendtest/`, not on a screen. No fixed sleeps, no big files.
 - `xcodebuild`, `swiftc`, `simctl` and `devicectl` do not work in a sandbox.
 - `PHONE="iPhone 17e" ./fakes.sh` uses a simulator of its own. Shut it down when you are done.

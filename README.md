@@ -23,10 +23,10 @@ The checks need the skill `house-capture`. They look for it in `../../.claude/sk
 
 | | |
 |---|---|
-| `./check.sh quick` | For every change to the app: its core, and signing in, sending and deleting against stand-ins on this Mac. Under a minute. |
-| `./check.sh` | The same, and the reader of the captures against what the app writes. About a minute. Before a commit. |
+| `./check.sh quick` | For every change to the app: its core, and signing in, sending and deleting against stand-ins on this Mac. About half a minute. |
+| `./check.sh` | The same, and the reader of the captures against what the app writes. Under a minute. Before a commit. |
 | `./fakes.sh` | The app in a simulator, with invented captures and the stand-ins. Ctrl-C ends it. |
-| `./fakes.sh test` | The same, driven by the tests in `uitest/`. Screenshots are in `build/shots/send`. About three minutes. `./fakes.sh test testDelete` runs one. After a change to a screen, and before a release. |
+| `./fakes.sh test` | The same, driven by the tests in `uitest/`. Screenshots are in `build/shots/send`. About two minutes. `./fakes.sh test testWalk` runs one. After a change to a screen, and before a release. |
 | `./check.sh release` | Everything before a release: both, and `./publish.sh --dry-run`. It ends with the time it took, which has to stay under five minutes even from a clean checkout. |
 
 A new case of sending or deleting goes in `sendtest/`, which takes milliseconds for it; a new screen goes into a path that a test in `uitest/` walks already.
