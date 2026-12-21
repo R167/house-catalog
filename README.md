@@ -89,4 +89,4 @@ The tests send to `tests/receiver.py`, which checks each message against `ingest
 
 ## License
 
-MIT
+Apache 2.0
