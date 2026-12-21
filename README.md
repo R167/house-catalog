@@ -1,13 +1,15 @@
 # House Catalog for Home Assistant
 
-Shows in a house catalog what your devices show in Home Assistant: which lights are on, whether the doors are locked, where a leak sensor is wet. You choose the rooms. It only sends. The catalog can't control anything through it, and gets no access to your Home Assistant.
+Shows in a house catalog what your devices show in Home Assistant: which lights are on, whether the doors are locked, where a leak sensor is wet. You choose the rooms. It only sends, to `https://house-ingest.ext.r167.dev`. This version can't operate any device, and the catalog gets no access to your Home Assistant.
 
 You need Home Assistant 2026.11 or later, and an admin of your house in the catalog, which may be you.
 
 ## Install
 
-1. In Home Assistant, open the Marketplace, add this repository as a custom repository of the type Integration, and download House Catalog.
-2. Restart Home Assistant if it asks you to. After copying by hand, always restart it.
+Home Assistant 2026.11 and later have HACS built in, as the Marketplace. Add this repository there as a custom repository:
+
+1. Under Settings, Marketplace, select **Add from link**, enter `https://github.com/R167/house-catalog-homeassistant`, and select **Add**. If you have not connected a GitHub account, it asks you to do that first.
+2. Open House Catalog in the list and install it. Restart Home Assistant if it asks you to. After copying by hand, always restart it.
 3. Under Settings, Devices & services, choose Add integration, then House Catalog.
 4. Choose **Approve in the browser**, and approve in the catalog. If you sign in to the catalog in another browser, choose **Use a code**: an admin of the house gets one in the catalog under Data sources. It works once, for one hour.
 5. Choose the rooms to share.
@@ -16,7 +18,7 @@ Without the Marketplace, copy `custom_components/house_catalog` into the `custom
 
 ## What is sent
 
-Only from the rooms you chose. "No area" is one of them, and is off at first. A room that you add to Home Assistant later is not shared until you choose it.
+When you connect, the version of House Catalog and an ID made from the ID of your installation, which can't be turned back into it. After that, only from the rooms you chose. "No area" is one of them, and is off at first. A room that you add to Home Assistant later is not shared until you choose it.
 
 | | When | What |
 |---|---|---|
@@ -40,7 +42,7 @@ If a device is in a room that you did not choose, but one of its entities is in 
 - Alarms, calendars and lists
 - What a media player plays
 - Entities that you hid or disabled, settings, and anything else not listed above
-- Your address, your users, and the name of your Home Assistant
+- Your street address, your users, and the name of your Home Assistant
 
 The whole list is in [`shared.py`](custom_components/house_catalog/shared.py). An entity that `_kind` doesn't know there is not sent.
 
@@ -50,7 +52,7 @@ Everybody with access to your house in the catalog sees what you share. Locks an
 
 - The connection has a key that can only send, and only for this house. Home Assistant stores it like the passwords of other integrations, in `.storage/core.config_entries` and in your backups.
 - An admin of the house can replace the key or remove this Home Assistant in the catalog. The old key stops at once.
-- Everything goes over HTTPS to one address, which is in [`const.py`](custom_components/house_catalog/const.py). It opens no port and takes no commands.
+- Everything goes over HTTPS to `https://house-ingest.ext.r167.dev`, which is set in [`const.py`](custom_components/house_catalog/const.py). It opens no port and takes no commands.
 - Like every custom integration, it runs with full access to your Home Assistant. It is about 970 lines and needs no other packages, so you or Claude Code can read all of it before you install it, and the changes before you update.
 
 A prompt for Claude Code, in a copy of this repository:
@@ -69,10 +71,14 @@ If the catalog no longer accepts the key, Home Assistant asks you to connect aga
 
 Settings, Devices & services, House Catalog, then the gear. The devices and values of a room that you untick are deleted from the catalog.
 
-## Remove
+## Stop sending
+
+To stop for a while, choose **Disable** in the menu of House Catalog under Settings, Devices & services. Nothing is sent until you enable it again. What was already sent stays in the catalog.
+
+To stop for good:
 
 1. Settings, Devices & services, House Catalog, then **Delete** in its menu. The key stops at once, and nothing is sent after that.
-2. Remove House Catalog in the Marketplace, or delete the folder `custom_components/house_catalog`. Then restart Home Assistant.
+2. Uninstall House Catalog in the Marketplace, or delete the folder `custom_components/house_catalog`. Then restart Home Assistant.
 3. To delete what was already sent, an admin removes this source in the catalog, under Data sources.
 
 ## Development
