@@ -85,3 +85,8 @@ PATH=/usr/bin:/bin:/usr/sbin:/sbin xcodebuild -exportArchive -archivePath "$OUT/
   || { grep -iE 'error' "$OUT/upload.log"; echo "not uploaded; all of it is in $OUT/upload.log"; exit 1; }
 git tag -a "$TAG" -m "TestFlight: $VERSION ($BUILD)"
 echo "uploaded and tagged $TAG. App Store Connect works on it for some minutes before testers can have it."
+# What Local.xcconfig wants done with the build that was just uploaded, such as giving it to testers.
+AFTER=$(setting AFTER_UPLOAD); AFTER=${AFTER//\$BUILD/$BUILD}; AFTER=${AFTER//\$VERSION/$VERSION}
+[ -n "$AFTER" ] || exit 0
+echo "== after the upload"; echo "  $AFTER"
+bash -c "$AFTER" || { echo "that failed. The upload is done: do not publish again, run only the command above, from $PWD"; exit 1; }

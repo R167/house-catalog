@@ -16,3 +16,6 @@ PHONE_ID = 00000000-0000000000000000
 // CAPTURES = /somewhere/private/captures
 // The skill house-capture, which has the reader of the captures (default: ../../.claude/skills/house-capture):
 // HOUSE_CAPTURE = ../../.claude/skills/house-capture
+// A command that publish.sh prints and runs after an upload, from the top of the repository. $BUILD and $VERSION become what was uploaded.
+// It sees the environment that publish.sh was started with.
+// AFTER_UPLOAD = ./give-to-testers.sh --build $BUILD --notes "$NOTES"

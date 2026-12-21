@@ -46,6 +46,8 @@ This installs **Room Capture Dev**, with a blue icon and the bundle ID `<yours>.
 
 It publishes what git has, so commit first. The upload uses the account that is signed in to Xcode. The app needs a record in App Store Connect before the first one. The version is `MARKETING_VERSION` in `Config/App.xcconfig`. The build number is the number of commits, because TestFlight takes each number once.
 
+With `AFTER_UPLOAD` in `Config/Local.xcconfig`, `publish.sh` runs that command after a successful upload, for example to give the build to the testers.
+
 A Release build has none of what only serves tests: `--photo-test`, the stand-ins' addresses, the switches that the simulator tests use. They are inside `#if DEBUG`, and `publish.sh` refuses a build that still has any.
 
 A new build is an update: the captures and the sign-in stay. Deleting the app deletes the captures that are only on the phone; those that were sent are in the catalog.
