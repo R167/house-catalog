@@ -5,7 +5,7 @@ import os
 DOMAIN = "house_catalog"
 
 # The only place that anything is sent to. The variable is for tests.
-ADDRESS = os.environ.get("HOUSE_CATALOG_ADDRESS", "https://ingest.example.com")
+ADDRESS = os.environ.get("HOUSE_CATALOG_ADDRESS", "https://house-ingest.ext.r167.dev")
 
 # Of the config entry: data
 CONF_KEY = "key"
