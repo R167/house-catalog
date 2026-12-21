@@ -52,16 +52,19 @@ struct PinPolicy {
     }
 }
 
-/// The one place that decides whether the camera and LiDAR run: always, except behind a page (info, files and what they open).
+/// The one place that decides whether the camera and LiDAR run: always, except behind a page (info, files and what they open) and in the background.
 /// Whatever is being recorded comes first: pausing in the middle would lose its place in the room.
 struct CameraSwitch {
     var ready = false                               // the app has started up
     var pageOpen = false
+    var away = false                                // in the background
     var recording = false                           // a walk, or a photo being taken
     var stillsWaiting = false                       // photos asked for just before Stop, not taken yet
     private(set) var isOn = false
 
-    var wanted: Bool { ready && (!pageOpen || recording || stillsWaiting) }
+    var wanted: Bool { ready && (!pageOpen && !away || recording || stillsWaiting) }
+    /// A paused session keeps its mesh and frames, and iOS closes a large app in the background first. A pause behind a page is short.
+    var mayForget: Bool { away && !isOn }
 
     enum Step { case start, stop }
     /// What has to be done now, once; nil if it already is as wanted.

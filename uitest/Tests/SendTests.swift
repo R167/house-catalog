@@ -158,6 +158,9 @@ final class SendTests: XCTestCase {
         see("camera: on off"); button("Done").tap(); see("camera: on off on")
         button("Captures").tap(); see("Not signed in"); shot("44-list-large"); button("Done").tap()
         see("camera: on off on off on")
+        // Left and opened again.
+        XCUIDevice.shared.press(.home); XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.state != .runningForeground); app.activate()
+        see("camera: on off on off on off on"); see("Take photo")
     }
 
     /// The system's question for `what`, which has to be the only one there is.

@@ -232,6 +232,21 @@ do {
     check("nor the photos it still waits for", c.settle() == nil && c.isOn)
     c.stillsWaiting = false
     check("then the page stops it", c.settle() == .stop && !c.isOn)
+    c.pageOpen = false; _ = c.settle()
+    c.away = true
+    check("in the background it stops, and may be forgotten only then", !c.mayForget && c.settle() == .stop && c.mayForget)
+    c.away = false
+    check("back in the app it starts again", c.settle() == .start && !c.mayForget)
+    c.recording = true; c.away = true
+    check("a walk goes on in the background, and nothing is forgotten", c.settle() == nil && c.isOn && !c.mayForget)
+    c.recording = false
+    check("until it ends there", c.settle() == .stop && c.mayForget)
+    c.away = false; _ = c.settle(); c.pageOpen = true; _ = c.settle()
+    check("behind a page it only pauses", !c.isOn && !c.mayForget)
+    c.away = true
+    check("a page left open in the background: forgotten too", c.settle() == nil && c.mayForget)
+    c.away = false
+    check("and off until the page closes", c.settle() == nil && !c.isOn && !c.mayForget)
     var early = CameraSwitch(); early.pageOpen = true; early.ready = true
     check("a page open from the start keeps it off until it closes", early.settle() == nil)
     early.pageOpen = false

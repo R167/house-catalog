@@ -3,11 +3,12 @@ import AVKit
 import SwiftUI
 
 struct CameraView: UIViewRepresentable {
-    let session: ARSession
+    let engine: Engine
     let on: Bool
     func makeUIView(context: Context) -> ARSCNView {
         let v = ARSCNView()
-        v.session = session
+        v.session = engine.session
+        engine.view = v
         v.automaticallyUpdatesLighting = false
         return v
     }
@@ -31,7 +32,7 @@ struct CaptureView: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                CameraView(session: engine.session, on: engine.cameraOn).ignoresSafeArea(edges: .top)
+                CameraView(engine: engine, on: engine.cameraOn).ignoresSafeArea(edges: .top)
                 Crosshair(good: engine.tracking.state == "normal")
                 VStack {
                     if engine.mode == .idle {

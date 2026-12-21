@@ -45,7 +45,9 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     @Published private(set) var cameraLog = "camera:"       // every start and stop, for uitest/
     #endif
 
-    let session = ARSession()
+    private(set) var session = ARSession()
+    private var hasRun = false                      // since it was made
+    weak var view: ARSCNView?                       // told directly: in the background SwiftUI updates nothing
     static let supported = ARWorldTrackingConfiguration.isSupported
         && ARWorldTrackingConfiguration.supportsSceneReconstruction(.meshWithClassification)
         && ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth)
@@ -134,9 +136,10 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
             do { try await Transcriber.prepare(l); locale = l; speech = "ready" } catch { speech = error.localizedDescription }
         }
         camera.ready = !cameraOff
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.flush(); self?.camera.away = true; self?.settleCamera() }
+        NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in self?.camera.away = false; self?.settleCamera() }
         guard Self.supported else { problem = "Room Capture requires an iPhone Pro with LiDAR."; settleCamera(); return }
         session.delegate = self
-        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.flush() }
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in MainActor.assumeIsolated { Awake.again() } }
         settleCamera()
         #if DEBUG
@@ -147,6 +150,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
 
     /// The only place that starts or pauses the camera. Called whenever something CameraSwitch looks at has changed.
     private func settleCamera() {
+        defer { if camera.mayForget { forgetSession() } }
         camera.pageOpen = MainActor.assumeIsolated { pageOpen }
         camera.recording = mode != .idle
         camera.stillsWaiting = capturing != nil || !pending.isEmpty
@@ -163,11 +167,24 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         (tracking, distance, speed) = (Tracking(state: "limited", reason: "initializing"), nil, (0, 0))
     }
 
+    /// Lets go of the mesh, the frames and the maps. The next start is a new world anyway.
+    private func forgetSession() {
+        guard hasRun else { return }                // never ran, or already done
+        hasRun = false
+        session.delegate = nil
+        session = ARSession()
+        session.delegate = self
+        (dirty, lastFrame) = ([], nil)
+        view?.session = session
+        view?.scene = SCNScene()
+    }
+
     /// The latest frame, unless it is from before the current world began or its camera is no number.
     private var currentFrame: ARFrame? { session.currentFrame.flatMap { $0.timestamp >= worldSince && Self.usable($0) ? $0 : nil } }
     private static func usable(_ f: ARFrame) -> Bool { PinholeCamera(f.camera).isUsable }
 
     private func run(reset: Bool) {
+        hasRun = true
         let c = ARWorldTrackingConfiguration()
         c.worldAlignment = .gravity
         c.planeDetection = [.horizontal, .vertical]
