@@ -33,7 +33,7 @@ struct CaptureView: View {
                 VStack {
                     if engine.mode == .idle {
                         Button { showHelp = true } label: { Image(systemName: "info.circle").font(.title2).frame(width: 48, height: 48).background(.black.opacity(0.5), in: .circle) }
-                            .foregroundStyle(.white).frame(maxWidth: .infinity, alignment: .trailing).accessibilityLabel("How to use it")
+                            .foregroundStyle(.white).frame(maxWidth: .infinity, alignment: .trailing).accessibilityLabel("Help")
                     }
                     Status()
                     if engine.mode == .walk { WalkRow(hint: $hint) }
@@ -65,7 +65,7 @@ struct CaptureView: View {
         let walking = engine.mode == .walk
         VStack(spacing: 12) {
             Button { engine.bigButton() } label: {
-                Text(walking ? "Capture" : engine.mode == .photo ? "Hold still" : "ONE PHOTO")
+                Text(walking ? "Capture" : engine.mode == .photo ? "Hold still" : "Take photo")
                     .font(.system(size: walking ? 30 : 34, weight: .heavy)).lineLimit(1).minimumScaleFactor(0.5)
                     .frame(maxWidth: .infinity).frame(height: walking ? 92 : 190)
                     .background(walking ? Color.orange : .white, in: .rect(cornerRadius: 28))
@@ -76,7 +76,7 @@ struct CaptureView: View {
             .sensoryFeedback(.selection, trigger: engine.mode)
             if !walking {
                 HStack(spacing: 12) {
-                    Button { engine.startWalk() } label: { Label("Walk and talk", systemImage: "record.circle").lineLimit(1).minimumScaleFactor(0.5).frame(maxWidth: .infinity).frame(height: 60) }
+                    Button { engine.startWalk() } label: { Label("Start walk", systemImage: "record.circle").lineLimit(1).minimumScaleFactor(0.5).frame(maxWidth: .infinity).frame(height: 60) }
                         .buttonStyle(.borderedProminent).tint(.red)
                     FolderButton { showList = true }
                 }
@@ -91,7 +91,7 @@ struct CaptureView: View {
 /// During a walk neither page opens: the list waits, and info gives two lines over the running camera, beside the buttons so that they cover nothing.
 private struct WalkRow: View {
     @Binding var hint: Bool
-    private let text = "Aim, capture, then say what it is.\nWrong one? Say \u{201C}ignore that one\u{201D}."
+    private let text = "Tap Capture, then say what it is.\nMistake? Say \u{201C}ignore that one.\u{201D}"
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -100,9 +100,9 @@ private struct WalkRow: View {
                     .background(.black.opacity(0.6), in: .rect(cornerRadius: 8)).allowsHitTesting(false)
             }
             Spacer(minLength: 0)
-            Button {} label: { icon("folder").opacity(0.4) }.disabled(true).accessibilityLabel("Sessions, not during a walk")
+            Button {} label: { icon("folder").opacity(0.4) }.disabled(true).accessibilityLabel("Captures")
             Button { hint.toggle() } label: { icon(hint ? "info.circle.fill" : "info.circle") }
-                .accessibilityLabel(hint ? "Hide the hint" : "Hint for the walk")
+                .accessibilityLabel(hint ? "Hide help" : "Help")
         }
         .foregroundStyle(.white)
         .task(id: hint) {
@@ -147,7 +147,7 @@ private struct FolderButton: View {
                     .allowsHitTesting(false).accessibilityHidden(true)
             }
         }
-        .accessibilityLabel("Sessions\(sender.notSent + sender.lost > 0 ? ", \(sender.left)" : "")\(sender.going ? ", sending" : "")")
+        .accessibilityLabel("Captures\(sender.notSent + sender.lost > 0 ? ", \(sender.left)" : "")\(sender.going ? ", uploading" : "")")
     }
 }
 
@@ -160,10 +160,10 @@ private struct SendLine: View {
     private var text: String? {
         switch sender.hold {
         case _ where walking && sender.hold != .walk: nil
-        case .walk?: "Sending waits until the walk is saved."
-        case .catalog?: "Waiting for the catalog. \(sender.left)."
-        case .access?, .house?: "Sending stopped. \(sender.left)."
-        default: sender.stopped && sender.notSent + sender.lost > 0 ? "Sending stopped. \(sender.left)." : nil
+        case .walk?: "Upload paused during the walk"
+        case .catalog?: "Waiting for the catalog. \(sender.left)"
+        case .access?, .house?: "Upload stopped. \(sender.left)"
+        default: sender.stopped && sender.notSent + sender.lost > 0 ? "Upload stopped. \(sender.left)" : nil
         }
     }
 
@@ -197,7 +197,7 @@ private struct Status: View {
                     Image(systemName: "record.circle.fill").foregroundStyle(.red)
                     Text(start, style: .timer).monospacedDigit()
                     Spacer()
-                    Text("\(engine.marks) captured, \(engine.stills) photos")
+                    Text("\(engine.marks) captured, \(engine.stills) photo\(engine.stills == 1 ? "" : "s")")
                     Spacer()
                     // Far from the big button, so that a thumb working by feel cannot end the walk.
                     Button { engine.stopWalk() } label: { Label("Stop", systemImage: "stop.fill").padding(.vertical, 6) }
@@ -207,9 +207,9 @@ private struct Status: View {
             }
             if let p = engine.problem { banner(p, .red) }
             if let t = trackingText { banner(t, .yellow) }
-            if engine.storage != .ok { banner(engine.storage == .low ? "Storage is getting low" : "Storage is full", engine.storage == .low ? .yellow : .red) }
-            if engine.speech != "ready", engine.mode != .photo { banner("No live transcript (\(engine.speech)). Sound is still recorded.", .gray) }
-            if engine.mode == .walk, engine.marks < 2 { banner("Aim, capture, then say what it is", .green) }
+            if engine.storage != .ok { banner(engine.storage == .low ? "Storage almost full" : "Storage full", engine.storage == .low ? .yellow : .red) }
+            if engine.speech != "ready", engine.mode != .photo { banner(engine.speech == "starting" ? "Preparing the transcript. Audio is still recorded." : "No transcript (\(engine.speech)). Audio is still recorded.", .gray) }
+            if engine.mode == .walk, engine.marks < 2 { banner("Aim, tap Capture, then say what it is", .green) }
             if !engine.notice.isEmpty { banner(engine.notice, .green) }
         }
     }
@@ -221,11 +221,11 @@ private struct Status: View {
     private var trackingText: String? {
         guard Engine.supported || engine.tracking.state != "unavailable", engine.tracking.state != "normal" else { return nil }
         return switch engine.tracking.reason {
-        case "initializing": "Finding its position. Move the phone around a little."
-        case "relocalizing": "Lost its position. Point at something you already walked past."
-        case "excessive_motion": "Too fast. Slow down."
-        case "insufficient_features": "Can't see enough. Turn on a light or step back."
-        default: "Not tracking"
+        case "initializing": "Move iPhone slowly to start"
+        case "relocalizing": "Position lost. Point at something you already walked past."
+        case "excessive_motion": "Slow down"
+        case "insufficient_features": "Not enough detail. Turn on a light or step back."
+        default: "Position unavailable"
         }
     }
 }

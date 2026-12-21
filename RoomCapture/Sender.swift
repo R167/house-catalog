@@ -161,7 +161,7 @@ final class Sender: ObservableObject {
             guard let r = try await iap.registration() else { account = .signedOut; expires = nil; return }
             account = r.refresh.isEmpty ? .ended(email: r.email) : .signedIn(email: r.email)
             expires = r.expires.flatMap { try? Date($0, strategy: .iso8601) }
-        } catch { problem = SendError.access(error as? IAPError ?? .refused("The Keychain did not answer.")).text }
+        } catch { problem = SendError.access(error as? IAPError ?? .refused("Couldn\u{2019}t read the sign-in from the Keychain.")).text }
     }
 
     // MARK: signing in
@@ -188,7 +188,7 @@ final class Sender: ObservableObject {
                 await signedIn()
             } catch is CancellationError {
                 callOff()
-                problem = "The sign-in was not finished."
+                problem = "Sign-in wasn\u{2019}t finished."
             } catch { say(error) }
         }
     }
@@ -325,8 +325,8 @@ final class Sender: ObservableObject {
     var notSent: Int { ids.count { sent($0) == nil } }
     /// Sent, and the catalog cannot read it.
     var lost: Int { ids.count { sent($0)?.lost == true } }
-    /// "2 not sent, 1 to send again"
-    var left: String { [notSent > 0 || lost == 0 ? "\(notSent) not sent" : nil, lost > 0 ? "\(lost) to send again" : nil].compactMap { $0 }.joined(separator: ", ") }
+    /// "2 not uploaded, 1 to upload again"
+    var left: String { [notSent > 0 || lost == 0 ? "\(notSent) not uploaded" : nil, lost > 0 ? "\(lost) to upload again" : nil].compactMap { $0 }.joined(separator: ", ") }
     /// Something is on its way this very moment.
     var going: Bool { !queue.isEmpty && hold == nil }
 
@@ -365,7 +365,7 @@ final class Sender: ObservableObject {
     }
 
     func stop() {
-        if going, let u = queue.first { failed(u.lastPathComponent, "Stopped. What arrived is kept.") }
+        if going, let u = queue.first { failed(u.lastPathComponent, "Stopped.") }
         (queue, hold, stopped, again) = ([], nil, false, false)
         run?.cancel()
     }
@@ -416,7 +416,7 @@ final class Sender: ObservableObject {
                     guard sent(id)?.lost == true else { queue.removeAll { $0 == next }; continue }
                 }
                 guard let site = old.flatMap({ o in sites.first { $0.id == o.site } }) ?? target else {
-                    if sites.isEmpty { throw SendError.tryAgain("The catalog has no house to put this in.") }
+                    if sites.isEmpty { throw SendError.tryAgain("The catalog has no houses yet.") }
                     hold = .house
                     stopped = !looking
                     return
@@ -479,7 +479,7 @@ final class Sender: ObservableObject {
     private func paused(_ then: @escaping @MainActor () -> Void) {
         guard !queue.isEmpty, hold != .walk else { return then() }
         let c = UNMutableNotificationContent()
-        c.body = "Sending paused. \(left). Open Room Capture to go on."
+        c.body = "Upload paused. \(left). Open Room Capture to continue."
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "paused", content: c, trigger: nil)) { _ in Task { @MainActor in then() } }
     }
 
@@ -636,7 +636,7 @@ final class Sender: ObservableObject {
         let text = switch kind {
         case .deleted: ids.count == 1 ? "\(one.capitalized) deleted" : "\(ids.count) captures deleted"
         case .kept: "Not deleted. The catalog can\u{2019}t read \(part ? "all of " : "")this \(one)."
-        case .failed: "Could not delete \(ids.count == 1 ? "this \(one)" : "them"). Try again."
+        case .failed: "Couldn\u{2019}t delete \(ids.count == 1 ? "this \(one)" : "them"). Try again."
         }
         let b = Bar(kind: kind, ids: ids, text: text)
         bar = b

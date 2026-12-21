@@ -28,27 +28,27 @@ struct SessionsView: View {
         NavigationStack {
             List {
                 AccountRows(unsent: unsent.map(\.url), bytes: unsent.reduce(0) { $0 + $1.bytes }, showCode: $showCode)
-                if rows.isEmpty { ContentUnavailableView("Nothing captured yet", systemImage: "camera.viewfinder").listRowBackground(Color.clear) }
+                if rows.isEmpty { ContentUnavailableView("No captures yet", systemImage: "camera.viewfinder").listRowBackground(Color.clear) }
                 ForEach(rows) { row in HStack(spacing: 12) {
                     Button { looking = row.preview } label: {
                         if let t = row.thumb { Image(uiImage: t).resizable().scaledToFill() }
                         else { Image(systemName: "photo").foregroundStyle(.secondary) }
                     }
                     .buttonStyle(.borderless).frame(width: 84, height: 112).background(.quaternary).clipShape(.rect(cornerRadius: 8))
-                    .disabled(row.preview == nil).accessibilityLabel("Show the photo of \(full(row))")
+                    .disabled(row.preview == nil).accessibilityLabel("View photo, \(full(row))")
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
                             Button { typed = sender.names.given[row.id] ?? made(row)?.plain ?? ""; renaming = row } label: {
                                 Text("\(name(row) ?? (walk(row) ? "Walk" : Self.title(row.id))) \(Text(Image(systemName: "pencil")).font(.caption).foregroundStyle(.secondary))").font(.headline).multilineTextAlignment(.leading)
                                     .lineLimit(sender.names.given[row.id] != nil || !walk(row) || size.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.75)
                             }
-                            .buttonStyle(.borderless).foregroundStyle(.primary).accessibilityLabel(name(row) ?? Self.title(row.id)).accessibilityHint(guessed(row) ? "The room is a guess. Confirms or changes it" : "Changes the name")
-                            if sender.unnamed.contains(row.id) { ProgressView().controlSize(.small).frame(width: 20, height: 20).accessibilityLabel("Naming this walk") }
+                            .buttonStyle(.borderless).foregroundStyle(.primary).accessibilityLabel(name(row) ?? Self.title(row.id)).accessibilityHint(guessed(row) ? "Confirms or changes the suggested name" : "Changes the name")
+                            if sender.unnamed.contains(row.id) { ProgressView().controlSize(.small).frame(width: 20, height: 20).accessibilityLabel("Naming") }
                         }
                         if name(row) != nil || walk(row) { Text(name(row) == nil ? Self.when(row.id) ?? row.id : Self.title(row.id)).font(.caption).foregroundStyle(.secondary) }
                         // The line is there before the name is, so that the row keeps its height.
                         if let things = made(row)?.captured ?? (sender.unnamed.contains(row.id) ? " " : nil) { Text(things).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-                        Text("\(row.stills) photos, \(ByteCountFormatter.string(fromByteCount: row.bytes, countStyle: .file))\(row.cut ? ", was cut short" : "")")
+                        Text("\(row.stills) photo\(row.stills == 1 ? "" : "s"), \(ByteCountFormatter.string(fromByteCount: row.bytes, countStyle: .file))\(row.cut ? ", interrupted" : "")")
                             .font(.caption).foregroundStyle(.secondary)
                         status(row)
                     }
@@ -62,7 +62,7 @@ struct SessionsView: View {
                 }
                 .swipeActions { Button("Delete") { if sender.delete(row.id) { withAnimation { rows.removeAll { $0.id == row.id } } } }.tint(.red).disabled(busy(row)) } }
             }
-            .navigationTitle("Sessions")
+            .navigationTitle("Captures")
             .toolbar { Button("Done") { dismiss() } }
         }
         .safeAreaInset(edge: .bottom) { if let b = sender.bar { DeletedBar(bar: b).transition(.move(edge: .bottom).combined(with: .opacity)) } }
@@ -75,19 +75,19 @@ struct SessionsView: View {
         .onChange(of: sender.hold) { _, h in which = h == .house }
         .sheet(item: $shared) { s in ShareSheet(urls: s.urls) }      // kept until the next export or launch: AirDrop may still be reading it
         .sheet(isPresented: $showCode) { CodeSignIn() }
-        .confirmationDialog("Which house is this?", isPresented: $which, titleVisibility: .visible) {
+        .confirmationDialog("Choose a house", isPresented: $which, titleVisibility: .visible) {
             ForEach(sender.sites) { s in Button(s.name) { sender.choose(s) } }
-        } message: { Text("The next ones go there as well. You can change it under your name.") }
+        } message: { Text("New uploads go to this house. You can change it in Account.") }
         .quickLookPreview($looking)
-        .alert("Name", isPresented: .init(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { row in
+        .alert("Rename", isPresented: .init(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { row in
             TextField("Name", text: $typed)
             Button("Save") { if guessed(row) || typed != made(row)?.plain { sender.rename(row.id, typed) } }
             Button("Cancel", role: .cancel) {}
         } message: { row in
-            if guessed(row) { Text("The room is a guess. Save it if it is right, or change it.\(sender.sent(row.id) == nil ? "" : " The catalog keeps the name it has.")") }
-            else if sender.sent(row.id) != nil { Text("This changes the name on this phone. The catalog keeps the one it has.") }
+            if guessed(row) { Text("This room is a guess.\(sender.sent(row.id) == nil ? "" : " The name in the catalog won\u{2019}t change.")") }
+            else if sender.sent(row.id) != nil { Text("The name in the catalog won\u{2019}t change.") }
         }
-        .alert("Could not export", isPresented: .init(get: { problem != nil }, set: { if !$0 { problem = nil } })) {} message: { Text(problem ?? "") }
+        .alert("Couldn\u{2019}t share", isPresented: .init(get: { problem != nil }, set: { if !$0 { problem = nil } })) {} message: { Text(problem ?? "") }
     }
 
     private func name(_ row: Row) -> String? { sender.names.name(row.id) }
@@ -105,34 +105,34 @@ struct SessionsView: View {
     /// Not sent, waiting and for what, sending, sent and to where, or why it was not.
     @ViewBuilder private func status(_ row: Row) -> some View {
         if let s = sender.sent(row.id), !sender.isQueued(row.id) {
-            let good = s.read != .nothing && s.read != .part, text = s.moved == true ? "Already in \(s.house ?? "another house"), \(s.code)" : sender.several && s.house != nil ? "Sent to \(s.house!), \(s.code)" : "Sent, \(s.code)"
+            let good = s.read != .nothing && s.read != .part, text = s.moved == true ? "Already in \(s.house ?? "another house"), \(s.code)" : sender.several && s.house != nil ? "Uploaded to \(s.house!), \(s.code)" : "Uploaded, \(s.code)"
             Button { openURL(sender.config.catalog.appendingPathComponent("e/\(s.id)")) } label: {
                 Text("\(Image(systemName: good ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")) \(Text(text).underline())").font(.caption).multilineTextAlignment(.leading).frame(minHeight: 32, alignment: .leading)
             }
-            .buttonStyle(.borderless).tint(good ? .green : .yellow).accessibilityLabel(text).accessibilityHint("Opens it in the catalog")
+            .buttonStyle(.borderless).tint(good ? .green : .yellow).accessibilityLabel(text).accessibilityHint("Opens in the catalog")
             if s.lost {
-                Text("The catalog cannot read this one. Keep it here and send it again.").font(.caption).foregroundStyle(.yellow)
-                if let why = s.why { Text("Not sent again. \(why)").font(.caption).foregroundStyle(.yellow) }
-                Button("Send again") { sender.sendAgain(row.url) }
+                Text("The uploaded file is damaged. Keep this copy and upload it again.").font(.caption).foregroundStyle(.yellow)
+                if let why = s.why { Text("Not uploaded again. \(why)").font(.caption).foregroundStyle(.yellow) }
+                Button("Upload again") { sender.sendAgain(row.url) }
                     .buttonStyle(.bordered).tint(.orange).disabled(sender.signingIn || exporting == row.id)
-                    .accessibilityLabel("Send again, \(full(row))")
+                    .accessibilityLabel("Upload again, \(full(row))")
             } else if !good {
                 // It was read back before it went, so another zip would be the same.
-                Text("The catalog cannot read all of it. Keep it here.").font(.caption).foregroundStyle(.yellow)
+                Text("The catalog can\u{2019}t read all of it. Keep this copy.").font(.caption).foregroundStyle(.yellow)
             }
         } else if sender.isSending(row.id) {
             switch sender.step {
-            case .packing(let p): ProgressView(value: p) { Text("Packing").font(.caption) }
-            case .sending(let p): ProgressView(value: p) { Text("Sending\(to), \(Int(p * 100))%").font(.caption).monospacedDigit() }
-            case .filing: ProgressView(value: 1) { Text("The catalog is putting it together").font(.caption) }
+            case .packing(let p): ProgressView(value: p) { Text("Preparing").font(.caption) }
+            case .sending(let p): ProgressView(value: p) { Text("Uploading\(to), \(Int(p * 100))%").font(.caption).monospacedDigit() }
+            case .filing: ProgressView(value: 1) { Text("Processing").font(.caption) }
             }
         } else if sender.isQueued(row.id) {
             Text(waiting).font(.caption).foregroundStyle(sender.hold == nil || sender.hold == .walk ? Color.secondary : .yellow)
         } else if !engine.finishing.contains(row.id) {
-            if let why = sender.failed(row.id) { Text("Not sent. \(why)").font(.caption).foregroundStyle(.yellow) }
-            Button(sender.failed(row.id) == nil ? "Send" : "Try again") { sender.send([row.url]) }
+            if let why = sender.failed(row.id) { Text("Not uploaded. \(why)").font(.caption).foregroundStyle(.yellow) }
+            Button(sender.failed(row.id) == nil ? "Upload" : "Try again") { sender.send([row.url]) }
                 .buttonStyle(.bordered).tint(.orange).disabled(sender.signingIn || exporting == row.id)
-                .accessibilityLabel("Send \(full(row)) to the catalog")
+                .accessibilityLabel("Upload \(full(row))")
         }
     }
 
@@ -140,13 +140,13 @@ struct SessionsView: View {
 
     private var waiting: String {
         switch sender.hold {
-        case nil, .restart?: return "Waiting" + (to.isEmpty ? "" : ", goes\(to)")
+        case nil, .restart?: return "Waiting to upload\(to)"
         case .catalog?: return "Waiting for the catalog"
-        case .walk?: return "Waits until the walk is saved"
-        case .house?: return "Which house is it for?"
+        case .walk?: return "Paused during the walk"
+        case .house?: return "Choose a house"
         case .access?:
             if case .notAllowed = sender.account { return AccountRows.notIn }
-            return "Goes on once you are signed in"
+            return "Sign in to continue"
         }
     }
 
@@ -194,7 +194,7 @@ struct SessionsView: View {
                     last = p
                     DispatchQueue.main.async { progress = p }
                 }
-                do { try Zip.check(zip, of: row.url) } catch is Zip.Broken { throw SendError.refused("The packed file came out broken. The capture is still whole on this phone. Try again.") }
+                do { try Zip.check(zip, of: row.url) } catch is Zip.Broken { throw SendError.refused("The exported file was damaged. The capture on this iPhone is fine. Try again.") }
                 // The picture goes along under the same name, so the two sit together wherever they land.
                 guard let preview = KeyFrame.make(row.url) else { return [zip] }
                 let picture = zip.deletingPathExtension().appendingPathExtension("jpg")

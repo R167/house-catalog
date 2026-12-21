@@ -88,11 +88,11 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
             #if !targetEnvironment(simulator)
             _ = await AudioRecorder.requestPermission()
             #endif
-            guard let l = await Transcriber.bestLocale() else { speech = "not available on this phone"; return }
+            guard let l = await Transcriber.bestLocale() else { speech = "not supported on this iPhone"; return }
             do { try await Transcriber.prepare(l); locale = l; speech = "ready" } catch { speech = error.localizedDescription }
         }
         camera.ready = true
-        guard Self.supported else { problem = "This needs an iPhone Pro with LiDAR."; settleCamera(); return }
+        guard Self.supported else { problem = "Room Capture requires an iPhone Pro with LiDAR."; settleCamera(); return }
         session.delegate = self
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.flush() }
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in MainActor.assumeIsolated { Awake.again() } }
@@ -121,8 +121,9 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         (tracking, distance, speed) = (Tracking(state: "limited", reason: "initializing"), nil, (0, 0))
     }
 
-    /// The latest frame, unless it is from before the current world began.
-    private var currentFrame: ARFrame? { session.currentFrame.flatMap { $0.timestamp >= worldSince ? $0 : nil } }
+    /// The latest frame, unless it is from before the current world began or its camera is no number.
+    private var currentFrame: ARFrame? { session.currentFrame.flatMap { $0.timestamp >= worldSince && Self.usable($0) ? $0 : nil } }
+    private static func usable(_ f: ARFrame) -> Bool { PinholeCamera(f.camera).isUsable }
 
     private func run(reset: Bool) {
         let c = ARWorldTrackingConfiguration()
@@ -196,7 +197,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
             let w = try SessionWriter(root: Self.root, info: info)
             w.onError = { [weak self] m in DispatchQueue.main.async { self?.problem = "Not saved: \(m)" } }
             writer = w
-        } catch { problem = "Cannot save: \(error.localizedDescription)"; result.notificationOccurred(.error); return false }
+        } catch { problem = "Couldn\u{2019}t start: \(error.localizedDescription)"; result.notificationOccurred(.error); return false }
         (marks, stills, nextID, said, problem, startedAt) = (0, 0, 1, "", nil, date)
         (policy, pins, nextPin) = (ContextPolicy(), PinPolicy(), 1)
         (lastPath, lastFlush, lastFrame) = (0, CACurrentMediaTime(), nil)
@@ -231,7 +232,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
                 let error = Result { try Finalizer.run(dir) }
                 DispatchQueue.main.async {
                     self.finishing.remove(dir.lastPathComponent)
-                    if case .failure(let e) = error { self.problem = "\(dir.lastPathComponent): \(e.localizedDescription)" }
+                    if case .failure(let e) = error { self.problem = "Couldn\u{2019}t finish saving \(SessionsView.title(dir.lastPathComponent)): \(e.localizedDescription)" }
                 }
             }
         }
@@ -254,7 +255,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         guard let w = writer else { return }
         let s = StreamRecorder(dir: w.dir)
         s.onEvent = { type, detail, t, world in w.append(Event(t: t, type: type, world: world, detail: detail), to: "events.jsonl") }
-        s.onError = { [weak self] m in DispatchQueue.main.async { self?.problem = "Photos and sound are kept, but not all of the video and depth: \(m)" } }
+        s.onError = { [weak self] m in DispatchQueue.main.async { self?.problem = "Photos and audio are saved, but some video and depth is missing: \(m)" } }
         stream = s
     }
 
@@ -272,7 +273,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         }
         a.onEvent = { [weak self] type, detail in self?.log(type, detail) }
         do { try a.start(); audio = a } catch {
-            problem = "No sound is being recorded: \(error.localizedDescription)"
+            problem = "Audio isn\u{2019}t being recorded: \(error.localizedDescription)"
             log("audio_failed", error.localizedDescription)
             return
         }
@@ -301,7 +302,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         var p = Pending(id: id, kind: kind, frame: pending.count < 3 ? frame : nil, writer: w, t0: t0)
         if kind != "context" {
             // On disk before the photo is: even a kill in the next instant keeps where and when the button was pressed.
-            let hits = session.centerHits(frame) + depthHit(frame)
+            let hits = (session.centerHits(frame) + depthHit(frame)).filter(\.isUsable)
             let hit = hits.first { $0.source == "depth" } ?? hits.first
             p.press = Press(t: frame.timestamp - t0, T: frame.camera.transform.rows, hit: hit)
             log("press", still: id, T: frame.camera.transform, hit: hit)
@@ -322,6 +323,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
             guard let self, self.capturing == ticket else { return }
             self.capturing = nil
             if let error { self.log("highres_failed", error, still: p.id) }
+            else if let frame, !Self.usable(frame) { self.log("highres_failed", "its camera is no number", still: p.id) }
             self.save(p, frame)
             self.late[p.writer.dir.lastPathComponent, default: 1] -= 1
             self.pump()
@@ -347,10 +349,12 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
 
     /// `large` is the high-resolution frame; without it the video frame from the moment of the press is used.
     private func save(_ p: Pending, _ large: ARFrame?) {
-        guard let photo = large ?? p.frame ?? session.currentFrame else { saved(p.kind, ok: false); return }
+        // ARKit may give the large photo with a camera that is no number. The video frame then counts, as when there is no large one.
+        let large = large.flatMap { Self.usable($0) ? $0 : nil }
+        guard let photo = large ?? [p.frame, session.currentFrame].compactMap({ $0 }).first(where: Self.usable) else { saved(p.kind, ok: false); return }
         let w = p.writer, t0 = p.t0, world = photo.timestamp >= worldSince ? world : worldBefore
         // The large frame may come without depth. Then the nearest video frame lends its own, with its own pose.
-        let near = [session.currentFrame, p.frame].compactMap { $0 }.filter { $0.sceneDepth != nil }
+        let near = [session.currentFrame, p.frame].compactMap { $0 }.filter { $0.sceneDepth != nil && Self.usable($0) }
             .min { abs($0.timestamp - photo.timestamp) < abs($1.timestamp - photo.timestamp) }
         let source = photo.sceneDepth != nil ? photo : near
         let cam = PinholeCamera(photo.camera).resampled(width: CVPixelBufferGetWidth(photo.capturedImage), height: CVPixelBufferGetHeight(photo.capturedImage)), id = p.id, kind = p.kind
@@ -383,6 +387,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
             var row = row
             do {
                 if let m = meshHit(meshes, origin: cam.origin, direction: cam.ray(cam.center)) { row.hits.append(m) }
+                row.dropNonNumbers()
                 // Best position: depth, then mesh, then ARKit's planes. Best name: whichever close-by hit has one.
                 // Work on copies: `row` is shared with closures, and Swift stops the app if it is read while being changed.
                 let all = row.hits
@@ -406,7 +411,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     }
 
     private func saved(_ kind: String, ok: Bool) {
-        if ok { stills += 1 } else { problem = problem ?? "A photo was not saved" }
+        if ok { stills += 1 } else { problem = problem ?? "A photo wasn\u{2019}t saved" }
         if kind != "context" || !ok { result.notificationOccurred(ok ? .success : .error) }
         if mode == .photo, kind == "photo" {
             // One more second lets the mesh take in what the photo shows.
@@ -430,13 +435,13 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         let eye = frame.camera.transform.columns.3.xyz, world = world, single = mode == .photo || w.dir.lastPathComponent.contains("-photo")
         let chunks = frame.anchors.compactMap { $0 as? ARMeshAnchor }.filter {
             // One photo needs the room it was taken in, not everything seen since the app was opened.
-            dirty.contains($0.identifier) && (!single || simd_distance($0.transform.columns.3.xyz, eye) < 7)
+            dirty.contains($0.identifier) && $0.transform.isFinite && (!single || simd_distance($0.transform.columns.3.xyz, eye) < 7)
         }
         dirty = []
-        let planes = frame.anchors.compactMap { ($0 as? ARPlaneAnchor)?.row(world: world) }
+        let planes = frame.anchors.compactMap { $0.transform.isFinite ? ($0 as? ARPlaneAnchor)?.row(world: world) : nil }
         let suffix = "-" + w.dir.lastPathComponent
         let stills = frame.anchors.compactMap { a -> AnchorRow? in
-            guard let n = a.name, n.hasSuffix(suffix), n.hasPrefix("still-") || n.hasPrefix("pin-") else { return nil }
+            guard a.transform.isFinite, let n = a.name, n.hasSuffix(suffix), n.hasPrefix("still-") || n.hasPrefix("pin-") else { return nil }
             return AnchorRow(still: String(n.split(separator: "-")[1]), T: a.transform.rows)
         }
         w.perform { w in
@@ -495,7 +500,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
 
     func session(_ session: ARSession, didFailWithError error: Error) {
         log("session_failed", error.localizedDescription)
-        if (error as? ARError)?.code == .cameraUnauthorized { problem = "Allow the camera in Settings > Privacy > Camera."; return }
+        if (error as? ARError)?.code == .cameraUnauthorized { problem = "Camera access is off. Turn it on in Settings > Privacy & Security > Camera."; return }
         problem = error.localizedDescription
         if let c = (error as? ARError)?.code, [.unsupportedConfiguration, .invalidConfiguration, .sensorFailed].contains(c) { plainFormat = true }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { if self.camera.isOn { self.newWorld("session_failed") } }
@@ -504,7 +509,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     // MARK: every frame
 
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
-        guard camera.isOn, frame.timestamp >= worldSince else { return }      // a late one, from before a pause or reset
+        guard camera.isOn, frame.timestamp >= worldSince, Self.usable(frame) else { return }      // not a late one, from before a pause or reset
         let t = frame.timestamp, T = frame.camera.transform, normal = tracking.state == "normal"
         if let last = lastFrame, t > last.t {
             let dt = Float(t - last.t)
@@ -530,7 +535,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
             request("photo", frame)
         }
         if mode == .walk {
-            if storage == .critical { problem = "Storage is full. The walk was stopped and saved."; MainActor.assumeIsolated { stopWalk() }; return }
+            if storage == .critical { problem = "Storage full. The walk was stopped and saved."; MainActor.assumeIsolated { stopWalk() }; return }
             stream?.take(.init(t: t - t0, world: world, T: T, K: frame.camera.intrinsics, tracking: tracking.reason ?? tracking.state, exposure: frame.camera.exposureDuration,
                                image: frame.capturedImage, depth: frame.sceneDepth?.depthMap, confidence: frame.sceneDepth?.confidenceMap))
             if capturing == nil, pending.isEmpty, policy.wants(t: t, T: T, blur: stream?.hasVideo == true ? blur(frame.camera) : nil, angularSpeed: speed.angular, trackingNormal: normal) {

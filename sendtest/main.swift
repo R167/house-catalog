@@ -109,7 +109,7 @@ do {        // the code to copy
     let a = iap.startLogin(port: nil), html = try await approve(a.url).0
     let code = html.firstMatch(of: #/id="login-code">([^<]+)</#).map { String($0.1) } ?? ""
     check("the page shows the same check", html.contains(a.check))
-    check("another sign-in's code is refused", await failure { try await iap.finishLogin(iap.startLogin(port: nil), code: Secret(code)) } as? IAPError == .refused("The sign-in code was already used or too old."))
+    check("another sign-in's code is refused", await failure { try await iap.finishLogin(iap.startLogin(port: nil), code: Secret(code)) } as? IAPError == .refused("The code was already used or has expired."))
     let b = iap.startLogin(port: nil), again = try await approve(b.url).0.firstMatch(of: #/id="login-code">([^<]+)</#).map { String($0.1) } ?? ""
     try await iap.finishLogin(b, code: Secret(again))
     check("a copied code signs in", try await up.sites().count == 1)
@@ -163,7 +163,7 @@ check("and then that house is no news", try await up.send(tiny, site: "site_b") 
 check("what it holds can be asked", try await up.held(one.id) == Held(id: one.id, code: "CP-1", site: "site_b", sha: one.sha!, deleted: false))
 check("what it never had", try await up.held("capture_none") == nil)
 try await control("delete=CP-1")
-check("deleted there is not sent", await failure { _ = try await up.send(tiny, site: "site_b") { _ in } } as? SendError == .refused("The catalog had it as CP-1, and it was deleted there. Restore it there, or share it another way."))
+check("deleted there is not sent", await failure { _ = try await up.send(tiny, site: "site_b") { _ in } } as? SendError == .refused("CP-1 was deleted in the catalog. Restore it there, or use Share instead."))
 r = try await control()
 check("and no second copy", r.entities.count == 2)
 
@@ -177,7 +177,7 @@ for (how, want) in [("unread", Reading.nothing), ("part", .part), ("good", .whol
     check("\(how): \(want)", try await up.reading(whole.id) == want)
 }
 try await control("fail=CP-1")
-check("an error is no answer", await failure { _ = try await up.reading(whole.id) } as? SendError == .tryAgain("The catalog is busy or down (500)."))
+check("an error is no answer", await failure { _ = try await up.reading(whole.id) } as? SendError == .tryAgain("The catalog isn’t responding (500)."))
 check("and the send itself is still good", try await up.send(tiny, site: "site_a") { _ in }.read == nil)
 try await control("odd=CP-1")
 check("nor is one that makes no sense", await failure { _ = try await up.reading(whole.id) } is SendError)
@@ -204,7 +204,7 @@ Uploader.fault = { z in
     try! h.seek(toOffset: middle); try! h.write(contentsOf: Data([b[0] ^ 1])); try! h.close()
 }
 let before2 = files(tiny)
-check("one wrong bit: nothing is sent, and it says so", await failure { _ = try await up.send(tiny, site: "site_a", attempt: 3) { _ in } } as? SendError == .refused("The packed file came out broken, so nothing was sent. The capture is still whole on this phone. Try again."))
+check("one wrong bit: nothing is sent, and it says so", await failure { _ = try await up.send(tiny, site: "site_a", attempt: 3) { _ in } } as? SendError == .refused("The prepared file was damaged, so nothing was uploaded. The capture on this iPhone is fine. Try again."))
 Uploader.fault = { z in let h = try! FileHandle(forUpdating: z); try! h.truncate(atOffset: try! h.seekToEnd() - 1000); try! h.close() }
 check("nor when its end is missing", await failure { _ = try await up.send(tiny, site: "site_a", attempt: 3) { _ in } } is SendError)
 Uploader.fault = nil
@@ -232,9 +232,9 @@ check("the next tap goes on from there", r.log.filter { $0.contains(" part 0,") 
 try await control("old=1")
 let third = large.deletingLastPathComponent().appendingPathComponent("2030-01-04_101112-walk")
 try? FileManager.default.removeItem(at: third); try FileManager.default.copyItem(at: large, to: third)
-check("a catalog without parts is said to be so", await failure { _ = try await quick.send(third, site: "site_a") { _ in } } as? SendError == .refused("The catalog is too old to take one this large. It needs its update first."))
+check("a catalog without parts is said to be so", await failure { _ = try await quick.send(third, site: "site_a") { _ in } } as? SendError == .refused("The catalog needs an update before it can accept a capture this large."))
 try await control("old=0&down=1")
-check("a catalog that is down", await failure { _ = try await quick.send(third, site: "site_a") { _ in } } as? SendError == .tryAgain("The catalog is busy or down (503)."))
+check("a catalog that is down", await failure { _ = try await quick.send(third, site: "site_a") { _ in } } as? SendError == .tryAgain("The catalog isn’t responding (503)."))
 try await control("down=0&speed=3000000")
 let slow = Task { try await quick.send(third, site: "site_a") { _ in } }
 try await Task.sleep(for: .seconds(2))

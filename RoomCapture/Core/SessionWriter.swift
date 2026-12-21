@@ -37,10 +37,10 @@ final class SessionWriter: @unchecked Sendable {
         try Self.encoder(pretty: true).encode(info).write(to: dir.appendingPathComponent("session.json"), options: .atomic)
     }
 
+    /// It refuses a value that is no number: no reader takes one.
     static func encoder(pretty: Bool = false) -> JSONEncoder {
         let e = JSONEncoder()
         e.outputFormatting = pretty ? [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes] : [.sortedKeys, .withoutEscapingSlashes]
-        e.nonConformingFloatEncodingStrategy = .convertToString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
         return e
     }
 
@@ -56,7 +56,8 @@ final class SessionWriter: @unchecked Sendable {
     // MARK: inside perform { }
 
     func appendNow<R: Encodable>(_ row: R, to name: String) throws {
-        var line = try Self.encoder().encode(row)
+        // A row with a value that is no number is left out, and only that row.
+        guard var line = try Self.line(row) else { return }
         line.append(0x0A)
         let h: FileHandle
         if let known = handles[name] { h = known } else {
@@ -67,6 +68,11 @@ final class SessionWriter: @unchecked Sendable {
             handles[name] = h
         }
         try h.write(contentsOf: line)
+    }
+
+    /// nil for a row that has a value that is no number.
+    static func line<R: Encodable>(_ row: R, _ encoder: JSONEncoder = encoder()) throws -> Data? {
+        do { return try encoder.encode(row) } catch EncodingError.invalidValue { return nil }
     }
 
     func writeNow(_ data: Data, to name: String) throws {

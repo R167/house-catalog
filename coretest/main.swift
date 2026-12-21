@@ -98,6 +98,30 @@ for id in 1...7 {
     } else { check("\(s.id) centre surface", id == 3 || id == 4, "none (glass has no sure depth)") }
 }
 
+print("a camera that is no number")
+do {
+    var lens = cam; lens.K = simd_float3x3(rows: [[.nan, 0, .nan], [0, .nan, .nan], [0, 0, 1]])
+    var place = cam; place.T.columns.3.x = .nan
+    var far = cam; far.T.columns.3.y = .infinity
+    var none = cam; none.K = simd_float3x3(0)
+    check("is seen, and a good one is used", cam.isUsable && PinholeCamera(K: K, T: portrait, width: 101, height: 81).isUsable && ![lens, place, far, none].contains { $0.isUsable })
+    let bad = Hit(source: "mesh", position: [1, 2, 3], distance: 1, normal: [.nan, .nan, .nan]), good = Hit(source: "depth", position: [1, 2, 3], distance: 1, normal: [0, 1, 0])
+    var s = stills[0].0
+    s.hits = [bad, good]; s.hit = bad; s.press = Press(t: 1, T: matrix_identity_float4x4.rows, hit: bad)
+    s.speed_mps = .nan; s.turn_rps = .infinity; s.blur_px = .nan; s.photo.exposure_s = .nan; s.check = ConventionCheck(world: [.nan, 0, 0], arkit_px: [0, 0], own_px: [])
+    s.dropNonNumbers()
+    check("what is no number leaves the photo's row, the rest stays", s.hits.count == 1 && s.hits[0].source == "depth" && s.hit == nil && s.press != nil && s.press?.hit == nil && s.blur_px == nil && s.check == nil && (try? SessionWriter.encoder().encode(s)) != nil)
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent("nan-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: base) }
+    let w = try SessionWriter(root: base, info: SessionInfo(id: "x-walk", mode: "walk", started_utc: "2030-01-01T10:00:00.000Z", device: "synthetic", os: "0", lidar: true))
+    var said = 0
+    w.onError = { _ in said += 1 }
+    for (t, T) in [(1.0, cam.T), (2.0, place.T), (3.0, far.T), (4.0, cam.T)] { w.append(PathRow(t: t, world: "w", T: T.rows, tracking: "normal"), to: "poses.jsonl") }
+    w.sync()
+    let text = try String(contentsOf: w.dir.appendingPathComponent("poses.jsonl"), encoding: .utf8)
+    check("a row with one is not written, the others are", Finalizer.rows(PathRow.self, w.dir.appendingPathComponent("poses.jsonl")).map(\.t) == [1, 4] && !text.contains("nan") && !text.contains("inf") && said == 0, text.count.description)
+}
+
 print("deleting, with a way back")
 do {
     let fm = FileManager.default, base = fm.temporaryDirectory.appendingPathComponent("trash-\(UUID().uuidString)")

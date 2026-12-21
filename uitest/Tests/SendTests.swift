@@ -69,7 +69,7 @@ final class SendTests: XCTestCase {
     func testStepByStep() {
         control("reset=1")
         start()
-        see("Not signed in"); see("3 not sent."); see("That is this app"); shot("01-signed-out")
+        see("Not signed in"); see("3 not uploaded."); see("tap Register to connect this app"); shot("01-signed-out")
 
         button("Sign in").tap()                     // and change one's mind
         openPage()
@@ -81,120 +81,120 @@ final class SendTests: XCTestCase {
 
         // Sending when signed out signs in first, then goes on.
         control("lose=20000000&speed=12000000")
-        button("Send Walk").tap()
+        button("Upload Walk").tap()
         register()
-        see("Sending 1 of 1", 30)
+        see("Uploading 1 of 1", 30)
         notifications(true)
-        see("Sent, CP-1", 90); see("2 not sent"); shot("03-two-left")
+        see("Uploaded, CP-1", 90); see("2 not uploaded"); shot("03-two-left")
 
         // No connection: all of them wait, and go on by themselves.
         control("down=1&speed=0")
-        button("Send all 2").tap()
-        see("Waiting for the catalog. The catalog is busy or down", 60)
+        button("Upload all 2").tap()
+        see("The catalog isn\u{2019}t responding (503). Retrying while the app is open.", 60)
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == 'Waiting for the catalog'")).count, 2)
         shot("04-waiting")
-        button("Done").tap(); see("Waiting for the catalog. 2 not sent."); shot("05-camera-waiting")
-        button("Sessions, 2 not sent").tap()
+        button("Done").tap(); see("Waiting for the catalog. 2 not uploaded"); shot("05-camera-waiting")
+        button("Captures, 2 not uploaded").tap()
         control("down=0")
-        see("All 3 sent", 60); shot("06-all-sent")
+        see("All 3 uploaded", 60); shot("06-all-sent")
 
         // Deleted at the catalog: that one is not offered to be deleted here.
         control("delete=CP-2")
-        button("All 3 sent").tap()
-        see("holds 2 captures exactly as sent"); app.swipeUp(); shot("07-delete-the-sent")
-        button("Delete the sent ones").tap()
+        button("All 3 uploaded").tap()
+        see("complete, readable copies of 2 captures"); app.swipeUp(); shot("07-delete-the-sent")
+        button("Delete uploaded captures").tap()
         see("2 captures deleted"); shot("08-deleted"); noQuestion()
         app.navigationBars.buttons.firstMatch.tap()
-        see("1 sent")
-        button("1 sent").tap(); signOut(); see("Sent, CP-2")
+        see("1 uploaded")
+        button("1 uploaded").tap(); signOut(); see("Uploaded, CP-2")
 
         // Signed in, but nobody gave it a grant.
         control("allow=0")
         button("Sign in").tap(); register()
-        see("Ask the owner of the house to let this phone in.", 30); shot("09-not-in")
-        button("1 sent").tap()
+        see("Ask the house owner for access.", 30); shot("09-not-in")
+        button("1 uploaded").tap()
         button("Check again").tap()
-        see("Not yet. Checked just now."); button("Details").tap()
+        see("Access not granted yet"); button("Details").tap()
         see("agent:user:you@example.com:iphone:room-capture:*"); shot("10-ask-the-owner")
         control("allow=1")
         button("Check again").tap()
-        gone("Ask the owner"); app.navigationBars.buttons.firstMatch.tap()
+        gone("Ask the house owner"); app.navigationBars.buttons.firstMatch.tap()
 
         // Kept in the Keychain over a restart.
         app.terminate(); start()
-        see("1 sent"); see("you@example.com, to the house catalog")
+        see("1 uploaded"); see("you@example.com")
     }
 
     /// The row says what is missing, too, and what was asked for goes on once it is there.
     func testRestart() {
         control("reset=1"); control("speed=1500000&allow=0")
         start()
-        button("Send Walk").tap(); register()
-        see("1 goes on after that.", 30); shot("20-row-not-in")
+        button("Upload Walk").tap(); register()
+        see("1 waiting to upload", 30); shot("20-row-not-in")
         control("allow=1")
-        button("3 not sent").tap()                  // the page asks by itself
+        button("3 not uploaded").tap()                  // the page asks by itself
         app.navigationBars.buttons.firstMatch.tap()
-        see("Sending 1 of 1", 30); notifications(false)
-        button("Send Photo, Jan 3").tap(); button("Send Photo, Jan 1").tap()
-        see("Sending 1 of 3"); see("Sending, "); 
+        see("Uploading 1 of 1", 30); notifications(false)
+        button("Upload Photo, Jan 3").tap(); button("Upload Photo, Jan 1").tap()
+        see("Uploading 1 of 3"); see("Uploading, "); 
         app.terminate(); start()
-        see("3 not sent"); see("Go on sending 3"); shot("21-after-a-restart")
-        button("Go on sending 3").tap()
-        see("Sending, ", 30)
+        see("3 not uploaded"); see("Resume upload (3)"); shot("21-after-a-restart")
+        button("Resume upload (3)").tap()
+        see("Uploading, ", 30)
         control("revoke=1")                         // the connection that is open is refused at its next request
-        see("Sign in again", 60); see("3 go on after that."); shot("22-ended")
-        button("Done").tap(); see("Sending stopped. 3 not sent.") ; shot("23-camera-stopped")
-        button("Sessions").tap()
+        see("Sign in again", 60); see("3 waiting to upload"); shot("22-ended")
+        button("Done").tap(); see("Upload stopped. 3 not uploaded") ; shot("23-camera-stopped")
+        button("Captures").tap()
         control("speed=0")
         button("Sign in again").tap(); register()
-        see("All 3 sent", 60); XCTAssertFalse(app.staticTexts["Sign in again"].exists); shot("24-went-on")
+        see("All 3 uploaded", 60); XCTAssertFalse(app.staticTexts["Sign in again"].exists); shot("24-went-on")
     }
 
-    /// What the catalog cannot read stays on the phone, whatever was said before, and can be sent again. What it can read is not sent twice.
+    /// What the catalog cannot read stays on the phone, whatever was said before, and can be sent again. What it can read is not uploaded twice.
     func testBroken() {
         control("reset=1")
         start()
         button("Sign in").tap(); register()
-        button("Send all 3").tap()
-        see("All 3 sent", 60); notifications(false)
+        button("Upload all 3").tap()
+        see("All 3 uploaded", 60); notifications(false)
         control("unread=CP-1"); control("fail=CP-2")
-        button("All 3 sent").tap()
-        see("holds 1 capture exactly as sent, and can read it."); see("2 captures that were sent stay"); app.swipeUp(); shot("80-two-stay")
+        button("All 3 uploaded").tap()
+        see("a complete, readable copy of 1 capture"); see("2 uploaded captures will stay"); app.swipeUp(); shot("80-two-stay")
         control("unread=CP-3")                      // it turns bad between the list and the delete
-        button("Delete the sent ones").tap()
-        see("Nothing was deleted. 1 capture stays: the catalog did not confirm just now that it has it and can read it."); shot("81-nothing-deleted")
+        button("Delete uploaded captures").tap()
+        see("Nothing was deleted. 1 capture was kept, because the catalog didn\u{2019}t confirm a complete, readable copy."); shot("81-nothing-deleted")
         app.navigationBars.buttons.firstMatch.tap()
-        see("2 to send again"); see("The catalog cannot read this one. Keep it here and send it again."); see("Sent, CP-2"); shot("82-send-again")
-        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Send again'")).count, 2)
+        see("2 to upload again"); see("The uploaded file is damaged. Keep this copy and upload it again."); see("Uploaded, CP-2"); shot("82-send-again")
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Upload again'")).count, 2)
 
         delete("Photo, Jan 3")                      // known to be unreadable: it stays
         see("Not deleted. The catalog can\u{2019}t read this photo."); noQuestion(); shot("83-not-deleted")
-        see("2 to send again"); XCTAssertTrue(button("Send again, Photo, Jan 3").exists)
+        see("2 to upload again"); XCTAssertTrue(button("Upload again, Photo, Jan 3").exists)
         gone("Not deleted.", 15)
 
         control("good=CP-3")                        // it can be read after all: nothing is sent
-        button("Send again, Photo, Jan 1").tap()
-        gone("2 to send again"); see("1 to send again"); see("Sent, CP-3")
+        button("Upload again, Photo, Jan 1").tap()
+        gone("2 to upload again"); see("1 to upload again"); see("Uploaded, CP-3")
         control("down=1")
-        button("Send again, Photo, Jan 3").tap()
+        button("Upload again, Photo, Jan 3").tap()
         see("Waiting for the catalog")
         app.terminate(); start()                    // and it is still wanted after a restart
-        see("Go on sending 1"); control("down=0")
-        button("Go on sending 1").tap()
-        see("Sent, CP-4", 60); see("All 3 sent"); shot("84-sent-again")
+        see("Resume upload (1)"); control("down=0")
+        button("Resume upload (1)").tap()
+        see("Uploaded, CP-4", 60); see("All 3 uploaded"); shot("84-sent-again")
         XCTAssertTrue(seen().contains("\"CP-1\"")); XCTAssertFalse(seen().contains("CP-5"))
-        button("All 3 sent").tap()
-        see("holds 2 captures exactly as sent"); control("good=CP-2"); app.swipeUp()
-        button("Delete the sent ones").tap()
+        button("All 3 uploaded").tap()
+        see("complete, readable copies of 2 captures"); control("good=CP-2"); app.swipeUp()
+        button("Delete uploaded captures").tap()
         see("2 captures deleted"); button("Undo").tap(); gone("2 captures deleted")   // those it named, not the third
-        app.navigationBars.buttons.firstMatch.tap(); see("All 3 sent")
+        app.navigationBars.buttons.firstMatch.tap(); see("All 3 uploaded")
         // What the catalog can no longer read is found out after the row has gone, and comes back, also when the page was closed at once.
-        control("unread=CP-2"); delete("Walk"); see("Not deleted. The catalog can\u{2019}t read this walk."); see("1 to send again")
+        control("unread=CP-2"); delete("Walk"); see("Not deleted. The catalog can\u{2019}t read this walk."); see("1 to upload again")
         shot("88-came-back")
-        button("Delete anyway").tap(); see("Walk deleted"); see("All 2 sent"); button("Undo").tap(); see("1 to send again")
+        button("Delete anyway").tap(); see("Walk deleted"); see("All 2 uploaded"); button("Undo").tap(); see("1 to upload again")
         control("down=1")                           // it cannot be asked: the deletion goes on
         delete("Photo, Jan 1"); see("Photo deleted"); gone("Photo deleted", 12)
-        app.terminate(); start(); see("1 to send again"); XCTAssertFalse(row("Photo, Jan 1").exists); XCTAssertTrue(row("Photo, Jan 3").exists)
+        app.terminate(); start(); see("1 to upload again"); XCTAssertFalse(row("Photo, Jan 1").exists); XCTAssertTrue(row("Photo, Jan 3").exists)
     }
 
     func row(_ title: String) -> XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", title + (title == "Walk" ? ", " : ""))).firstMatch }
@@ -209,45 +209,45 @@ final class SendTests: XCTestCase {
     func testDelete() {
         control("reset=1")
         start()
-        see("3 not sent."); shot("85-names")
+        see("3 not uploaded."); shot("85-names")
         button("Walk, ").tap()
         let field = app.alerts.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5)); field.tap(); field.typeText(" and lamp"); app.alerts.buttons["Save"].tap()
-        delete("Walk"); see("Walk deleted"); noQuestion(); see("2 not sent."); XCTAssertFalse(row("Walk").exists); shot("86-walk-deleted")
-        button("Undo").tap(); see("3 not sent."); see("and lamp"); XCTAssertFalse(app.buttons["Undo"].exists)
+        delete("Walk"); see("Walk deleted"); noQuestion(); see("2 not uploaded."); XCTAssertFalse(row("Walk").exists); shot("86-walk-deleted")
+        button("Undo").tap(); see("3 not uploaded."); see("and lamp"); XCTAssertFalse(app.buttons["Undo"].exists)
         delete("Photo, Jan 3"); see("Photo deleted"); app.terminate(); start()
-        see("2 not sent."); XCTAssertFalse(row("Photo, Jan 3").exists); see("and lamp")
+        see("2 not uploaded."); XCTAssertFalse(row("Photo, Jan 3").exists); see("and lamp")
         // The catalog can no longer read it: the row comes back and says so.
-        button("Send Photo, Jan 1").tap(); register(); see("Sent, CP-1", 60); notifications(false)
+        button("Upload Photo, Jan 1").tap(); register(); see("Uploaded, CP-1", 60); notifications(false)
         control("unread=CP-1")
-        delete("Photo, Jan 1"); see("Not deleted. The catalog can\u{2019}t read this photo."); see("Send again"); shot("87-not-deleted")
+        delete("Photo, Jan 1"); see("Not deleted. The catalog can\u{2019}t read this photo."); see("Upload again"); shot("87-not-deleted")
     }
 
     /// Two houses: which one is asked, also when there was only one before, and said at every place.
     func testHouses() {
         control("reset=1")
         start()
-        button("Send Photo, Jan 3").tap(); register()
-        see("Sent, CP-1", 60)
+        button("Upload Photo, Jan 3").tap(); register()
+        see("Uploaded, CP-1", 60)
         control("sites=2&speed=3000000")
-        button("Send all 2").tap()
-        see("Which house is this?"); shot("30-which-house")
+        button("Upload all 2").tap()
+        see("Choose a house"); shot("30-which-house")
         button("Example Cabin").tap()
         see("to Example Cabin"); notifications(true, must: true, keep: "02-may-it-tell"); shot("31-sending-to")
-        see("All 3 sent", 90); see("Sent to Example Cabin, CP-3"); shot("32-sent-to")
-        button("Sent to Example Cabin, CP-3").tap()
+        see("All 3 uploaded", 90); see("Uploaded to Example Cabin, CP-3"); shot("32-sent-to")
+        button("Uploaded to Example Cabin, CP-3").tap()
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
         XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 20)); Thread.sleep(forTimeInterval: 4); shot("33-in-the-catalog")
 
         // A phone that does not know it sent them, and the other house: the catalog says where they are.
         app.terminate(); start(["FORGET": "1"])
-        button("3 not sent").tap(); see("Captures go to"); signOut(keep: "35-sign-out")
+        button("3 not uploaded").tap(); see("Upload to"); signOut(keep: "35-sign-out")
         control("speed=0")
         button("Sign in").tap(); register()
-        button("Send all 3").tap()
-        see("Which house is this?")                 // after a sign-out, again
+        button("Upload all 3").tap()
+        see("Choose a house")                 // after a sign-out, again
         button("Example House").tap()
-        see("All 3 sent", 60); see("Already in Example Cabin, CP-3"); shot("34-already-in")
+        see("All 3 uploaded", 60); see("Already in Example Cabin, CP-3"); shot("34-already-in")
     }
 
     /// What the camera screen shows of it, and that a walk comes first.
@@ -255,16 +255,16 @@ final class SendTests: XCTestCase {
         control("reset=1"); control("speed=1500000")
         start()
         button("Sign in").tap(); register()
-        see("3 not sent", 30); app.terminate()
+        see("3 not uploaded", 30); app.terminate()
         start(["WALK": "25,12"])
-        button("Send all 3").tap()
-        see("Sending, ", 30); notifications(false)
+        button("Upload all 3").tap()
+        see("Uploading, ", 30); notifications(false)
         button("Done").tap()
-        Thread.sleep(forTimeInterval: 3); see("ONE PHOTO"); shot("40-camera-sending")
-        see("Sending waits until the walk is saved.", 40); shot("41-a-walk-first")
-        gone("Sending waits until the walk is saved.", 30); control("speed=0")
-        button("Sessions").tap()
-        see("All 3 sent", 60)
+        Thread.sleep(forTimeInterval: 3); see("Take photo"); shot("40-camera-sending")
+        see("Upload paused during the walk", 40); shot("41-a-walk-first")
+        gone("Upload paused during the walk", 30); control("speed=0")
+        button("Captures").tap()
+        see("All 3 uploaded", 60)
     }
 
     /// Every start and stop of the camera, as the app wrote it down, in a simulator without one.
@@ -277,10 +277,10 @@ final class SendTests: XCTestCase {
             if XCTWaiter().wait(for: [same], timeout: 10) != .completed { shot("missing"); XCTFail("“\(t.exists ? t.label : "none")”, not “\(want)”", line: line) }
         }
         log("on")
-        button("How to use it").tap(); see("Walk and talk"); button("Done").tap()
+        button("Help").tap(); see("Walks"); button("Done").tap()
         log("on off on")
         // What is opened from the list, and leaving the app meanwhile, do not bring it back.
-        button("Sessions").tap(); see("Not signed in")
+        button("Captures").tap(); see("Not signed in")
         button("Show the photo of Photo, Jan 3").tap()
         Thread.sleep(forTimeInterval: 2); shot("42-a-photo-over-the-list")
         XCUIDevice.shared.press(.home); Thread.sleep(forTimeInterval: 2); app.activate()
@@ -293,10 +293,10 @@ final class SendTests: XCTestCase {
         log("on off on off on")
         // Quickly, one after the other.
         var want = "on off on off on"
-        for label in ["How to use it", "Sessions", "How to use it", "Sessions"] { button(label).tap(); button("Done").tap(); want += " off on" }
-        log(want); see("ONE PHOTO"); shot("43-camera-back")
+        for label in ["Help", "Captures", "Help", "Captures"] { button(label).tap(); button("Done").tap(); want += " off on" }
+        log(want); see("Take photo"); shot("43-camera-back")
         // Pulled down halfway and let go, the page stays; pulled all the way, it closes.
-        button("How to use it").tap(); let bar = app.navigationBars.firstMatch; XCTAssertTrue(bar.waitForExistence(timeout: 5))
+        button("Help").tap(); let bar = app.navigationBars.firstMatch; XCTAssertTrue(bar.waitForExistence(timeout: 5))
         let top = bar.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.3))
         top.press(forDuration: 0.1, thenDragTo: top.withOffset(.init(dx: 0, dy: 90)), withVelocity: .slow, thenHoldForDuration: 0.5)
         XCTAssertTrue(bar.exists)
@@ -313,39 +313,39 @@ final class SendTests: XCTestCase {
     func walkHint(_ kind: String) {
         control("reset=1")
         start(["SHOW": "idle", "CAMERA": "1", "WALK": "6,40"])
-        see("ONE PHOTO")
-        see("Capture", 20); shot("44-walk" + kind)
-        let folder = button("Sessions, not during a walk"), hint = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'ignore that one'")).firstMatch
+        see("Take photo")
+        XCTAssertTrue(app.buttons["Capture"].waitForExistence(timeout: 20)); shot("44-walk" + kind)       // not “Captures”
+        let folder = button("Captures"), hint = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'ignore that one'")).firstMatch
         XCTAssertFalse(folder.isEnabled); folder.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
-        button("Hint for the walk").tap()
+        button("Help").tap()
         XCTAssertTrue(hint.waitForExistence(timeout: 3)); shot("45-walk-hint" + kind)
-        let stop = button("Stop"), here = button("Capture"), aim = app.coordinate(withNormalizedOffset: .zero).withOffset(.init(dx: app.frame.midX, dy: (stop.frame.minY - 20 + here.frame.minY - 12) / 2))
+        let stop = button("Stop"), here = app.buttons["Capture"], aim = app.coordinate(withNormalizedOffset: .zero).withOffset(.init(dx: app.frame.midX, dy: (stop.frame.minY - 20 + here.frame.minY - 12) / 2))
         XCTAssertTrue(stop.isHittable && here.isHittable)
         XCTAssertGreaterThanOrEqual(here.frame.height, 60); XCTAssertGreaterThan(here.frame.minY - stop.frame.maxY, 200)
         XCTAssertFalse(hint.frame.intersects(stop.frame) || hint.frame.intersects(here.frame))
         XCTAssertFalse(hint.frame.insetBy(dx: -30, dy: -30).contains(aim.screenPoint), "\(hint.frame) \(aim.screenPoint)")
-        button("Hide the hint").tap(); XCTAssertTrue(hint.waitForNonExistence(timeout: 2))
-        button("Hint for the walk").tap(); XCTAssertTrue(hint.waitForExistence(timeout: 3))
+        button("Hide help").tap(); XCTAssertTrue(hint.waitForNonExistence(timeout: 2))
+        button("Help").tap(); XCTAssertTrue(hint.waitForExistence(timeout: 3))
         XCTAssertTrue(hint.waitForNonExistence(timeout: 10))            // by itself
         XCTAssertTrue(app.staticTexts["camera: on"].exists)             // neither paused it
-        see("ONE PHOTO", 40)
-        button("How to use it").tap(); see("Point at it and tap Capture"); shot("47-info" + kind); button("Done").tap()
-        button("Sessions").tap(); see("Not signed in"); button("Done").tap()
+        see("Take photo", 40)
+        button("Help").tap(); see("Aim and tap Capture"); shot("47-info" + kind); button("Done").tap()
+        button("Captures").tap(); see("Not signed in"); button("Done").tap()
         XCTAssertTrue(app.staticTexts["camera: on off on off on"].waitForExistence(timeout: 10)); shot("46-after-the-walk" + kind)
     }
 
     func testLeaving() {
         control("reset=1"); control("speed=600000")
         start()
-        button("Send Walk").tap(); register()
-        see("Sending 1 of 1", 30); notifications(true, must: true)
+        button("Upload Walk").tap(); register()
+        see("Uploading 1 of 1", 30); notifications(true, must: true)
         XCUIDevice.shared.press(.home)
-        let note = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Sending paused. 3 not sent.'")).firstMatch
+        let note = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Upload paused. 3 not uploaded.'")).firstMatch
         XCTAssertTrue(note.waitForExistence(timeout: 90)); shot("50-paused")
         control("speed=0")
         note.tap()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20))
-        see("Sent, CP-1", 120)
+        see("Uploaded, CP-1", 120)
     }
 
     func testLargeText() {
@@ -353,7 +353,7 @@ final class SendTests: XCTestCase {
         app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         start()
         button("Sign in").tap(); register()
-        see("3 not sent", 30); shot("60-large-list")
+        see("3 not uploaded", 30); shot("60-large-list")
         button("Done").tap(); shot("61-large-camera")
     }
 
@@ -367,7 +367,7 @@ final class SendTests: XCTestCase {
             let t = Date()
             see("you@example.com", 20)
             print("sign-in \(n): \(String(format: "%.1f", Date().timeIntervalSince(t))) s after Register")
-            button("3 not sent").tap(); signOut()
+            button("3 not uploaded").tap(); signOut()
         }
     }
 
@@ -378,10 +378,10 @@ final class SendTests: XCTestCase {
         openPage()
         let done = app.buttons.matching(NSPredicate(format: "label IN {'Cancel','Close'}")).firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: 20), app.debugDescription); done.tap()
-        see("The sign-in was not finished"); shot("70-closed")
-        button("Sign in with a code instead").tap()
+        see("Sign-in wasn\u{2019}t finished"); shot("70-closed")
+        button("Sign in with a code").tap()
         shot("71-code")
-        button("Open the login page").tap(); register()
+        button("Open sign-in page").tap(); register()
         see("Paste this code");               // not photographed: the code is on it
         let code = app.webViews.staticTexts.matching(NSPredicate(format: "label MATCHES '[A-Za-z0-9_-]{43}'")).firstMatch
         XCTAssertTrue(code.waitForExistence(timeout: 10)); let typed = code.label
@@ -390,6 +390,6 @@ final class SendTests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 10)); field.tap(); field.typeText(typed)
         shot("72-code-typed")
         app.collectionViews.buttons.matching(NSPredicate(format: "label == 'Sign in'")).allElementsBoundByIndex.last!.tap()
-        see("to the house catalog", 20)
+        see("you@example.com", 20)
     }
 }

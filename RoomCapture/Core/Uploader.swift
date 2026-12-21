@@ -40,11 +40,11 @@ enum SendError: Error, Equatable {
     var text: String {
         switch self {
         case .tryAgain(let s), .refused(let s): s
-        case .access(.signedOut): "Sign in first."
-        case .access(.ended): "The sign-in has ended. Sign in again."
-        case .access(.notAllowed): "The catalog does not let this phone in yet."
-        case .access(.keychain(errSecInteractionNotAllowed)): "The phone was locked."
-        case .access(.keychain(let s)): "The Keychain did not answer (\(s))."
+        case .access(.signedOut): "Sign in to upload."
+        case .access(.ended): "Your sign-in expired. Sign in again."
+        case .access(.notAllowed): "This iPhone doesn\u{2019}t have access to the catalog yet."
+        case .access(.keychain(errSecInteractionNotAllowed)): "The iPhone was locked."
+        case .access(.keychain(let s)): "Couldn\u{2019}t use the Keychain (\(s))."
         case .access(.unreachable(let s)), .access(.refused(let s)): s
         }
     }
@@ -109,9 +109,9 @@ final class Uploader: @unchecked Sendable {
                     await iap.dropToken()
                     continue
                 }
-                if status == 401 || status / 100 == 3 { throw SendError.refused("The login system did not accept this phone. Sign out and in again.") }
+                if status == 401 || status / 100 == 3 { throw SendError.refused("Your sign-in wasn\u{2019}t accepted. Sign out, then sign in again.") }
                 if status == 403 { throw SendError.access(.notAllowed(principal: (try? await iap.registration())?.principal ?? "")) }
-                if status == 429 || status >= 500 { throw SendError.tryAgain("The catalog is busy or down (\(status)).") }
+                if status == 429 || status >= 500 { throw SendError.tryAgain("The catalog isn\u{2019}t responding (\(status)).") }
                 return (status, data)
             } catch {
                 let e = Self.plain(error)
@@ -144,7 +144,7 @@ final class Uploader: @unchecked Sendable {
     /// The houses the catalog knows. Also the first use of a new sign-in: it says whether the catalog lets this phone in.
     func sites() async throws -> [Site] {
         let (status, data) = try await call("GET", "entities", query: [.init(name: "type", value: "site"), .init(name: "limit", value: "100")])
-        guard status == 200, let p = try? JSONDecoder().decode(Page.self, from: data) else { throw SendError.refused("The catalog's answer made no sense (\(status)).") }
+        guard status == 200, let p = try? JSONDecoder().decode(Page.self, from: data) else { throw SendError.refused("Unexpected response from the catalog (\(status)).") }
         return p.items
     }
 
@@ -160,7 +160,7 @@ final class Uploader: @unchecked Sendable {
     func held(_ id: String) async throws -> Held? {
         let (status, data) = try await call("GET", "entities/\(id)")
         if status == 404 { return nil }
-        guard status == 200, let e = (try? JSONDecoder().decode(Detail.self, from: data))?.entity else { throw SendError.refused("The catalog's answer made no sense (\(status)).") }
+        guard status == 200, let e = (try? JSONDecoder().decode(Detail.self, from: data))?.entity else { throw SendError.refused("Unexpected response from the catalog (\(status)).") }
         return Held(id: e.id, code: e.code, site: e.site_id, sha: e.attrs.sha256 ?? "", deleted: e.deleted_at != nil)
     }
 
@@ -178,7 +178,7 @@ final class Uploader: @unchecked Sendable {
     func reading(_ id: String, patient: Bool = false) async throws -> Reading {
         let (status, data) = try await call("GET", "attachments/\(id)/capture", patient: patient)
         guard status == 200, let c = try? JSONDecoder().decode(Contents.self, from: data), c.capture.id == id else {
-            throw SendError.refused("The catalog did not say whether it can read it (\(status)).")
+            throw SendError.refused("The catalog couldn\u{2019}t check the capture (\(status)).")
         }
         if c.marks_unknown == true || c.problems.contains(where: { $0.contains("not a whole zip") }) { return .nothing }
         return c.problems.allSatisfy(Self.harmless) ? .whole : .part
@@ -218,9 +218,9 @@ final class Uploader: @unchecked Sendable {
             return Sent(id: now.id, code: now.code, site: now.site, sha: now.sha, read: read, attempt: attempt > 1 ? attempt : nil)
         }
         guard let now, !now.deleted else {
-            throw SendError.refused("The catalog had it as \(zip.code), and it was deleted there. Restore it there, or share it another way.")
+            throw SendError.refused("\(zip.code) was deleted in the catalog. Restore it there, or use Share instead.")
         }
-        guard now.sha == packed.sha else { throw SendError.refused("The catalog holds another file as \(now.code).") }
+        guard now.sha == packed.sha else { throw SendError.refused("The catalog has a different file as \(now.code).") }
         if !packed.preview.isEmpty {
             step(.sending(Double(zipBytes) / total))
             let meta: [String: Any] = ["type": "photo", "name": packed.title, "caption": "Preview of the capture", "date": String(id.prefix(10)), "attached_to": [zip.id],
@@ -279,10 +279,10 @@ final class Uploader: @unchecked Sendable {
                 return Packed(zip: zip, bytes: bytes, files: all.count, content: content, sha: hex(h.finalize()), key: key, title: name ?? Naming.title(Naming.heard(dir)).text ?? title(id),
                               caption: "\(title(id).split(separator: ", ").last ?? ""), \(photos) photo\(photos == 1 ? "" : "s")\(length)\(session?.ended_cleanly == false ? ", was cut short" : "")", preview: preview)
             } catch let e as CocoaError where e.code == .fileWriteOutOfSpace {
-                throw SendError.refused("The phone has too little room to pack it. It needs as much free space as the session takes, and 1 GB more.")
+                throw SendError.refused("Not enough storage. Uploading needs as much free space as the capture takes, plus 1 GB.")
             } catch is Zip.Broken {
-                throw SendError.refused("The packed file came out broken, so nothing was sent. The capture is still whole on this phone. Try again.")
-            } catch is CancellationError { throw CancellationError() } catch { throw SendError.refused("The session could not be packed: \(error.localizedDescription)") }
+                throw SendError.refused("The prepared file was damaged, so nothing was uploaded. The capture on this iPhone is fine. Try again.")
+            } catch is CancellationError { throw CancellationError() } catch { throw SendError.refused("Couldn\u{2019}t prepare the upload: \(error.localizedDescription)") }
         }
         return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
     }
@@ -306,20 +306,20 @@ final class Uploader: @unchecked Sendable {
                        sent: @escaping @Sendable (Int64) -> Void) async throws -> Made {
         if bytes <= Self.part { return try await post(Data(contentsOf: file), name: name, type: "application/zip", key: key, meta: meta, sent: sent) }
         let count = Int((bytes + Int64(Self.part) - 1) / Int64(Self.part))
-        guard count <= 256 else { throw SendError.refused("It is larger than the catalog takes (4 GB). Share it another way.") }
+        guard count <= 256 else { throw SendError.refused("This capture is over the catalog\u{2019}s 4 GB limit. Use Share instead.") }
         let f = try FileHandle(forReadingFrom: file)
         defer { try? f.close() }
         for round in 0..<2 {
             let (status, data) = try await call("GET", "uploads/\(key)")
             guard status == 200, let there = try? JSONDecoder().decode(Parts.self, from: data) else {
-                throw SendError.refused(status == 404 ? "The catalog is too old to take one this large. It needs its update first." : Self.refusal(status, data))
+                throw SendError.refused(status == 404 ? "The catalog needs an update before it can accept a capture this large." : Self.refusal(status, data))
             }
             let arrived = Dictionary(there.parts.map { ($0.part, $0.size) }, uniquingKeysWith: { a, _ in a })
             for n in 0..<count {
                 let start = Int64(n) * Int64(Self.part), size = Int(min(Int64(Self.part), bytes - start))
                 if arrived[n] != size {
                     try f.seek(toOffset: UInt64(start))
-                    guard let d = try f.read(upToCount: size), d.count == size else { throw SendError.refused("The packed session could not be read.") }
+                    guard let d = try f.read(upToCount: size), d.count == size else { throw SendError.refused("Couldn\u{2019}t read the prepared file. Try again.") }
                     let (status, data) = try await call("PUT", "uploads/\(key)/\(n)", headers: ["Content-Type": "application/octet-stream"], body: d) { sent(start + $0) }
                     guard status == 200 else { throw SendError.refused(Self.refusal(status, data)) }
                 }
@@ -333,7 +333,7 @@ final class Uploader: @unchecked Sendable {
             // Parts that do not fit together are gone now: once more from the start.
             guard done == 400, round == 0 else { throw SendError.refused(Self.refusal(done, answer)) }
         }
-        throw SendError.refused("The catalog did not take it.")
+        throw SendError.refused("The catalog didn\u{2019}t accept the upload.")
     }
 
     private func post(_ file: Data, name: String, type: String, key: String, meta: [String: Any], sent: @escaping @Sendable (Int64) -> Void) async throws -> Made {
@@ -356,8 +356,8 @@ final class Uploader: @unchecked Sendable {
     }
 
     private static func refusal(_ status: Int, _ data: Data) -> String {
-        if let m = (try? JSONDecoder().decode(Refusal.self, from: data))?.message, !m.isEmpty { return "The catalog refused it: \(m)" }
-        return "The catalog refused it (\(status))."
+        if let m = (try? JSONDecoder().decode(Refusal.self, from: data))?.message, !m.isEmpty { return "The catalog didn\u{2019}t accept the upload: \(m)" }
+        return "The catalog didn\u{2019}t accept the upload (\(status))."
     }
 }
 

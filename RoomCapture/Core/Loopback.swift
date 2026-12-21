@@ -93,13 +93,13 @@ final class Loopback: @unchecked Sendable {
 
     private func answer(_ c: NWConnection, _ line: String) {
         let parts = line.split(separator: " ")
-        guard parts.count == 3, parts[0] == "GET", let u = URLComponents(string: "http://127.0.0.1\(parts[1])"), u.path == "/callback" else { return say(c, "404 Not Found", "Nothing here.") }
+        guard parts.count == 3, parts[0] == "GET", let u = URLComponents(string: "http://127.0.0.1\(parts[1])"), u.path == "/callback" else { return say(c, "404 Not Found", "Page not found.") }
         func q(_ n: String) -> String { u.queryItems?.first { $0.name == n }?.value ?? "" }
         // Another page could guess the port, but not the state.
-        guard !state.isEmpty, q("state") == state else { return say(c, "400 Bad Request", "This is not the sign-in that was started.") }
-        if !q("error").isEmpty { say(c, "200 OK", "Cancelled. Go back to Room Capture."); return finish(.success(.cancelled)) }
-        guard IAPClient.looksLikeCode(q("code")) else { return say(c, "400 Bad Request", "There is no code here.") }
-        say(c, "200 OK", "Approved. Go back to Room Capture.")
+        guard !state.isEmpty, q("state") == state else { return say(c, "400 Bad Request", "This sign-in doesn\u{2019}t match. Sign in again from Room Capture.") }
+        if !q("error").isEmpty { say(c, "200 OK", "Canceled. Return to Room Capture."); return finish(.success(.cancelled)) }
+        guard IAPClient.looksLikeCode(q("code")) else { return say(c, "400 Bad Request", "No sign-in code received. Sign in again from Room Capture.") }
+        say(c, "200 OK", "Approved. Return to Room Capture.")
         finish(.success(.code(Secret(q("code")))))
     }
 

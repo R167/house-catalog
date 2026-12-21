@@ -155,18 +155,18 @@ actor IAPClient {
     /// Trades the code for the refresh credential and keeps that.
     @discardableResult
     func finishLogin(_ a: LoginAttempt, code: Secret) async throws -> Registration {
-        guard Self.looksLikeCode(code.reveal()) else { throw IAPError.refused("That is not a sign-in code.") }
+        guard Self.looksLikeCode(code.reveal()) else { throw IAPError.refused("This isn\u{2019}t a sign-in code.") }
         var answer: Answer?
         for wait in [1, 2, 4, 0] {      // a lost connection must not waste a code that is still good
             do { answer = try await ask(["grant_type": "authorization_code", "code": code.reveal(), "code_verifier": a.verifier.reveal()]); break }
             catch IAPError.unreachable(let why) {
                 if wait == 0 { throw IAPError.unreachable(why) }
                 try await Task.sleep(for: .seconds(wait))
-            } catch IAPError.ended { throw IAPError.refused("The sign-in code was already used or too old.") }
+            } catch IAPError.ended { throw IAPError.refused("The code was already used or has expired.") }
         }
         guard let answer, let refresh = answer.refresh_token, Self.usable(refresh, prefix: "iapr_"), let principal = answer.principal,
               principal.hasPrefix("agent:user:"), principal.hasSuffix(":\(config.machine):\(config.program):*") else {
-            throw IAPError.refused("The login page's answer made no sense.")
+            throw IAPError.refused("Unexpected response from the sign-in page.")
         }
         let r = Registration(issuer: config.issuer.absoluteString, principal: principal, expires: answer.expires_at, refresh: refresh)
         try store.save(r)
@@ -189,7 +189,7 @@ actor IAPClient {
         var r = request
         r.setValue(nil, forHTTPHeaderField: "Proxy-Authorization")
         guard let u = r.url, u.scheme == "https", u.user == nil, u.host?.lowercased() == config.catalog.host, u.port == config.catalog.port else {
-            throw IAPError.refused("This address is not the catalog's.")
+            throw IAPError.refused("This isn\u{2019}t the catalog\u{2019}s address.")
         }
         r.setValue("Bearer \(try await accessToken().reveal())", forHTTPHeaderField: "Proxy-Authorization")
         return r
@@ -216,7 +216,7 @@ actor IAPClient {
         // if that fails the answer is not used, and the old credential stays good until the new one is first presented.
         func keep(_ a: Answer) throws {
             guard let next = a.refresh_token, mine == epoch else { return }
-            guard Self.usable(next, prefix: "iapr_") else { throw IAPError.refused("The login page's answer made no sense.") }
+            guard Self.usable(next, prefix: "iapr_") else { throw IAPError.refused("Unexpected response from the sign-in page.") }
             r.refresh = next
             r.expires = a.registration_expires_at ?? r.expires
             try store.save(r)
@@ -226,7 +226,7 @@ actor IAPClient {
                                    "audience": config.catalog.host!, "rotate": "1"], onRefusal: keep)
             try keep(a)
             guard mine == epoch else { throw IAPError.signedOut }
-            guard let t = a.access_token, Self.usable(t, prefix: "") else { throw IAPError.refused("The login page's answer made no sense.") }
+            guard let t = a.access_token, Self.usable(t, prefix: "") else { throw IAPError.refused("Unexpected response from the sign-in page.") }
             token = (Secret(t), asked.addingTimeInterval(Double(a.expires_in ?? 0)))
             return Secret(t)
         } catch IAPError.ended {
@@ -260,8 +260,8 @@ actor IAPClient {
             if let a { try onRefusal?(a) }
             throw IAPError.notAllowed(principal: a?.principal ?? "")
         }
-        if status == 429 || status >= 500 { throw IAPError.unreachable("The login page is busy or down (\(status)).") }
-        throw IAPError.refused("The login page refused (\(status)).")
+        if status == 429 || status >= 500 { throw IAPError.unreachable("The sign-in page isn\u{2019}t responding (\(status)).") }
+        throw IAPError.refused("The sign-in page refused the request (\(status)).")
     }
 
     // MARK: small parts
@@ -325,10 +325,10 @@ enum HTTP {
     static func why(_ e: URLError) -> String {
         switch e.code {
         case .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff: "No internet connection."
-        case .timedOut: "The connection was too slow."
-        case .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost: "The catalog could not be reached."
+        case .timedOut: "The connection timed out."
+        case .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost: "Couldn\u{2019}t reach the server."
         case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot:
-            "The connection was not secure, so nothing was sent."
+            "The connection wasn\u{2019}t secure, so nothing was uploaded."
         default: "The connection was lost."
         }
     }

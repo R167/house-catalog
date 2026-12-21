@@ -62,6 +62,10 @@ struct Hit: Codable {
     var plane_id: String?
 }
 
+extension Hit {
+    var isUsable: Bool { (position + normal + [distance]).allSatisfy(\.isFinite) }
+}
+
 struct PhotoRef: Codable {
     var file: String
     var width: Int
@@ -118,6 +122,20 @@ struct Still: Codable {
     var turn_rps: Float
     var blur_px: Float?                     // expected from that, the exposure and the distance, in pixels of a photo 4032 wide
     var check: ConventionCheck?
+}
+
+extension Still {
+    /// Leaves out what is no number. A reader refuses it, and with it the photo or the whole capture.
+    mutating func dropNonNumbers() {
+        hits.removeAll { !$0.isUsable }
+        if hit?.isUsable == false { hit = nil }
+        if press?.hit?.isUsable == false { press?.hit = nil }
+        if !speed_mps.isFinite { speed_mps = 0 }
+        if !turn_rps.isFinite { turn_rps = 0 }
+        if blur_px?.isFinite == false { blur_px = nil }
+        if photo.exposure_s?.isFinite == false { photo.exposure_s = nil }
+        if let c = check, !(c.world + c.arkit_px + c.own_px).allSatisfy(\.isFinite) { check = nil }
+    }
 }
 
 struct PathRow: Codable { var t: Double; var world: String; var T: [[Float]]; var tracking: String }

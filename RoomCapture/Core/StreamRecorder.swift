@@ -205,7 +205,7 @@ final class StreamRecorder: @unchecked Sendable {
         if last == nil || last!.K != K || last!.size != size { (row.K, row.size) = (K.rows, size) }
         do {
             if rows == nil { rows = try open("frames.jsonl") }
-            var line = try encoder.encode(row)
+            guard var line = try SessionWriter.line(row, encoder) else { return }
             line.append(0x0A)
             try rows!.write(contentsOf: line)
             last = (K, size)

@@ -38,7 +38,7 @@ final class AudioRecorder: @unchecked Sendable {
         engine = AVAudioEngine()
         let node = engine.inputNode, format = node.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0, let converter = AVAudioConverter(from: format, to: Transcriber.pcm) else {
-            throw NSError(domain: "audio", code: 1, userInfo: [NSLocalizedDescriptionKey: "no microphone input"])
+            throw NSError(domain: "audio", code: 1, userInfo: [NSLocalizedDescriptionKey: "No microphone available."])
         }
         node.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, when in
             self?.take(buffer, at: AVAudioTime.seconds(forHostTime: when.hostTime), converter)

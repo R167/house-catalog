@@ -14,6 +14,12 @@ struct PinholeCamera {
     var forward: SIMD3<Float> { -T.columns.2.xyz }
     var center: SIMD2<Float> { [Float(width - 1) / 2, Float(height - 1) / 2] }
 
+    /// ARKit now and then gives a camera whose lens or place is no number. Nothing can be measured with it.
+    var isUsable: Bool {
+        let lens = K.rows.joined(), place = T.rows.joined()
+        return width > 0 && height > 0 && lens.allSatisfy(\.isFinite) && place.allSatisfy(\.isFinite) && K[0][0] > 0 && K[1][1] > 0 && abs(T.determinant - 1) < 0.01
+    }
+
     /// World point at `depth` metres along the optical axis behind pixel `px`.
     func unproject(_ px: SIMD2<Float>, depth: Float) -> SIMD3<Float> {
         let x = (px.x - K.columns.2.x) / K.columns.0.x * depth
@@ -138,5 +144,6 @@ extension SIMD4 where Scalar == Float { var xyz: SIMD3<Float> { [x, y, z] } }
 extension SIMD3 where Scalar == Float { var list: [Float] { [x, y, z] } }
 extension SIMD2 where Scalar == Float { var list: [Float] { [x, y] } }
 // Written as nested ROWS, so numpy's array(T) @ p works without a transpose.
+extension simd_float4x4 { var isFinite: Bool { rows.joined().allSatisfy(\.isFinite) } }
 extension simd_float4x4 { var rows: [[Float]] { (0..<4).map { r in (0..<4).map { c in self[c][r] } } } }
 extension simd_float3x3 { var rows: [[Float]] { (0..<3).map { r in (0..<3).map { c in self[c][r] } } } }

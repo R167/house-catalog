@@ -3,9 +3,9 @@
 <plist version="1.0"><dict>
 	<key>LoginAddress</key><string>https://$(LOGIN_HOST)</string>
 	<key>CatalogAddress</key><string>https://$(CATALOG_HOST)</string>
-	<key>NSCameraUsageDescription</key><string>To photograph and measure rooms. Everything stays on this phone until you share or send it.</string>
-	<key>NSMicrophoneUsageDescription</key><string>To record what you say while walking. The sound stays on this phone until you share or send it.</string>
-	<key>NSSpeechRecognitionUsageDescription</key><string>To write down what you say, on this phone only.</string>
+	<key>NSCameraUsageDescription</key><string>Room Capture uses the camera to photograph and measure rooms. Photos and scans stay on this iPhone until you share or upload them.</string>
+	<key>NSMicrophoneUsageDescription</key><string>Room Capture records what you say during a walk. The audio stays on this iPhone until you share or upload it.</string>
+	<key>NSSpeechRecognitionUsageDescription</key><string>Room Capture transcribes what you say during a walk, on this iPhone only.</string>
 	<!-- Only https through the system, and hashes: see README.md, "Encryption". -->
 	<key>ITSAppUsesNonExemptEncryption</key><false/>
 	<key>UIFileSharingEnabled</key><true/>

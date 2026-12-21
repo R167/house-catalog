@@ -4,7 +4,7 @@ An iPhone app that records a room while you walk through it and talk. It saves p
 
 It needs an iPhone Pro with LiDAR and iOS 26 or later.
 
-Everything stays on the phone until you share a capture or tap Send. Send puts it in a house catalog: a server of your own, behind a login page that speaks the protocol of [R167/iap](https://github.com/R167/iap).
+Everything stays on the phone until you share a capture or tap Upload. Upload puts it in a house catalog: a server of your own, behind a login page that speaks the protocol of [R167/iap](https://github.com/R167/iap).
 
 What a capture holds is described in `references/capture-format.md` of the skill `house-capture`, which also has the program that reads it. The field names are in `RoomCapture/Core/Format.swift`.
 
@@ -66,7 +66,7 @@ What TestFlight sets:
 
 ### Privacy
 
-`RoomCapture/PrivacyInfo.xcprivacy` lists what leaves the phone when somebody taps Send: photos and video, sound, the scan of the room, what was said and named, and the account's email address. The catalog keeps all of it, so Apple counts it as collected. It also lists the two system features that need a reason: the app's own settings, and the free space. A new kind of data, or a new use of such a feature, has to be added there.
+`RoomCapture/PrivacyInfo.xcprivacy` lists what leaves the phone when somebody taps Upload: photos and video, sound, the scan of the room, what was said and named, and the account's email address. The catalog keeps all of it, so Apple counts it as collected. It also lists the two system features that need a reason: the app's own settings, and the free space. A new kind of data, or a new use of such a feature, has to be added there.
 
 ## What is where
 
