@@ -19,3 +19,9 @@ PHONE_ID = 00000000-0000000000000000
 // A command that publish.sh prints and runs after an upload, from the top of the repository. $BUILD and $VERSION become what was uploaded.
 // It sees the environment that publish.sh was started with.
 // AFTER_UPLOAD = ./give-to-testers.sh --build $BUILD --notes "$NOTES"
+// An App Store Connect API key for the upload, in place of the account that is signed in to Xcode. Set all three or none.
+// The key needs the role Admin if Xcode is to sign with a certificate that Apple keeps. Keep the file outside the repository, for your eyes only (chmod 600).
+// They can also be environment variables, for a file that exists only while publish.sh runs.
+// UPLOAD_KEY_PATH = /somewhere/private/AuthKey_ABCDE12345.p8
+// UPLOAD_KEY_ID = ABCDE12345
+// UPLOAD_KEY_ISSUER = 00000000-0000-0000-0000-000000000000

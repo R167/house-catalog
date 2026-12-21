@@ -1,13 +1,21 @@
 #!/bin/bash
 # Build what git has and send it to TestFlight.
 #   publish.sh --dry-run   everything up to the upload. Nothing leaves this Mac, and nothing changes at Apple.
-#   publish.sh             also upload it, with the account that is signed in to Xcode, and tag the commit
+#   publish.sh             also upload it, with the account that is signed in to Xcode or the key in UPLOAD_KEY_PATH, and tag the commit
 set -euo pipefail
 cd "$(dirname "$0")"; . ./settings.sh
 case "${1:-}" in ''|--dry-run) ;; *) sed -n '2,4s/^# //p' "$0"; exit 2;; esac
 need APP_BUNDLE_ID APP_TEAM_ID LOGIN_HOST CATALOG_HOST
 VERSION=$(setting MARKETING_VERSION) TEAM=$(setting APP_TEAM_ID)
 TAG=v$VERSION-$BUILD OUT=build/publish
+# An API key instead of the account in Xcode, which cannot be read while the screen is locked. All three settings or none.
+KEY=() KEY_PATH=$(setting UPLOAD_KEY_PATH) KEY_ID=$(setting UPLOAD_KEY_ID) KEY_ISSUER=$(setting UPLOAD_KEY_ISSUER)
+if [ -n "$KEY_PATH$KEY_ID$KEY_ISSUER" ]; then
+  [ -n "$KEY_PATH" ] && [ -n "$KEY_ID" ] && [ -n "$KEY_ISSUER" ] || { echo "set all of UPLOAD_KEY_PATH, UPLOAD_KEY_ID and UPLOAD_KEY_ISSUER, or none" >&2; exit 1; }
+  [[ $KEY_PATH = /* ]] || KEY_PATH=$PWD/$KEY_PATH
+  [ -f "$KEY_PATH" ] && [ -r "$KEY_PATH" ] || { echo "cannot read the file that UPLOAD_KEY_PATH names" >&2; exit 1; }
+  KEY=(-authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$KEY_ISSUER")
+fi
 [ -z "$(git status --porcelain)" ] || { echo "there are changes that are not committed:"; git status --short; exit 1; }
 if git rev-parse -q --verify "refs/tags/$TAG" > /dev/null; then echo "$TAG is published already: the next one needs a new commit"; exit 1; fi
 
@@ -68,7 +76,7 @@ P
 [ $BAD = 0 ] || exit 1
 [ "${1:-}" = --dry-run ] && { echo "ready; nothing was sent. The archive is $OUT/RoomCapture.xcarchive"; exit 0; }
 
-echo "== upload"
+echo "== upload with $([ -n "$KEY_PATH" ] && echo "the API key" || echo "the account in Xcode")"
 cat > "$OUT/options.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -82,7 +90,7 @@ cat > "$OUT/options.plist" <<P
 </dict></plist>
 P
 # The system's own tools only: Xcode packs with rsync, and with Homebrew's it fails with "Copy failed".
-PATH=/usr/bin:/bin:/usr/sbin:/sbin xcodebuild -exportArchive -archivePath "$OUT/RoomCapture.xcarchive" -exportOptionsPlist "$OUT/options.plist" -exportPath "$OUT/export" -allowProvisioningUpdates > "$OUT/upload.log" 2>&1 \
+PATH=/usr/bin:/bin:/usr/sbin:/sbin xcodebuild -exportArchive -archivePath "$OUT/RoomCapture.xcarchive" -exportOptionsPlist "$OUT/options.plist" -exportPath "$OUT/export" -allowProvisioningUpdates ${KEY[@]+"${KEY[@]}"} > "$OUT/upload.log" 2>&1 \
   || { grep -iE 'error' "$OUT/upload.log"; echo "not uploaded; all of it is in $OUT/upload.log"; exit 1; }
 git tag -a "$TAG" -m "TestFlight: $VERSION ($BUILD)"
 echo "uploaded and tagged $TAG. App Store Connect works on it for some minutes before testers can have it."
