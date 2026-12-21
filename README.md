@@ -11,14 +11,14 @@ Home Assistant 2026.11 and later have HACS built in, as the Marketplace. Add thi
 1. Under Settings, Marketplace, select **Add from link**, enter `https://github.com/R167/house-catalog-homeassistant`, and select **Add**. If you have not connected a GitHub account, it asks you to do that first.
 2. Open House Catalog in the list and install it. Restart Home Assistant if it asks you to. After copying by hand, always restart it.
 3. Under Settings, Devices & services, choose Add integration, then House Catalog.
-4. Choose **Approve in the browser**, and approve in the catalog. If you opened Home Assistant at an address that the internet can reach, the browser returns through My Home Assistant, which may ask you for that address. If you sign in to the catalog in another browser, choose **Use a code**: an admin of the house gets one in the catalog under Data sources. It works once, for one hour.
+4. Choose **Approve in the browser**, and approve in the catalog. If you opened Home Assistant at an address that the internet can reach, the catalog asks an admin once whether to save that address for the house, and then the browser comes straight back. Otherwise it returns through My Home Assistant, which may ask you for the address. If you sign in to the catalog in another browser, choose **Use a code**: an admin of the house gets one in the catalog under Data sources. It works once, for one hour.
 5. Choose the rooms to share.
 
 Without the Marketplace, copy `custom_components/house_catalog` into the `custom_components` folder of your configuration, and go on with step 2. Then you also copy every update.
 
 ## What is sent
 
-When you connect, the version of House Catalog and an ID made from the ID of your installation, which can't be turned back into it. After that, only from the rooms you chose. "No area" is one of them, and is off at first. A room that you add to Home Assistant later is not shared until you choose it.
+When you connect, the version of House Catalog and an ID made from the ID of your installation, which can't be turned back into it. If you approve in the browser, also the address at which you opened Home Assistant. After that, only from the rooms you chose. "No area" is one of them, and is off at first. A room that you add to Home Assistant later is not shared until you choose it.
 
 | | When | What |
 |---|---|---|
@@ -83,7 +83,7 @@ To stop for good:
 
 ## Development
 
-[`protocol/ingest.proto`](protocol/ingest.proto) describes every message, and [`protocol/returns.json`](protocol/returns.json) the addresses to which the catalog sends the browser back. Both are copies of the catalog's.
+[`protocol/ingest.proto`](protocol/ingest.proto) describes every message, and [`protocol/returns.json`](protocol/returns.json) the addresses to which the catalog sends the browser back without having saved them. Both are copies of the catalog's.
 
 ```sh
 python3.14 -m venv .venv

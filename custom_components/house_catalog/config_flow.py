@@ -43,7 +43,7 @@ from .shared import rooms
 
 APP = "home-assistant"
 # This Home Assistant's own address, where the public internet can't reach it. The
-# catalog takes no other: it is the pattern of protocol/returns.json.
+# catalog takes no other without asking: it is the pattern of protocol/returns.json.
 OCTET = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])"
 OWN_RETURN = re.compile(
     "^https?://("
@@ -91,12 +91,17 @@ def _rooms_schema(hass: HomeAssistant, chosen: list[str] | None = None) -> vol.S
     )
 
 
-def _own_return() -> str | None:
-    """Return where the browser can come straight back to, if the catalog takes it."""
+def _opened_at() -> str | None:
+    """Return the callback at the address where the browser has Home Assistant open."""
     request = current_request.get()
     base = request.headers.get(HEADER_FRONTEND_BASE) if request else None
-    address = f"{base}{AUTH_CALLBACK_PATH}"
-    return address if OWN_RETURN.fullmatch(address) else None
+    return f"{base}{AUTH_CALLBACK_PATH}" if base else None
+
+
+def _own_return() -> str | None:
+    """Return where the browser can come straight back to, if the catalog takes it."""
+    address = _opened_at()
+    return address if address and OWN_RETURN.fullmatch(address) else None
 
 
 class _Approval(LocalOAuth2ImplementationWithPkce):
@@ -106,6 +111,18 @@ class _Approval(LocalOAuth2ImplementationWithPkce):
     def redirect_uri(self) -> str:
         """Return the address that the browser comes back to."""
         return _own_return() or super().redirect_uri
+
+    @property
+    def extra_authorize_data(self) -> dict:
+        """Offer a public address too, which an admin can save in the catalog.
+
+        A catalog that doesn't know it, or doesn't take it, uses redirect_uri.
+        """
+        data = super().extra_authorize_data
+        address = _opened_at()
+        if address and address.startswith("https://") and not _own_return():
+            data = data | {"own_redirect_uri": address}
+        return data
 
 
 class HouseCatalogConfigFlow(ConfigFlow, domain=DOMAIN):

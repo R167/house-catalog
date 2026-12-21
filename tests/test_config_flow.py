@@ -119,13 +119,14 @@ PUBLIC = "https://ha.example.com"
 
 
 @pytest.mark.parametrize(
-    ("my_loaded", "opened_at", "comes_back_to"),
+    ("my_loaded", "opened_at", "comes_back_to", "offers"),
     [
-        (True, LOCAL, f"{LOCAL}/auth/external/callback"),
-        (False, LOCAL, f"{LOCAL}/auth/external/callback"),
-        (True, PUBLIC, MY),
-        (True, None, MY),
-        (False, PUBLIC, None),
+        (True, LOCAL, f"{LOCAL}/auth/external/callback", None),
+        (False, LOCAL, f"{LOCAL}/auth/external/callback", None),
+        (True, PUBLIC, MY, f"{PUBLIC}/auth/external/callback"),
+        (True, "http://ha.example.com", MY, None),
+        (True, None, MY, None),
+        (False, PUBLIC, None, None),
     ],
 )
 async def test_return_address(
@@ -134,6 +135,7 @@ async def test_return_address(
     my_loaded: bool,
     opened_at: str | None,
     comes_back_to: str | None,
+    offers: str | None,
 ) -> None:
     """The browser comes straight back where it can. A code is always a way too."""
     if not my_loaded:
@@ -156,6 +158,8 @@ async def test_return_address(
         current_request.reset(token)
     query = parse_qs(urlsplit(flow["url"]).query)
     assert query["redirect_uri"] == [comes_back_to]
+    assert query.get("own_redirect_uri") == ([offers] if offers else None)
+    assert query["code_challenge"]
 
 
 async def test_not_approved(
