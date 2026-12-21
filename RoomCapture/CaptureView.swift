@@ -63,6 +63,7 @@ struct CaptureView: View {
         .alert("Microphone access is off", isPresented: $noSound) {
             Button("Start walk") { engine.startWalk() }
             Button("Open Settings") { openURL(URL(string: UIApplication.openSettingsURLString)!) }
+            Button("Cancel", role: .cancel) {}
         } message: { Text("Walks won\u{2019}t have audio or a transcript.") }
         .sheet(isPresented: $showList) { SessionsView() }
         .sheet(isPresented: $showHelp) { HelpView() }

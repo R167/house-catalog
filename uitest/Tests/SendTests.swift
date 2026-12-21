@@ -184,7 +184,7 @@ final class SendTests: XCTestCase {
         see("Take photo"); see("camera: on"); XCTAssertFalse(app.buttons["Continue"].exists)
         button("Start walk").tap()
         let a = app.alerts["Microphone access is off"]
-        XCTAssertTrue(a.shows(5) && a.buttons["Open Settings"].exists); shot("51-no-microphone"); a.buttons["Start walk"].tap()
+        XCTAssertTrue(a.shows(5) && a.buttons["Open Settings"].exists && a.buttons["Cancel"].exists); shot("51-no-microphone"); a.buttons["Start walk"].tap()
         see("Microphone off. No audio is recorded."); shot("52-walk-without-sound")
         button("Stop").tap(); button("Start walk").tap(); see("Microphone off."); XCTAssertFalse(a.exists)       // said once
         button("Stop").tap(); button("Help").tap(); app.swipeUp(velocity: .fast); app.swipeUp(velocity: .fast); button("Welcome screen").tap()
