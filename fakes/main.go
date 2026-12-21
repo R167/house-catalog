@@ -1,8 +1,10 @@
 // Local stand-ins for the login page and the house catalog, to try the app against without the real ones:
 //
-//	https://access.iap.localhost:18443    the issuer: consent page and token address, as iap-authz answers them
-//	https://catalog.iap.localhost:18443   the catalog's part of the API the app uses, behind a check of the token
-//	http://127.0.0.1:18480                what went on (GET /) and how to make things go wrong (GET /set?...)
+//	https://access.iap.localhost:PORT    the issuer: consent page and token address, as iap-authz answers them
+//	https://catalog.iap.localhost:PORT   the catalog's part of the API the app uses, behind a check of the token
+//	http://127.0.0.1:CONTROL             what went on (GET /) and how to make things go wrong (GET /set?...)
+//
+// PORT and CONTROL are free ports, so that two checkouts never meet, unless FAKES_PORT and FAKES_CONTROL say which. -ports names the file they are written to.
 //
 // main_test.go signs in to it with the real client, github.com/R167/iap/iapclient. Nothing is kept, and no credential is printed.
 // /set takes: person=, allow=0|1 (is there a grant), revoke=1, lose=N (cut the connection after N more bytes to the catalog), down=0|1,
@@ -12,6 +14,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -658,6 +661,7 @@ func certificate() (tls.Certificate, []byte, error) {
 
 func main() {
 	ca := flag.String("ca", "../build/fakes/ca.der", "where to write the certificate to trust")
+	ports := flag.String("ports", "", "where to write PORT and CONTROL, once both answer")
 	real := flag.String("catalog", "", "a real catalog to pass requests on to, http://127.0.0.1:PORT, instead of the built-in one")
 	flag.Parse()
 	f := newFakes()
@@ -680,8 +684,22 @@ func main() {
 	if err := os.WriteFile(*ca, der, 0o644); err != nil {
 		log.Fatal(err)
 	}
-	go func() { log.Fatal(http.ListenAndServe("127.0.0.1:18480", http.HandlerFunc(f.control))) }()
-	log.Printf("login page https://access%s:18443, catalog https://catalog%s:18443, controls http://127.0.0.1:18480", suffix, suffix)
-	s := &http.Server{Addr: "127.0.0.1:18443", Handler: f, TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}}, ReadHeaderTimeout: 10 * time.Second}
-	log.Fatal(s.ListenAndServeTLS("", ""))
+	listen := func(env string) (net.Listener, int) {
+		l, err := net.Listen("tcp", "127.0.0.1:"+cmp.Or(os.Getenv(env), "0"))
+		if err != nil {
+			log.Fatal(err)
+		}
+		return l, l.Addr().(*net.TCPAddr).Port
+	}
+	control, controlPort := listen("FAKES_CONTROL")
+	web, port := listen("FAKES_PORT")
+	go func() { log.Fatal(http.Serve(control, http.HandlerFunc(f.control))) }()
+	log.Printf("login page https://access%s:%d, catalog https://catalog%s:%d, controls http://127.0.0.1:%d", suffix, port, suffix, port, controlPort)
+	if *ports != "" {
+		if err := os.WriteFile(*ports, fmt.Appendf(nil, "PORT=%d CONTROL=%d\n", port, controlPort), 0o644); err != nil {
+			log.Fatal(err)
+		}
+	}
+	s := &http.Server{Handler: f, TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}}, ReadHeaderTimeout: 10 * time.Second}
+	log.Fatal(s.ServeTLS(web, "", ""))
 }

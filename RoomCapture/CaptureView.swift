@@ -17,7 +17,7 @@ struct CameraView: UIViewRepresentable {
 struct CaptureView: View {
     @EnvironmentObject var engine: Engine
     #if DEBUG
-    @State private var showList = ProcessInfo.processInfo.environment["SHOW"] == "list"     // for screenshots
+    @State private var showList = ProcessInfo.processInfo.environment["SHOW"] == "list"     // see Staged
     @State private var showHelp = ProcessInfo.processInfo.environment["SHOW"] == "help"
     #else
     @State private var showList = false

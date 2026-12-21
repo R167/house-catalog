@@ -6,6 +6,13 @@ import Foundation
 enum Finalizer {
     static func isPending(_ dir: URL) -> Bool { FileManager.default.fileExists(atPath: dir.appendingPathComponent("work").path) }
 
+    /// The captures in a folder, the newest first.
+    static func sessions(in root: URL) -> [URL] {
+        let all = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        return all.filter { FileManager.default.fileExists(atPath: $0.appendingPathComponent("session.json").path) }
+            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+    }
+
     static func run(_ dir: URL) throws {
         let fm = FileManager.default, work = dir.appendingPathComponent("work")
         try? fm.removeItem(at: dir.appendingPathComponent("work.done"))

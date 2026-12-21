@@ -30,7 +30,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     @Published var problem: String?                 // stays until the next start
     @Published var speech = "starting"              // "ready" or why not
     /// Shown first while iOS has not asked for the camera or the microphone yet: it says what they are for. Neither starts before.
-    @Published private(set) var welcome = Engine.canAsk && (AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined || AVAudioApplication.shared.recordPermission == .undetermined)
+    @Published private(set) var welcome = Engine.canAsk && (Engine.camera == .notDetermined || Engine.microphone == .undetermined)
     @Published private(set) var cameraOff = false   // refused: nothing can be recorded
     @Published private(set) var microphoneOff = false       // refused: walks are recorded without sound
     @Published var finishing: Set<String> = []      // sessions still being wrapped up
@@ -54,6 +54,20 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     #else
     static let canAsk = supported                   // a phone that cannot record needs no permission
     #endif
+    /// What iOS says.
+    private static var camera: AVAuthorizationStatus {
+        #if DEBUG && targetEnvironment(simulator)
+        if Staged.env["MAY"] != nil { return .authorized }
+        if Staged.env["ASK"] != nil { return .notDetermined }
+        #endif
+        return AVCaptureDevice.authorizationStatus(for: .video)
+    }
+    private static var microphone: AVAudioApplication.recordPermission {
+        #if DEBUG && targetEnvironment(simulator)
+        if Staged.env["MAY"] != nil { return .granted }
+        #endif
+        return AVAudioApplication.shared.recordPermission
+    }
     static let root = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("sessions")
 
     /// Names one world frame. Every pose in it is comparable; poses in different worlds are not.
@@ -110,8 +124,8 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
 
     /// Everything that needs the camera or the microphone.
     @MainActor private func begin() {
-        cameraOff = Self.canAsk && AVCaptureDevice.authorizationStatus(for: .video) != .authorized
-        microphoneOff = Self.canAsk && AVAudioApplication.shared.recordPermission != .granted
+        cameraOff = Self.canAsk && Self.camera != .authorized
+        microphoneOff = Self.canAsk && Self.microphone != .granted
         Task { @MainActor in
             guard let l = await Transcriber.bestLocale() else { speech = "not supported on this iPhone"; return }
             do { try await Transcriber.prepare(l); locale = l; speech = "ready" } catch { speech = error.localizedDescription }
@@ -179,6 +193,9 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     @MainActor func startWalk() {
         guard mode == .idle, camera.isOn else { return }
         walking?(true)
+        #if DEBUG && targetEnvironment(simulator)
+        if Staged.on { return showcase("walk") }
+        #endif
         guard begin("walk") else { walking?(false); return }
         press.impactOccurred()
         mode = .walk
@@ -200,6 +217,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         Awake.keep("walk", false)
         mode = .idle
         audio?.stop()
+        if writer == nil { startedAt = nil; walking?(false) }        // nothing to save, so nobody else says that it is over
         end()
     }
 
@@ -263,11 +281,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         }
     }
 
-    static func sessions() -> [URL] {
-        let all = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
-        return all.filter { FileManager.default.fileExists(atPath: $0.appendingPathComponent("session.json").path) }
-            .sorted { $0.lastPathComponent > $1.lastPathComponent }
-    }
+    static func sessions() -> [URL] { Finalizer.sessions(in: root) }
 
     private func log(_ type: String, _ detail: String? = nil, still: String? = nil, T: simd_float4x4? = nil, before: simd_float4x4? = nil, hit: Hit? = nil, utc: Bool = false) {
         writer?.append(Event(t: now(), type: type, world: world, detail: detail, still: still, T: T?.rows, T_before: before?.rows, hit: hit,

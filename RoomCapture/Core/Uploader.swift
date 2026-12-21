@@ -54,7 +54,11 @@ final class Uploader: @unchecked Sendable {
     /// What the catalog takes as one part. A file up to this size goes in one request.
     static let part = 16 << 20
     static let tag = "new-capture"
+    #if FAULTS
+    static let zips = FileManager.default.temporaryDirectory.appendingPathComponent("sending-\(ProcessInfo.processInfo.processIdentifier)")     // a Mac may run two tests at once
+    #else
     static let zips = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("sending")
+    #endif
 
     let iap: IAPClient
     private let config: IAPConfig

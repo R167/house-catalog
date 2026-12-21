@@ -1,9 +1,30 @@
-// Who is signed in, and what is being sent. Main thread only; the work is in Core.
-import AuthenticationServices
+// Who is signed in, what is being sent, and what is deleted. Main thread only. It knows the phone only as Phone, so sendtest runs all of
+// it on the Mac: nothing here may delete or send a capture in a way that sendtest does not see.
+import Combine
+import Foundation
 import Network
-import SwiftUI
-import UIKit
-import UserNotifications
+
+/// What the sender needs of the phone around it. The app has the real one, iPhone.swift; sendtest has one that it steers.
+@MainActor protocol Phone: AnyObject, Sendable {
+    var sessions: URL { get }                       // a folder for each capture
+    var support: URL { get }                        // what is known of them; on the same disk
+    var exports: URL { get }                        // copies made to share
+    var defaults: UserDefaults { get }
+    var store: CredentialStore { get }
+    var left: Notification.Name { get }             // the app was left
+    var back: Notification.Name { get }             // and opened again
+    var slowReader: Bool { get }                    // finding a button takes longer, with VoiceOver or Switch Control
+    func open(_ page: URL, closed: @escaping () -> Void)
+    func closePage()
+    func stayAwake(_ on: Bool)
+    func title(_ dir: URL, house: [String: [String]]) async throws -> Title
+    /// Some time to go on with after the app was left. `over`: it ends now. What this gives has to be called at the end, or iOS ends the app.
+    func time(_ name: String, over: @escaping @MainActor () -> Void) -> @MainActor () -> Void
+    func mayAskToNotify() async -> Bool
+    func askToNotify() async
+    func notify(_ text: String, then: @escaping @MainActor () -> Void)
+    func unnotify()
+}
 
 @MainActor
 final class Sender: ObservableObject {
@@ -35,13 +56,13 @@ final class Sender: ObservableObject {
 
     @Published private(set) var sites: [Site] = []
     @Published private(set) var house: Site? { didSet { keepHouse() } }                // what the person said, never what was the only one
-    @Published private(set) var several = UserDefaults.standard.bool(forKey: "several")     // more than one house, so it is always named
+    @Published private(set) var several: Bool               // more than one house, so it is always named
     private var among: Set<String> = []                     // the houses there were to choose from
 
     @Published private(set) var ids: [String] = []          // every session on this phone
-    @Published private(set) var log = SendLog()
-    @Published private(set) var names = Names()
-    @Published private(set) var queue: [URL] = [] { didSet { UserDefaults.standard.set(queue.map(\.lastPathComponent), forKey: "queue") } }    // the first one is next
+    @Published private(set) var log: SendLog
+    @Published private(set) var names: Names
+    @Published private(set) var queue: [URL] = [] { didSet { phone.defaults.set(queue.map(\.lastPathComponent), forKey: "queue") } }    // the first one is next
     @Published private(set) var hold: Hold?
     @Published private(set) var step = SendStep.packing(0)
     @Published private(set) var done = 0                    // of what was asked for
@@ -51,10 +72,21 @@ final class Sender: ObservableObject {
     @Published private(set) var bar: Bar?                   // what was deleted, and a way back
     private var deletion: Deletion?                         // the one that can be undone
     private var clock: Task<Void, Never>?                   // until it is gone for good
-    private let trash = Trash(sessions: Engine.root, bin: URL.applicationSupportDirectory.appendingPathComponent("deleted"))
+    private let trash: Trash
+
+    /// In seconds. sendtest has less patience.
+    struct Times {
+        var retries: [Double] = [1, 2, 4]           // for a connection that hiccups
+        var pauses: [Double] = [5, 10, 20, 40, 80, 160, 300]       // for a catalog that is down
+        var undo = 6.0, kept = 10.0                 // how long the bar stays
+        var answer = 5.0                            // for the catalog to say whether it can read one that was just deleted
+        var title = 30.0
+        var naming = TaskPriority.background        // which a busy Mac may leave waiting for long
+    }
 
     let config: IAPConfig
-    private let keychain = KeychainStore()
+    private let phone: Phone
+    private let times: Times
     private let iap: IAPClient
     private let uploader: Uploader
     private var run: Task<Void, Never>?
@@ -68,35 +100,27 @@ final class Sender: ObservableObject {
     private var again = false                               // go on as soon as the one that was told to end has ended
     private var dropped: [URL] = []                         // what a sign-in that was called off was for
     private let net = NWPathMonitor()
-    private var page: ASWebAuthenticationSession?
-    private let anchor = Anchor()
+    private var watching: [NSObjectProtocol] = []
 
-    init() {
-        var c = IAPConfig()
-        #if DEBUG && targetEnvironment(simulator)
-        // The stand-ins in fakes/, for a simulator that trusts their certificate.
-        if ProcessInfo.processInfo.environment["FAKES"] != nil {
-            c.issuer = URL(string: "https://access.iap.localhost:18443")!
-            c.catalog = URL(string: "https://catalog.iap.localhost:18443")!
-        }
-        #endif
-        config = c
-        iap = IAPClient(config: c, store: keychain)
-        uploader = Uploader(iap: iap, config: c, waits: [1, 2, 4])      // for a connection that hiccups; work() has the longer pauses
-        let d = UserDefaults.standard
+    init(phone: Phone, config: IAPConfig, times: Times = Times()) {
+        (self.phone, self.config, self.times) = (phone, config, times)
+        trash = Trash(sessions: phone.sessions, bin: phone.support.appendingPathComponent("deleted"))
+        log = SendLog(file: phone.support.appendingPathComponent("sent.json"))
+        names = Names(file: phone.support.appendingPathComponent("names.json"))
+        iap = IAPClient(config: config, store: phone.store)
+        uploader = Uploader(iap: iap, config: config, waits: times.retries)
+        let d = phone.defaults
+        several = d.bool(forKey: "several")
         if let id = d.string(forKey: "house.id"), let name = d.string(forKey: "house.name") { house = Site(id: id, name: name); among = Set(d.stringArray(forKey: "house.among") ?? []) }
         try? FileManager.default.removeItem(at: Uploader.zips)
         refresh()
         // Deleted before the app ended: no way back any more.
         let left = trash.waiting
         if !left.isEmpty { Task { await clear(left) } }
-        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.finishDeletion(); self?.away = true; self?.stopNaming() } }
-        NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.away = false; self?.nameWalks() } }
-        #if DEBUG && targetEnvironment(simulator)
-        if ProcessInfo.processInfo.environment["FORGET"] != nil { ids.forEach { log.set($0, nil) } }     // as after the app was deleted
-        #endif
+        watching.append(NotificationCenter.default.addObserver(forName: phone.left, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.finishDeletion(); self?.away = true; self?.stopNaming() } })
+        watching.append(NotificationCenter.default.addObserver(forName: phone.back, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.away = false; self?.nameWalks() } })
         // Nothing is sent without a tap, so after a restart it only offers to go on.
-        queue = (d.stringArray(forKey: "queue") ?? []).filter { ids.contains($0) && sent($0)?.lost != false }.map(Engine.root.appendingPathComponent)
+        queue = (d.stringArray(forKey: "queue") ?? []).filter { ids.contains($0) && sent($0)?.lost != false }.map(phone.sessions.appendingPathComponent)
         if !queue.isEmpty { hold = .restart; stopped = true }
         net.pathUpdateHandler = { [weak self] p in if p.status == .satisfied { Task { @MainActor in self?.tryNow() } } }
         net.start(queue: .main)
@@ -104,19 +128,19 @@ final class Sender: ObservableObject {
     }
 
     /// The sessions on this phone, after one was made or deleted.
-    func refresh() { ids = Engine.sessions().map(\.lastPathComponent); nameWalks() }
+    func refresh() { ids = Finalizer.sessions(in: phone.sessions).map(\.lastPathComponent); nameWalks() }
 
     /// Names the saved walks that have none yet. Only between recordings and with the app open; nothing waits for it.
     private func nameWalks() {
         let may = !walking && !away && ![.serious, .critical].contains(ProcessInfo.processInfo.thermalState)
-        let next = may ? names.waiting(ids, tried: tried).filter { !Finalizer.isPending(Engine.root.appendingPathComponent($0)) } : []
+        let next = may ? names.waiting(ids, tried: tried).filter { !Finalizer.isPending(phone.sessions.appendingPathComponent($0)) } : []
         let spin = Set(next.filter { names.made[$0] == nil })            // one that is only tried again has its name already
         if spin != unnamed { unnamed = spin }
         guard naming == nil, let id = next.first else { return }
-        let dir = Engine.root.appendingPathComponent(id), house = rooms
+        let dir = phone.sessions.appendingPathComponent(id), house = rooms
         turn += 1
         let mine = turn
-        let work = Task.detached(priority: .background) { try await Titles.title(dir, house: house) }
+        let work = Task.detached(priority: times.naming) { [phone] in try await phone.title(dir, house: house) }
         naming = (id, work)
         Task {
             let title = try? await work.value
@@ -124,7 +148,7 @@ final class Sender: ObservableObject {
         }
         // The model may never answer. Then the walk goes without its topic, and the next one has its turn.
         Task {
-            try? await Task.sleep(for: .seconds(30))
+            try? await Task.sleep(for: .seconds(times.title))
             guard turn == mine else { return }
             work.cancel()
             turn += 1
@@ -152,8 +176,8 @@ final class Sender: ObservableObject {
 
     /// The house's own names for its rooms, as of the last time the catalog was asked.
     private var rooms: [String: [String]] {
-        get { UserDefaults.standard.dictionary(forKey: "rooms") as? [String: [String]] ?? [:] }
-        set { UserDefaults.standard.set(newValue, forKey: "rooms") }
+        get { phone.defaults.dictionary(forKey: "rooms") as? [String: [String]] ?? [:] }
+        set { phone.defaults.set(newValue, forKey: "rooms") }
     }
 
     private func readAccount() async {
@@ -175,15 +199,15 @@ final class Sender: ObservableObject {
         Task {
             defer { signingIn = false }
             let loopback = Loopback()
-            defer { loopback.close(); closePage() }
+            defer { loopback.close(); phone.closePage() }
             do {
-                try keychain.check()
+                try phone.store.check()
                 let attempt = iap.startLogin(port: try await loopback.open())
-                let back = NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in Task { await loopback.reopen() } }
+                let back = NotificationCenter.default.addObserver(forName: phone.back, object: nil, queue: .main) { _ in Task { await loopback.reopen() } }
                 defer { NotificationCenter.default.removeObserver(back) }
-                open(attempt.url) { loopback.close() }
+                phone.open(attempt.url) { loopback.close() }
                 guard case .code(let code) = try await loopback.reply(state: attempt.state) else { return callOff() }       // Cancel on the page
-                closePage()
+                phone.closePage()
                 try await iap.finishLogin(attempt, code: code)
                 await signedIn()
             } catch is CancellationError {
@@ -196,11 +220,11 @@ final class Sender: ObservableObject {
     /// The other way, for when the page cannot answer by itself: it shows a code to copy.
     func startCode() -> LoginAttempt { iap.startLogin(port: nil) }
 
-    func openCodePage(_ a: LoginAttempt) { open(a.url) {} }
+    func openCodePage(_ a: LoginAttempt) { phone.open(a.url) {} }
 
     func finishCode(_ a: LoginAttempt, _ typed: String) async -> String? {
         do {
-            try keychain.check()
+            try phone.store.check()
             try await iap.finishLogin(a, code: Secret(typed.trimmingCharacters(in: .whitespacesAndNewlines)))
         } catch { return Self.words(error) }
         if queue.isEmpty, !dropped.isEmpty { (queue, hold) = (dropped, .access) }
@@ -234,7 +258,7 @@ final class Sender: ObservableObject {
     private func readSites() async throws {
         sites = try await uploader.sites()
         several = sites.count > 1
-        UserDefaults.standard.set(several, forKey: "several")
+        phone.defaults.set(several, forKey: "several")
         problem = nil
         await readAccount()
         // Gone, or there is one now that could not be chosen then: ask again.
@@ -252,7 +276,7 @@ final class Sender: ObservableObject {
     }
 
     private func keepHouse() {
-        let d = UserDefaults.standard
+        let d = phone.defaults
         if house == nil { rooms = [:] }
         d.set(house?.id, forKey: "house.id"); d.set(house?.name, forKey: "house.name"); d.set(Array(among), forKey: "house.among")
     }
@@ -265,23 +289,6 @@ final class Sender: ObservableObject {
         Task {
             do { try await iap.signOut(); problem = nil } catch { say(error) }
             await readAccount()
-        }
-    }
-
-    private func open(_ url: URL, closed: @escaping () -> Void) {
-        // The system's own sheet: it shares Safari's sign-in, and the app sees neither what is typed nor the page.
-        let s = ASWebAuthenticationSession(url: url, callbackURLScheme: nil) { _, _ in closed() }
-        s.presentationContextProvider = anchor
-        page = s
-        if !s.start() { closed() }
-    }
-
-    private func closePage() { page?.cancel(); page = nil }
-
-    private final class Anchor: NSObject, ASWebAuthenticationPresentationContextProviding {
-        func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            return scenes.compactMap(\.keyWindow).first ?? ASPresentationAnchor(windowScene: scenes[0])       // only a tap gets here, so there is a scene
         }
     }
 
@@ -395,13 +402,11 @@ final class Sender: ObservableObject {
         }
     }
 
-    private static let pauses: [Double] = [5, 10, 20, 40, 80, 160, 300]
-
     private func work() async {
-        Awake.keep("send", true)
+        phone.stayAwake(true)
         // Half a minute to go on with after leaving the app. Then iOS halts it, and it goes on when the app is opened again.
-        let background = Background { [weak self] in self?.paused($0) } back: { [weak self] in self?.tryNow() }
-        defer { Awake.keep("send", false); background.end() }
+        let background = Background(phone) { [weak self] in self?.paused($0) } back: { [weak self] in self?.tryNow() }
+        defer { phone.stayAwake(false); background.end() }
         var known = false, tries = 0, stubborn: String?, refused = false
         while let next = queue.first, !Task.isCancelled {
             let id = next.lastPathComponent
@@ -447,7 +452,7 @@ final class Sender: ObservableObject {
                 hold = .catalog(why)
                 if known, stubborn == id, queue.count > 1 { queue.append(queue.removeFirst()) }     // unless it is this one after all: the others first
                 (known, stubborn) = (false, id)
-                let pause = Self.pauses[min(tries, Self.pauses.count - 1)], t = Task { _ = try? await Task.sleep(for: .seconds(pause)) }
+                let pause = times.pauses[min(tries, times.pauses.count - 1)], t = Task { _ = try? await Task.sleep(for: .seconds(pause)) }
                 nap = t
                 await withTaskCancellationHandler { await t.value } onCancel: { t.cancel() }
                 nap = nil
@@ -467,43 +472,41 @@ final class Sender: ObservableObject {
         asked = true
         let more = queue.count > 1
         Task {
-            let center = UNUserNotificationCenter.current()
-            guard await center.notificationSettings().authorizationStatus == .notDetermined else { return }
+            guard await phone.mayAskToNotify() else { return }
             let long = await Task.detached { ((try? Finalizer.files(in: dir)) ?? []).reduce(0) { $0 + $1.bytes } > Int64(Uploader.part) }.value
             guard more || long, looking else { asked = false; return }
-            _ = try? await center.requestAuthorization(options: [.alert])
+            await phone.askToNotify()
         }
     }
 
     /// iOS is about to halt the app. `then` has to be called, or iOS ends it.
     private func paused(_ then: @escaping @MainActor () -> Void) {
         guard !queue.isEmpty, hold != .walk else { return then() }
-        let c = UNMutableNotificationContent()
-        c.body = "Upload paused. \(left). Open Room Capture to continue."
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "paused", content: c, trigger: nil)) { _ in Task { @MainActor in then() } }
+        phone.notify("Upload paused. \(left). Open Room Capture to continue.", then: then)
     }
 
     @MainActor private final class Background {
-        private var id = UIBackgroundTaskIdentifier.invalid
+        private let phone: Phone
+        private var release: (@MainActor () -> Void)?
         private var seen: NSObjectProtocol?
         private let halted: (@escaping @MainActor () -> Void) -> Void
-        init(halted: @escaping (@escaping @MainActor () -> Void) -> Void, back: @escaping @MainActor () -> Void) {
-            self.halted = halted
+        init(_ phone: Phone, halted: @escaping (@escaping @MainActor () -> Void) -> Void, back: @escaping @MainActor () -> Void) {
+            (self.phone, self.halted) = (phone, halted)
             begin()
-            seen = NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            seen = NotificationCenter.default.addObserver(forName: phone.back, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["paused"])
+                    phone.unnotify()
                     self?.begin()
                     back()
                 }
             }
         }
         private func begin() {
-            guard id == .invalid else { return }
-            id = UIApplication.shared.beginBackgroundTask(withName: "send") { [weak self] in MainActor.assumeIsolated { self?.halted { self?.release() } } }
+            guard release == nil else { return }
+            release = phone.time("send") { [weak self] in self?.halted { self?.letGo() } }
         }
-        private func release() { guard id != .invalid else { return }; UIApplication.shared.endBackgroundTask(id); id = .invalid }
-        func end() { if let seen { NotificationCenter.default.removeObserver(seen) }; seen = nil; release() }
+        private func letGo() { release?(); release = nil }
+        func end() { if let seen { NotificationCenter.default.removeObserver(seen) }; seen = nil; letGo() }
     }
 
     // MARK: deleting what the catalog has
@@ -532,7 +535,7 @@ final class Sender: ObservableObject {
         guard let now = try await uploader.held(s.id), !now.deleted, now.sha == sha else { return false }
         guard let read = try? await uploader.reading(s.id) else { return false }
         note(id, s, read)
-        let dir = Engine.root.appendingPathComponent(id)
+        let dir = phone.sessions.appendingPathComponent(id)
         let files = await Task.detached { (try? Finalizer.files(in: dir)) ?? [] }.value
         return read == .whole && sent(id)?.id == s.id && !queue.contains { $0.lastPathComponent == id } && files.count == s.files && files.reduce(0) { $0 + $1.bytes } == s.bytes
     }
@@ -568,8 +571,13 @@ final class Sender: ObservableObject {
     /// Although the catalog cannot read it.
     func deleteAnyway() { if let b = bar, b.kind == .kept { remove(b.ids, check: false) } }
 
-    /// Those that the catalog confirmed just now.
-    func deleteConfirmed(_ ids: [String]) { remove(ids, check: false) }
+    /// Those that the catalog confirms once more, right now: what `chosen` was said to be may be long ago. Gives what to say of the others.
+    func deleteUploaded(_ chosen: [String]) async -> String? {
+        guard let now = await confirmed() else { return "Couldn\u{2019}t check with the catalog, so nothing was deleted." }
+        let gone = chosen.filter(now.contains), stay = chosen.count - gone.count
+        if !gone.isEmpty { remove(gone, check: false) }
+        return stay == 0 ? nil : "\(gone.isEmpty ? "Nothing was deleted. " : "")\(stay == 1 ? "1 capture was" : "\(stay) captures were") kept, because the catalog didn\u{2019}t confirm a complete, readable copy."
+    }
 
     private func remove(_ chosen: [String], check: Bool) {
         finishDeletion()                                // one way back at a time: the one before goes for good
@@ -599,7 +607,7 @@ final class Sender: ObservableObject {
         d.check?.cancel()
         (deletion, bar) = (nil, nil)
         // It was waiting to be sent since before a restart, and waits again.
-        if !d.queued.isEmpty, queue.isEmpty || hold == .restart { queue += d.queued.map(Engine.root.appendingPathComponent); hold = .restart }
+        if !d.queued.isEmpty, queue.isEmpty || hold == .restart { queue += d.queued.map(phone.sessions.appendingPathComponent); hold = .restart }
         refresh()
     }
 
@@ -610,9 +618,9 @@ final class Sender: ObservableObject {
         guard let d = deletion else { return }
         deletion = nil
         // Leaving the app gives a few seconds. What is not done by then is done at the next start.
-        var time = UIBackgroundTaskIdentifier.invalid
-        let end = { if time != .invalid { UIApplication.shared.endBackgroundTask(time); time = .invalid } }
-        time = UIApplication.shared.beginBackgroundTask(withName: "delete") { MainActor.assumeIsolated { end() } }
+        var over: @MainActor () -> Void = {}
+        let end = phone.time("delete") { over() }
+        over = end
         Task {
             let bad = trash.restore(await d.check?.value ?? [])
             let gone = d.ids.filter { !bad.contains($0) }
@@ -624,7 +632,7 @@ final class Sender: ObservableObject {
 
     private func clear(_ ids: [String]) async {
         ids.forEach { log.set($0, nil); if names.given[$0] != nil { names.set($0, nil) }; if names.made[$0] != nil { names.make($0, nil) } }
-        let trash = trash, exports = SessionsView.exports
+        let trash = trash, exports = phone.exports
         await Task.detached(priority: .utility) {
             trash.remove(ids)
             for id in ids { for kind in ["zip", "jpg"] { try? FileManager.default.removeItem(at: exports.appendingPathComponent("\(id).\(kind)")) } }
@@ -641,9 +649,8 @@ final class Sender: ObservableObject {
         let b = Bar(kind: kind, ids: ids, text: text)
         bar = b
         clock?.cancel()
-        // Finding the button takes longer with VoiceOver or Switch Control.
-        let slow = UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
-        clock = Task { if (try? await Task.sleep(for: .seconds(slow ? 20 : kind == .deleted ? 6 : 10))) != nil, bar?.id == b.id { finishDeletion() } }
+        let shown = phone.slowReader ? 20 : kind == .deleted ? times.undo : times.kept
+        clock = Task { if (try? await Task.sleep(for: .seconds(shown))) != nil, bar?.id == b.id { finishDeletion() } }
     }
 
     /// Those that the catalog says it cannot read, or not all of. It gets a few seconds; no answer is not a no.
@@ -658,7 +665,7 @@ final class Sender: ObservableObject {
                 }
                 return bad
             }
-            g.addTask { try? await Task.sleep(for: .seconds(5)); return nil }
+            g.addTask { [times] in try? await Task.sleep(for: .seconds(times.answer)); return nil }
             defer { g.cancelAll() }
             return await g.next().flatMap { $0 } ?? []
         }

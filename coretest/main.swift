@@ -4,6 +4,7 @@
 import AVFoundation
 import CoreVideo
 import Foundation
+@testable import Core
 import simd
 
 var failures = 0
@@ -57,7 +58,7 @@ func play(_ from: URL, to r: StreamRecorder, speed: Double, until: Int = .max) t
 }
 // Started by the test below, to be killed in the middle.
 if CommandLine.arguments[1] == "--play" {
-    try play(URL(fileURLWithPath: CommandLine.arguments[2]), to: StreamRecorder(dir: URL(fileURLWithPath: CommandLine.arguments[3])), speed: 1)
+    try play(URL(fileURLWithPath: CommandLine.arguments[2]), to: StreamRecorder(dir: URL(fileURLWithPath: CommandLine.arguments[3])), speed: 2)
     Thread.sleep(forTimeInterval: 60)
 }
 
@@ -362,6 +363,17 @@ body.withUnsafeBytes { b in
 }
 let lines = { (n: String) in try text(n).split(separator: 0x0A).map { Data($0) } }
 
+let film = src.deletingLastPathComponent().appendingPathComponent("stream")
+// The recording that a kill cuts off is made by another process, which is shot after six of its nine seconds. It plays while this one writes the walk that ends well.
+let shot = Process(), shotDir = out.appendingPathComponent("shot"), dead = DispatchSemaphore(value: 0)
+try? FileManager.default.removeItem(at: shotDir)
+try FileManager.default.createDirectory(at: shotDir, withIntermediateDirectories: true)
+shot.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+shot.arguments = ["--play", film.path, shotDir.path]
+shot.terminationHandler = { _ in dead.signal() }
+try shot.run()
+DispatchQueue.global().asyncAfter(deadline: .now() + 3) { kill(shot.processIdentifier, SIGKILL) }
+
 for killed in [false, true] {
     let id = killed ? "2030-01-01_100000-killed" : "2030-01-01_100000-walk"
     try? FileManager.default.removeItem(at: out.appendingPathComponent(id))
@@ -382,7 +394,6 @@ for killed in [false, true] {
             try w.writeNow(json: s, to: "stills/\(s.id).json")
         }
     }
-    let film = src.deletingLastPathComponent().appendingPathComponent("stream")
     // A pin in the middle of it, which tells the same correction as the photos.
     if let s = stills.map(\.0).first(where: { $0.id == "0003" }), let frames = try JSONSerialization.jsonObject(with: Data(contentsOf: film.appendingPathComponent("frames.json"))) as? [String: Any],
        let f = (frames["frames"] as? [[String: Any]])?[60], let T = f["T"] as? [[Double]] {
@@ -391,15 +402,14 @@ for killed in [false, true] {
         w.append(Event(t: 40, type: "pin", world: "w-a", detail: "p0002", T: live.rows), to: "events.jsonl")       // ARKit lost this one
         anchors["w-a"]!.append(AnchorRow(still: "p0001", T: (fix * live).rows))
     }
-    // The recording of every frame. The killed one is made by another process, which is shot after six seconds.
+    // The recording of every frame.
     if killed {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
-        p.arguments = ["--play", film.path, w.dir.path]
-        try p.run()
-        Thread.sleep(forTimeInterval: 6)
-        kill(p.processIdentifier, SIGKILL)
-        p.waitUntilExit()
+        dead.wait()
+        for n in try FileManager.default.contentsOfDirectory(atPath: shotDir.path) {
+            try? FileManager.default.removeItem(at: w.dir.appendingPathComponent(n))
+            try FileManager.default.moveItem(at: shotDir.appendingPathComponent(n), to: w.dir.appendingPathComponent(n))
+        }
+        try FileManager.default.removeItem(at: shotDir)
         try Data([0, 0, 0, 8]).write(to: w.dir.appendingPathComponent("video/001.mov"))       // one that had not begun
     } else {
         let r = StreamRecorder(dir: w.dir), gone = DispatchSemaphore(value: 0)
@@ -434,6 +444,7 @@ for killed in [false, true] {
         check("a killed session is seen as unfinished", Finalizer.isPending(dir))
         // Left as the kill left it, for trying the app's own recovery in the simulator.
         let raw = out.appendingPathComponent("unfinished")
+        try? FileManager.default.removeItem(at: raw)
         try FileManager.default.createDirectory(at: raw, withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: dir, to: raw.appendingPathComponent(id))
         try Finalizer.run(dir)

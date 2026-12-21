@@ -23,9 +23,13 @@ The checks need the skill `house-capture`. They look for it in `../../.claude/sk
 
 | | |
 |---|---|
-| `./check.sh` | All that can be checked without a phone or simulator: the app's core against an invented room, the reader of the captures, and signing in and sending against stand-ins on this Mac. A few minutes. |
+| `./check.sh quick` | For every change to the app: its core, and signing in, sending and deleting against stand-ins on this Mac. Under a minute. |
+| `./check.sh` | The same, and the reader of the captures against what the app writes. About a minute. Before a commit. |
 | `./fakes.sh` | The app in a simulator, with invented captures and the stand-ins. Ctrl-C ends it. |
-| `./fakes.sh test` | The same, driven by the tests in `uitest/`. Screenshots are in `build/shots/send`. About twenty-five minutes. `./fakes.sh test testDelete` runs one. |
+| `./fakes.sh test` | The same, driven by the tests in `uitest/`. Screenshots are in `build/shots/send`. About three minutes. `./fakes.sh test testDelete` runs one. After a change to a screen, and before a release. |
+| `./check.sh release` | Everything before a release: both, and `./publish.sh --dry-run`. It ends with the time it took, which has to stay under five minutes even from a clean checkout. |
+
+A new case of sending or deleting goes in `sendtest/`, which takes milliseconds for it; a new screen goes into a path that a test in `uitest/` walks already.
 
 A simulator has no LiDAR, so recording itself is only tested on a phone.
 
@@ -48,7 +52,7 @@ It publishes what git has, so commit first. The upload uses the account that is 
 
 With `AFTER_UPLOAD` in `Config/Local.xcconfig`, `publish.sh` runs that command after a successful upload, for example to give the build to the testers.
 
-A Release build has none of what only serves tests: `--photo-test`, the stand-ins' addresses, the switches that the simulator tests use. They are inside `#if DEBUG`, and `publish.sh` refuses a build that still has any.
+A Release build has none of what only serves tests: `--photo-test`, the stand-ins' addresses, `Staged.swift`. They are inside `#if DEBUG`, and `publish.sh` refuses a build that still has any.
 
 A new build is an update: the captures and the sign-in stay. Deleting the app deletes the captures that are only on the phone; those that were sent are in the catalog.
 
@@ -74,7 +78,8 @@ What TestFlight sets:
 |---|---|
 | `RoomCapture/` | The app. `Core/` uses no camera and no screen, so it also compiles on the Mac for the tests. |
 | `Config/` | Settings of the build. |
-| `coretest/`, `sendtest/`, `uitest/` | Tests of the core, of signing in and sending, and of the screens. |
+| `coretest/`, `sendtest/`, `uitest/` | Tests of the core, of signing in, sending and deleting, and of the screens. |
+| `RoomCapture/Staged.swift` | How the tests start the app in a simulator: as new, with invented captures, on a given screen. |
 | `fakes/` | Stand-ins for the login page and the catalog, in Go. |
 | `reader/` | The invented room that `check.sh` uses, and what the reader must find in it. |
 | `mactools/` | `main.swift` writes a transcript on the Mac with the app's own transcriber; `walk.py` says how well a walk was recorded. |

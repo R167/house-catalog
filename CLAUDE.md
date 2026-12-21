@@ -4,9 +4,10 @@ Read [README.md](README.md) first: what the app is, how to build, test and insta
 
 ## Before you commit
 
-- `./check.sh` must pass. After a change to a screen, to signing in or to sending, also `./fakes.sh test`.
+- While you work: `./check.sh quick`, under a minute. Before a commit `./check.sh` must pass, about a minute.
+- After a change to a screen, to `iPhone.swift` or to what iOS asks, and before a release: `./fakes.sh test`, about three minutes. One test: `./fakes.sh test testDelete`.
+- **Five minutes is the ceiling for all of it**, `./check.sh release` from a clean checkout with the simulator off; the usual run is far below. It ends with its time and the slowest screen tests. A new test that would break the budget replaces another or is merged into one; the budget is not raised. What the app decides (sending, pausing, retrying, deleting) is tested in `sendtest/`, not on a screen. No fixed sleeps, no big files.
 - `xcodebuild`, `swiftc`, `simctl` and `devicectl` do not work in a sandbox.
-- `check.sh` and `fakes.sh` use the ports 18443 and 18480, so run one at a time.
 - `PHONE="iPhone 17e" ./fakes.sh` uses a simulator of its own. Shut it down when you are done.
 
 ## Rules
@@ -15,7 +16,7 @@ Read [README.md](README.md) first: what the app is, how to build, test and insta
 - **Nothing personal goes in git.** No captures or photos, no names, emails or street addresses, no real houses or rooms of theirs, no real server names, network addresses, team or phone identifiers, and no links to a session. They belong in `Config/Local.xcconfig` or outside the repository. Invented data uses the year 2030 and `example.com`. The bundle ID of the published app, `dev.r167.apps.roomcapture`, may be named. Before a commit, read `git diff --cached` for them, pictures too.
 - **Debug is Room Capture Dev, Release is the app itself.** The bundle ID, name and icon follow from the configuration (`Config/App.xcconfig`). Never put a Debug build on a phone under the bundle ID of the app from TestFlight.
 - **The bundle ID and the login page's address must not change for an installed app.** A new bundle ID is a new app, without the captures. Another login address, or another Keychain name (`KeychainStore.service`), signs the person out.
-- **A capture on the phone may be the only one.** Nothing deletes one without a tap, and `Finalizer` must be able to run again after the app was stopped at any point.
+- **A capture on the phone may be the only one.** Nothing deletes one without a tap, and `Finalizer` must be able to run again after the app was stopped at any point. The tests that guard this: `sendtest/sender.swift`, where every scenario ends by comparing the captures on the phone file by file, and `coretest` for a recording that is killed. A new way to delete or to stop needs a scenario there.
 - **Who can see a credential:** the rules are at the top of `Core/IAP.swift`. Never print or log one.
 - **A new field in the files** goes in `Core/Format.swift`, in `references/capture-format.md` of the skill `house-capture`, and in that skill's `checked.py`, which gives the reader no field that it does not name. Raise `formatMinor`.
 - **Anything that only serves tests goes inside `#if DEBUG`.** `./publish.sh --dry-run` refuses a Release build that has any of it.

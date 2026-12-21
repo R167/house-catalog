@@ -12,7 +12,8 @@ TAG=v$VERSION-$BUILD OUT=build/publish
 if git rev-parse -q --verify "refs/tags/$TAG" > /dev/null; then echo "$TAG is published already: the next one needs a new commit"; exit 1; fi
 
 mkdir -p build
-echo "== checks"; ./check.sh > build/check.log 2>&1 || { tail -20 build/check.log; exit 1; }
+if [ "$(cat build/checked 2>/dev/null)" = "$(checked)" ]; then echo "== checks: check.sh passed on exactly this already"
+else echo "== checks"; ./check.sh > build/check.log 2>&1 || { tail -20 build/check.log; exit 1; }; fi
 
 echo "== archive of $VERSION ($BUILD)"
 rm -rf "$OUT"; mkdir -p "$OUT"
@@ -39,7 +40,7 @@ is CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName AppIcon
 codesign --verify --strict "$APP" || bad "the signature"
 # Test hooks read the environment or the command line, or name the stand-ins. Short texts do not show up in the program, these do.
 nm -u "$APP/RoomCapture" > "$OUT/uses.txt"; strings -a "$APP/RoomCapture" > "$OUT/strings.txt"
-if grep -q 'CommandLine' "$OUT/uses.txt" || grep -qE '^environment$|localhost|18443|18480' "$OUT/strings.txt"; then bad "there are test hooks in it"; else echo "  no test hooks"; fi
+if grep -q 'CommandLine' "$OUT/uses.txt" || grep -qE '^environment$|localhost' "$OUT/strings.txt"; then bad "there are test hooks in it"; else echo "  no test hooks"; fi
 for i in RoomCapture/Assets.xcassets/AppIcon.appiconset/*.png; do sips -g hasAlpha -g pixelWidth "$i" | tr -d '\n' | grep -q 'hasAlpha: no.*pixelWidth: 1024' || bad "$i has to be 1024 px, without transparency"; done
 # The app names two private addresses, the login page and the catalog: it could not send without them. No other, and nothing of this Mac or phone.
 /usr/bin/python3 - "$APP" "$(setting LOGIN_HOST)" "$(setting CATALOG_HOST)" "$HOME" "$(setting PHONE_ID)" <<'P' || BAD=1

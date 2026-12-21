@@ -187,13 +187,8 @@ struct AccountView: View {
     private func recheck() {
         checking = true
         Task {
-            let now = await sender.confirmed(), chosen = held
-            checking = false
-            held = []
-            guard let now else { said = "Couldn\u{2019}t check with the catalog, so nothing was deleted."; return }
-            let gone = chosen.filter(now.contains), stay = chosen.count - gone.count
-            if !gone.isEmpty { sender.deleteConfirmed(gone) }
-            said = stay == 0 ? nil : "\(gone.isEmpty ? "Nothing was deleted. " : "")\(captures(stay)) \(stay == 1 ? "was" : "were") kept, because the catalog didn\u{2019}t confirm a complete, readable copy."
+            let chosen = held, others = await sender.deleteUploaded(chosen)
+            (checking, held, said) = (false, [], others)
         }
     }
 }

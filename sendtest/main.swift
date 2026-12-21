@@ -2,6 +2,7 @@
 //   sendtest CA_DER SESSION_ZIP_UNPACKED_DIR...
 import CryptoKit
 import Foundation
+@testable import Core
 
 setvbuf(stdout, nil, _IONBF, 0)
 var failures = 0
@@ -14,6 +15,7 @@ final class MemoryStore: CredentialStore, @unchecked Sendable {
     func load() throws -> Registration? { lock.withLock { r } }
     func save(_ x: Registration) throws { try lock.withLock { if broken { throw IAPError.keychain(errSecInteractionNotAllowed) }; saves += 1; r = x } }
     func delete() throws { lock.withLock { r = nil } }
+    func check() throws { try lock.withLock { if broken { throw IAPError.keychain(errSecInteractionNotAllowed) } } }
 }
 final class Steps: @unchecked Sendable {
     private let lock = NSLock()
@@ -23,10 +25,14 @@ final class Steps: @unchecked Sendable {
 }
 final class Clock: @unchecked Sendable { var ahead = 0.0 }
 
-var config = IAPConfig()
-config.issuer = URL(string: "https://access.iap.localhost:18443")!
-config.catalog = URL(string: "https://catalog.iap.localhost:18443")!
-config.testAnchor = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
+let env = ProcessInfo.processInfo.environment, port = env["PORT"]!, controls = "http://127.0.0.1:\(env["CONTROL"]!)/"
+let config = try {
+    var c = IAPConfig()
+    c.issuer = URL(string: "https://access.iap.localhost:\(port)")!
+    c.catalog = URL(string: "https://catalog.iap.localhost:\(port)")!
+    c.testAnchor = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
+    return c
+}()
 let walk = URL(fileURLWithPath: CommandLine.arguments[2])
 let browser = HTTP.session(config, delegate: HTTP.Guard(config), timeout: 30)
 
@@ -35,7 +41,7 @@ struct Report: Decodable {
     var registrations, rotations, grants, parts_waiting: Int; var entities: [E]; var log: [String]
 }
 @discardableResult func control(_ q: String = "") async throws -> Report {
-    try JSONDecoder().decode(Report.self, from: try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:18480/\(q.isEmpty ? "" : "set?" + q)")!).0)
+    try JSONDecoder().decode(Report.self, from: try await URLSession.shared.data(from: URL(string: "\(controls)\(q.isEmpty ? "" : "set?" + q)")!).0)
 }
 /// Presses Register on the consent page, and follows the issuer to this machine's port as the browser would. Gives the page.
 func approve(_ url: URL) async throws -> (String, HTTPURLResponse) {
@@ -128,7 +134,7 @@ clock.ahead = 7200
 check("a credential that cannot be saved stops the answer", await failure { _ = try await up.sites() } as? SendError == .access(.keychain(errSecInteractionNotAllowed)))
 store.broken = false
 check("and the old one still works", try await up.sites().count == 1)
-for bad in ["http://catalog.iap.localhost:18443/", "https://access.iap.localhost:18443/", "https://catalog.iap.localhost/", "https://x@catalog.iap.localhost:18443/", "https://catalog.iap.localhost.example.com:18443/"] {
+for bad in ["http://catalog.iap.localhost:\(port)/", "https://access.iap.localhost:\(port)/", "https://catalog.iap.localhost/", "https://x@catalog.iap.localhost:\(port)/", "https://catalog.iap.localhost.example.com:\(port)/"] {
     check("no token for \(bad)", await failure { _ = try await iap.authorize(URLRequest(url: URL(string: bad)!)) } is IAPError)
 }
 
@@ -237,7 +243,7 @@ try await control("old=0&down=1")
 check("a catalog that is down", await failure { _ = try await quick.send(third, site: "site_a") { _ in } } as? SendError == .tryAgain("The catalog isn’t responding (503)."))
 try await control("down=0&speed=3000000")
 let slow = Task { try await quick.send(third, site: "site_a") { _ in } }
-try await Task.sleep(for: .seconds(2))
+try await Task.sleep(for: .milliseconds(300))
 slow.cancel()
 check("stopping stops", await failure { _ = try await slow.value } is CancellationError)
 let packing = Task { try await quick.send(third, site: "site_a") { _ in } }
@@ -258,6 +264,8 @@ check("signing in again picks up", try await up.send(third, site: "site_a") { _ 
 try await iap.signOut()
 check("signed out", try store.load() == nil)
 check("then nothing is sent", await failure { _ = try await up.send(tiny, site: "site_a") { _ in } } as? SendError == .access(.signedOut))
+
+try await testSender(walk)
 
 print(failures == 0 ? "all ok" : "\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

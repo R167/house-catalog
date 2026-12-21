@@ -65,6 +65,8 @@ protocol CredentialStore: Sendable {
     func load() throws -> Registration?
     func save(_ r: Registration) throws
     func delete() throws
+    /// Asked before anyone approves anything: a store that fails afterwards would lose the credential.
+    func check() throws
 }
 
 /// One Keychain item: on this device only, never synced or backed up elsewhere, readable while the phone is unlocked.
@@ -98,7 +100,6 @@ struct KeychainStore: CredentialStore {
         guard s == errSecSuccess || s == errSecItemNotFound else { throw IAPError.keychain(s) }
     }
 
-    /// Asked before anyone approves anything: a Keychain that fails afterwards would lose the credential.
     func check() throws {
         let probe = KeychainStore(service: service, account: "check")
         try probe.save(Registration(issuer: "", principal: "", expires: nil, refresh: ""))
