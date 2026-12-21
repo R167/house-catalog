@@ -56,12 +56,25 @@ class House:
             for name in ("Hall", "Kitchen", "Bedroom")
         }
 
-    def device(self, name: str, room: str | None = None, **more: object) -> str:
+    def integration(self, domain: str) -> MockConfigEntry:
+        """Add another integration."""
+        source = MockConfigEntry(domain=domain)
+        source.add_to_hass(self.hass)
+        return source
+
+    def device(
+        self,
+        name: str,
+        room: str | None = None,
+        source: MockConfigEntry | None = None,
+        **more: object,
+    ) -> str:
         """Add a device and return its ID."""
+        source = source or self.source
         registry = dr.async_get(self.hass)
         device = registry.async_get_or_create(
-            config_entry_id=self.source.entry_id,
-            identifiers={("demo", name)},
+            config_entry_id=source.entry_id,
+            identifiers={(source.domain, name)},
             name=name,
             **more,
         )
@@ -75,20 +88,22 @@ class House:
         state: str | None,
         device_id: str | None = None,
         room: str | None = None,
-        platform: str = "demo",
+        platform: str | None = None,
+        source: MockConfigEntry | None = None,
         attributes: dict | None = None,
         **more: object,
     ) -> None:
         """Add an entity and its state."""
         domain, name = entity_id.split(".")
+        source = source or self.source
         registry = er.async_get(self.hass)
         entry = registry.async_get_or_create(
             domain,
-            platform,
+            platform or source.domain,
             name,
             suggested_object_id=name,
             device_id=device_id,
-            config_entry=self.source,
+            config_entry=source,
             original_name=name.replace("_", " ").capitalize(),
             **more,
         )

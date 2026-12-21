@@ -91,6 +91,72 @@ def test_never_shared(hass: HomeAssistant, house: House) -> None:
     assert set(shared(hass, ["hall", "no_area"]).kinds) == before
 
 
+MAC = {("mac", "02:00:5E:10:00:09")}
+
+
+def test_router_tracks_plug(hass: HomeAssistant, house: House) -> None:
+    """A plug is shared, also when a router integration tracks it."""
+    router = house.integration("unifi")
+    # Home Assistant keeps a device per integration, both with the MAC address.
+    plug = house.device("Plug", "Kitchen", connections=MAC)
+    client = house.device("plug-1f", "Kitchen", router, connections=MAC)
+    assert client != plug
+    house.entity("switch.plug", "on", plug)
+    house.entity("device_tracker.plug", "home", client, source=router)
+    # What the router says about a client is not sent.
+    house.entity("switch.plug_network", "on", client, source=router)
+    # An integration can also put its tracker on the device of another.
+    heater = house.device("Heater", "Kitchen")
+    house.entity("climate.heater", "heat", heater)
+    house.entity("device_tracker.heater", "home", heater, source=router)
+    house.entity("switch.heater_network", "on", heater, source=router)
+    kinds = shared(hass, ["kitchen"]).kinds
+    assert set(kinds) == {"binary_sensor.sink_leak", "switch.plug", "climate.heater"}
+
+
+def test_tracked(hass: HomeAssistant, house: House) -> None:
+    """A car, a phone, a watch and a laptop are not shared."""
+    before = shared(hass, ["hall"])
+    router, phones = house.integration("unifi"), house.integration("mobile_app")
+    cars, helper = house.integration("carmaker"), house.integration("threshold")
+    car = house.device("Car", "Hall", cars)
+    house.entity("device_tracker.car", "home", car, source=cars)
+    house.entity("lock.car", "locked", car, source=cars)
+    # A second account of the same maker, and a helper that a person made.
+    account = house.integration("carmaker")
+    house.entity("climate.car", "off", car, source=account)
+    house.entity(
+        "binary_sensor.car_open",
+        "on",
+        car,
+        source=helper,
+        original_device_class="door",
+    )
+    phone = house.device("Sam's phone", "Hall", phones, connections=MAC)
+    known = house.device("sams-phone", "Hall", router, connections=MAC)
+    house.entity("device_tracker.phone", "home", phone, source=phones)
+    house.entity("device_tracker.phone_wifi", "home", known, source=router)
+    house.entity("device_tracker.phone_joined", "home", phone, source=router)
+    for name, device, source in (
+        ("phone", phone, phones),
+        ("phone_wifi", known, router),
+        ("phone_joined", phone, router),
+    ):
+        house.entity(
+            f"sensor.{name}_temperature",
+            "31",
+            device,
+            source=source,
+            original_device_class="temperature",
+        )
+    for name in ("watch", "laptop"):
+        client = house.device(name, "Hall", router)
+        house.entity(f"device_tracker.{name}", "home", client, source=router)
+        house.entity(f"switch.{name}", "on", client, source=router)
+    now = shared(hass, ["hall"])
+    assert (now.kinds, now.devices) == (before.kinds, before.devices)
+
+
 def test_rooms(hass: HomeAssistant, house: House) -> None:
     """An entity can be in another room than its device."""
     assert rooms(hass) == {"hall": 2, "kitchen": 1, "bedroom": 1, "no_area": 1}

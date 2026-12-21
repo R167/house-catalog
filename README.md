@@ -35,7 +35,7 @@ If a device is in a room that you did not choose, but one of its entities is in 
 
 ## What is never sent
 
-- People, phones, cars and everything else that Home Assistant tracks
+- People, phones, cars, tags, and what your router says about the devices on your network
 - Cameras, motion and presence
 - Alarms, calendars and lists
 - What a media player plays
@@ -51,7 +51,7 @@ Everybody with access to your house in the catalog sees what you share. Locks an
 - The connection has a key that can only send, and only for this house. Home Assistant stores it like the passwords of other integrations, in `.storage/core.config_entries` and in your backups.
 - An admin of the house can replace the key or remove this Home Assistant in the catalog. The old key stops at once.
 - Everything goes over HTTPS to one address, which is in [`const.py`](custom_components/house_catalog/const.py). It opens no port and takes no commands.
-- Like every custom integration, it runs with full access to your Home Assistant. It is about 950 lines and needs no other packages, so you or Claude Code can read all of it before you install it, and the changes before you update.
+- Like every custom integration, it runs with full access to your Home Assistant. It is about 970 lines and needs no other packages, so you or Claude Code can read all of it before you install it, and the changes before you update.
 
 A prompt for Claude Code, in a copy of this repository:
 

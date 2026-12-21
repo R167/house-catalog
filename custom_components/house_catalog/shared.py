@@ -107,13 +107,17 @@ def _candidates(
 ) -> Iterator[tuple[er.RegistryEntry, str, dr.DeviceEntry | None, str]]:
     """Yield what could be shared: entity, kind, device and room."""
     entries = sorted(er.async_get(hass).entities.values(), key=lambda e: e.entity_id)
-    # A device that is tracked is a phone, a car, a tag or a client of the router.
-    tracked = {
-        device.id
-        for entry in entries
-        if entry.domain == "device_tracker"
-        and (device := _whole(hass, entry.device_id))
-    }
+    # Who tracks each device: the tracker's integration and config entry. A phone, a
+    # car, a tag and a client of the router are tracked by who made the device. A
+    # plug can have a tracker too, from a router integration that joined it.
+    trackers: dict[str, set[str | None]] = {}
+    for entry in entries:
+        if entry.domain == "device_tracker" and (
+            device := _whole(hass, entry.device_id)
+        ):
+            trackers.setdefault(device.id, set()).update(
+                {entry.platform, entry.config_entry_id} - {None}
+            )
     for entry in entries:
         if (
             (kind := _kind(entry)) is None
@@ -125,7 +129,10 @@ def _candidates(
             continue
         device = _whole(hass, entry.device_id)
         if device and (
-            device.id in tracked or device.entry_type is dr.DeviceEntryType.SERVICE
+            device.entry_type is dr.DeviceEntryType.SERVICE
+            # The device's owner counts as well, for a helper on a phone or a car.
+            or {entry.platform, entry.config_entry_id, device.config_entry_id}
+            & trackers.get(device.id, set())
         ):
             continue
         room = er.async_get_effective_area_id(hass, entry) or NO_AREA
