@@ -250,6 +250,15 @@ let packing = Task { try await quick.send(third, site: "site_a") { _ in } }
 packing.cancel()
 check("also while packing, and no zip is left to fill the phone", await failure { _ = try await packing.value } is CancellationError && !FileManager.default.fileExists(atPath: Uploader.zips.appendingPathComponent(third.lastPathComponent).path))
 
+print("somebody who may only view the house")
+let waiting = try await control("old=0&speed=0&edit=0").parts_waiting
+check("a small one: it says so, not that the iPhone has no access", await failure { _ = try await up.send(tiny, site: "site_a", attempt: 9) { _ in } } as? SendError == .refused(Uploader.viewOnly))
+check("nor does a large one go any further", await failure { _ = try await up.send(large, site: "site_a", attempt: 9) { _ in } } as? SendError == .refused(Uploader.viewOnly))
+let kept = try await control().parts_waiting
+check("and nothing of it is kept there", kept == waiting)
+check("the houses can still be read", try await up.sites().count == 1)
+try await control("edit=1")
+
 print("when the access ends")
 try await control("speed=0&allow=0")
 await iap.dropToken()

@@ -77,6 +77,7 @@ final class Uploader: @unchecked Sendable {
 
     private struct Refusal: Decodable {
         struct Conflict: Decodable { struct Entity: Decodable { var id: String; var code: String }; var code: String; var entity: Entity }
+        var kind: String?
         var message: String?
         var conflicts: [Conflict]?
     }
@@ -114,6 +115,8 @@ final class Uploader: @unchecked Sendable {
                     continue
                 }
                 if status == 401 || status / 100 == 3 { throw SendError.refused("Your sign-in wasn\u{2019}t accepted. Sign out, then sign in again.") }
+                // The catalog's own word for somebody who may look at a house and not change it. The iPhone's access is fine then.
+                if status == 403, (try? JSONDecoder().decode(Refusal.self, from: data))?.kind == "may_not_write" { throw SendError.refused(Self.viewOnly) }
                 if status == 403 { throw SendError.access(.notAllowed(principal: (try? await iap.registration())?.principal ?? "")) }
                 if status == 429 || status >= 500 { throw SendError.tryAgain("The catalog isn\u{2019}t responding (\(status)).") }
                 return (status, data)
@@ -361,6 +364,8 @@ final class Uploader: @unchecked Sendable {
         guard status == 409, let c = (try? JSONDecoder().decode(Refusal.self, from: data))?.conflicts?.first(where: { $0.code == "already_saved" }) else { return nil }
         return Made(id: c.entity.id, code: c.entity.code)
     }
+
+    static let viewOnly = "You can view this house, but not upload to it. Ask the house admin for edit access."
 
     private static func refusal(_ status: Int, _ data: Data) -> String {
         if let m = (try? JSONDecoder().decode(Refusal.self, from: data))?.message, !m.isEmpty { return "The catalog didn\u{2019}t accept the upload: \(m)" }

@@ -7,7 +7,7 @@
 // PORT and CONTROL are free ports, so that two checkouts never meet, unless FAKES_PORT and FAKES_CONTROL say which. -ports names the file they are written to.
 //
 // main_test.go signs in to it with the real client, github.com/R167/iap/iapclient. Nothing is kept, and no credential is printed.
-// /set takes: person=, allow=0|1 (is there a grant), revoke=1, lose=N (cut the connection after N more bytes to the catalog), down=0|1|2 (2: the catalog only, not the sign-in),
+// /set takes: person=, allow=0|1 (is there a grant), edit=0|1 (may the person change the house, or only view it), revoke=1, lose=N (cut the connection after N more bytes to the catalog), down=0|1|2 (2: the catalog only, not the sign-in),
 // speed=N (bytes a second, 0 as fast as it goes), old=0|1 (a catalog that takes no parts), sites=1|2, move=CP-1 (to the second house),
 // delete=CP-1, reset=1, and what the catalog can read of a capture: good=CP-1 (as they all are at first), unread=CP-1 (nothing), part=CP-1
 // (not all of it), cut=CP-1 (all, with a sentence the app does not know), older=CP-1 and olderpart=CP-1 (as a catalog that does not say whether it is complete), fail=CP-1 (an error instead of an answer), odd=CP-1 (an answer that makes no sense)
@@ -90,6 +90,7 @@ type fakes struct {
 	mu       sync.Mutex
 	person   string
 	allow    bool
+	viewer   bool // the person may look at the house and not change it
 	down     int64
 	old      bool
 	lose     int64 // -1: do not
@@ -414,6 +415,13 @@ func (f *fakes) catalog(w http.ResponseWriter, r *http.Request) {
 		say(404, "not_found", "there is no "+r.Method+" "+r.URL.Path)
 		return
 	}
+	f.mu.Lock()
+	viewer := f.viewer
+	f.mu.Unlock()
+	if viewer && r.Method != "GET" {
+		say(403, "may_not_write", "You can look at Example House, but not change it. To change things, ask admin@example.com and say that you are "+f.person+".")
+		return
+	}
 	switch {
 	case r.Method == "GET" && p == "entities":
 		f.mu.Lock()
@@ -593,6 +601,8 @@ func (f *fakes) control(w http.ResponseWriter, r *http.Request) {
 				f.person = v[0]
 			case "allow":
 				f.allow = n == 1
+			case "edit":
+				f.viewer = n == 0
 			case "revoke":
 				for _, x := range f.regs {
 					x.revoked = true
@@ -619,7 +629,7 @@ func (f *fakes) control(w http.ResponseWriter, r *http.Request) {
 				f.reads[v[0]] = k
 			case "reset":
 				f.reset()
-				f.allow, f.down, f.old, f.lose, f.speed, f.sites = true, 0, false, -1, 0, 1
+				f.allow, f.viewer, f.down, f.old, f.lose, f.speed, f.sites = true, false, 0, false, -1, 0, 1
 			default:
 				http.Error(w, "unknown: "+k, http.StatusBadRequest)
 				return

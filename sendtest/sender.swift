@@ -196,6 +196,17 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
         a.end(all)
     }
 
+    print("the app: the person may only view the house")
+    do {
+        let a = try await App(capture, "edit=0")
+        a.send(walk)
+        await until("the row says so, and the iPhone's access stays") { a.sender.failed(walk) == Uploader.viewOnly && a.sender.account.ready && a.sender.queue.isEmpty }
+        try await control("edit=1")
+        a.send(walk)
+        await until("with edit access it can be tried again") { a.sender.sent(walk) != nil && a.sender.failed(walk) == nil }
+        a.end(all)
+    }
+
     print("the app: closed in the middle, then the access ends")
     do {
         let a = try await App(capture)
