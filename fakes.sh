@@ -23,7 +23,9 @@ fresh() {
   xcrun simctl keychain "$U" add-root-cert build/fakes/ca.der
   xcrun simctl uninstall "$U" $B || true
   xcrun simctl install "$U" build/sim/Build/Products/Debug-iphonesimulator/RoomCapture.app
-  for p in camera microphone; do xcrun simctl privacy "$U" grant $p $B; done
+  # The tests of the first launch answer the questions themselves.
+  xcrun simctl privacy "$U" reset all $B
+  case "${T:-}" in testFirst*) ;; *) for p in camera microphone; do xcrun simctl privacy "$U" grant $p $B; done;; esac
   S="$(xcrun simctl get_app_container "$U" $B data)/Documents/sessions"; mkdir -p "$S"
   rm -rf build/fakes/s; mkdir build/fakes/s; unzip -q build/synth/2030-01-01_100000-walk.zip -d build/fakes/s
   cp -R build/fakes/s/2030-01-01_100000-walk "$S/2030-01-01_100000-photo"
@@ -34,7 +36,7 @@ fresh() {
 if [ "${1:-}" = test ]; then
   rm -rf build/uitest.xcresult build/shots/send/*
   R=0
-  for T in ${2:-testStepByStep testBroken testDelete testHouses testCamera testCameraPauses testWalkHint testWalkHintLargeText testRestart testLeaving testLargeText testCode}; do
+  for T in ${2:-testStepByStep testBroken testDelete testHouses testCamera testCameraPauses testWalkHint testWalkHintLargeText testRestart testLeaving testLargeText testCode testFirstLaunch testFirstLargeText testFirstNoCamera}; do
     fresh
     TEST_RUNNER_APP_BUNDLE_ID=$B xcodebuild test -only-testing:UITest/SendTests/$T -project uitest/UITest.xcodeproj -scheme UITest -destination "id=$U" -derivedDataPath build/uitest -resultBundlePath build/uitest.xcresult > build/uitest.log 2>&1 || R=1
     sed -i '' -E 's/[A-Za-z0-9_-]{43}/(code)/g' build/uitest.log       # what the test typed

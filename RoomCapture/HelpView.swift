@@ -25,6 +25,7 @@ struct HelpView: View {
                     step("folder", "View your walks and photos", "Keep the app open while one shows a spinner.")
                     step("arrow.up.circle", "Upload to the house catalog", "Uploaded captures stay on this iPhone until you delete them. The number on the folder shows how many to upload.")
                 }
+                Section { NavigationLink("Welcome screen") { WelcomeView().navigationBarTitleDisplayMode(.inline) } }
             }
             .navigationTitle("Help").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }

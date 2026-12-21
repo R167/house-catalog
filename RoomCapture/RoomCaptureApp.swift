@@ -7,7 +7,8 @@ struct RoomCaptureApp: App {
 
     var body: some Scene {
         WindowGroup {
-            CaptureView().environmentObject(engine).environmentObject(sender).preferredColorScheme(.dark)
+            Group { if engine.welcome { WelcomeView { engine.askForPermissions() } } else { CaptureView() } }
+                .environmentObject(engine).environmentObject(sender).preferredColorScheme(.dark)
                 .onAppear {
                     let sender = sender
                     engine.walking = { [weak sender] in sender?.walk($0) }
@@ -27,7 +28,7 @@ extension Engine {
     /// The simulator has no LiDAR: this only lets the screens be looked at.
     @MainActor func showcase(_ what: String) {
         problem = nil; tracking = Tracking(state: "normal"); distance = 2.31; speech = "ready"
-        if what == "walk" { mode = .walk; startedAt = Date().addingTimeInterval(-83); marks = 4; stills = 19; said = "So this here is the bed in the back bedroom." }
+        if what == "walk" { mode = .walk; startedAt = Date().addingTimeInterval(-83); marks = 4; stills = 19; said = microphoneOff ? "" : "So this here is the bed in the back bedroom." }
         // WALK=20,10: a walk that begins after 20 s and takes 10, to see what a send does meanwhile.
         let walk = (ProcessInfo.processInfo.environment["WALK"] ?? "").split(separator: ",").compactMap { Double($0) }
         if walk.count == 2 {

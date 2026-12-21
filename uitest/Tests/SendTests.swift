@@ -281,7 +281,7 @@ final class SendTests: XCTestCase {
         log("on off on")
         // What is opened from the list, and leaving the app meanwhile, do not bring it back.
         button("Captures").tap(); see("Not signed in")
-        button("Show the photo of Photo, Jan 3").tap()
+        button("View Photo, Jan 3").tap()
         Thread.sleep(forTimeInterval: 2); shot("42-a-photo-over-the-list")
         XCUIDevice.shared.press(.home); Thread.sleep(forTimeInterval: 2); app.activate()
         // The system's close button has no name here, and the first tap may only bring it back.
@@ -369,6 +369,58 @@ final class SendTests: XCTestCase {
             print("sign-in \(n): \(String(format: "%.1f", Date().timeIntervalSince(t))) s after Register")
             button("3 not uploaded").tap(); signOut()
         }
+    }
+
+    /// The system's question for `what`, which has to be the only one there is.
+    func answer(_ what: String, _ allow: Bool, line: UInt = #line) {
+        let a = springboard.alerts.matching(NSPredicate(format: "label CONTAINS[c] %@", what)).firstMatch
+        if !a.waitForExistence(timeout: 20) { shot("missing"); XCTFail("no question for the \(what)\n" + springboard.alerts.debugDescription, line: line) }
+        a.buttons[allow ? "Allow" : "Don\u{2019}t Allow"].firstMatch.tap()
+        XCTAssertTrue(a.waitForNonExistence(timeout: 10), line: line)
+    }
+    func welcome(_ name: String) {
+        control("reset=1")
+        start(["SHOW": "idle", "CAMERA": "1"])
+        see("Welcome to Room Capture"); XCTAssertFalse(springboard.alerts.firstMatch.waitForExistence(timeout: 4))       // nothing is asked before Continue
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'camera:'")).firstMatch.exists)       // nor does the camera run
+        XCTAssertTrue(button("Continue").isHittable); shot(name)
+    }
+
+    /// First the welcome screen, then the camera, then the microphone. It is not shown again, and walks go without sound.
+    func testFirstLaunch() {
+        welcome("90-welcome")
+        button("Continue").tap()
+        answer("camera", true); answer("microphone", false)
+        see("Take photo"); see("camera: on"); XCTAssertFalse(app.buttons["Continue"].exists)
+        button("Start walk").tap()
+        let a = app.alerts["Microphone access is off"]
+        XCTAssertTrue(a.waitForExistence(timeout: 5) && a.buttons["Open Settings"].exists); shot("91-no-microphone"); a.buttons["Start walk"].tap()
+        button("Start walk").tap(); XCTAssertFalse(a.waitForExistence(timeout: 3))     // said once
+        app.terminate(); start(["SHOW": "walk"])
+        see("Microphone off. No audio is recorded."); XCTAssertFalse(app.staticTexts["Welcome to Room Capture"].exists); shot("92-walk-without-sound")
+        app.terminate(); start(["SHOW": "idle"])
+        see("Take photo"); XCTAssertFalse(springboard.alerts.firstMatch.exists)
+        button("Help").tap(); app.swipeUp(); app.swipeUp(); button("Welcome screen").tap()
+        see("Welcome to Room Capture"); XCTAssertFalse(app.buttons["Continue"].exists); shot("93-welcome-from-help")
+    }
+
+    func testFirstLargeText() {
+        app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        welcome("94-welcome-large")
+        let last = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Captures stay on this iPhone'")).firstMatch, go = button("Continue")
+        for _ in 0..<8 where last.frame.maxY > go.frame.minY { app.swipeUp() }
+        XCTAssertLessThanOrEqual(last.frame.maxY, go.frame.minY); XCTAssertTrue(go.isHittable); shot("95-welcome-large-end")
+        go.tap(); answer("camera", true); answer("microphone", true)
+        see("Take photo")
+    }
+
+    /// Without the camera nothing starts, and the way to Settings is there.
+    func testFirstNoCamera() {
+        welcome("96-welcome")
+        button("Continue").tap(); answer("camera", false); answer("microphone", true)
+        see("Camera access is off"); XCTAssertTrue(button("Open Settings").isHittable)
+        XCTAssertFalse(button("Take photo").isEnabled || button("Start walk").isEnabled); XCTAssertFalse(app.staticTexts["camera: on"].exists); shot("97-no-camera")
+        button("Captures").tap(); see("Not signed in")
     }
 
     func testCode() {

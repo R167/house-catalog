@@ -24,6 +24,9 @@ struct CaptureView: View {
     @State private var showHelp = false
     #endif
     @State private var hint = false                 // during a walk, instead of the info page
+    @State private var noSound = false              // the alert before the first walk without the microphone
+    @AppStorage("toldNoMicrophone") private var toldNoSound = false
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         VStack(spacing: 0) {
@@ -57,6 +60,10 @@ struct CaptureView: View {
         .overlay { if ProcessInfo.processInfo.environment["CAMERA"] != nil { Text(engine.cameraLog).font(.system(size: 10)).background(.black).allowsHitTesting(false) } }
         #endif
         .onChange(of: engine.mode) { hint = false }
+        .alert("Microphone access is off", isPresented: $noSound) {
+            Button("Start walk") { engine.startWalk() }
+            Button("Open Settings") { openURL(URL(string: UIApplication.openSettingsURLString)!) }
+        } message: { Text("Walks won\u{2019}t have audio or a transcript.") }
         .sheet(isPresented: $showList) { SessionsView() }
         .sheet(isPresented: $showHelp) { HelpView() }
     }
@@ -72,12 +79,12 @@ struct CaptureView: View {
                     .foregroundStyle(.black)
             }
             .buttonStyle(Pressed())
-            .disabled(engine.mode == .photo)
+            .disabled(engine.mode == .photo || engine.cameraOff).opacity(engine.cameraOff ? 0.4 : 1)
             .sensoryFeedback(.selection, trigger: engine.mode)
             if !walking {
                 HStack(spacing: 12) {
-                    Button { engine.startWalk() } label: { Label("Start walk", systemImage: "record.circle").lineLimit(1).minimumScaleFactor(0.5).frame(maxWidth: .infinity).frame(height: 60) }
-                        .buttonStyle(.borderedProminent).tint(.red)
+                    Button { if engine.microphoneOff, !toldNoSound { (noSound, toldNoSound) = (true, true) } else { engine.startWalk() } } label: { Label("Start walk", systemImage: "record.circle").lineLimit(1).minimumScaleFactor(0.5).frame(maxWidth: .infinity).frame(height: 60) }
+                        .buttonStyle(.borderedProminent).tint(.red).disabled(engine.cameraOff)
                     FolderButton { showList = true }
                 }
                 .font(.title3.bold())
@@ -90,8 +97,9 @@ struct CaptureView: View {
 
 /// During a walk neither page opens: the list waits, and info gives two lines over the running camera, beside the buttons so that they cover nothing.
 private struct WalkRow: View {
+    @EnvironmentObject var engine: Engine
     @Binding var hint: Bool
-    private let text = "Tap Capture, then say what it is.\nMistake? Say \u{201C}ignore that one.\u{201D}"
+    private var text: String { engine.microphoneOff ? "Aim at an item and tap Capture." : "Tap Capture, then say what it is.\nMistake? Say \u{201C}ignore that one.\u{201D}" }
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -189,6 +197,7 @@ private struct Crosshair: View {
 
 private struct Status: View {
     @EnvironmentObject var engine: Engine
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         VStack(spacing: 6) {
@@ -205,11 +214,20 @@ private struct Status: View {
                 }
                 .font(.headline).padding(8).background(.black.opacity(0.5), in: .rect(cornerRadius: 8))
             }
+            if engine.cameraOff {
+                HStack {
+                    Text("Camera access is off")
+                    Spacer()
+                    Button("Open Settings") { openURL(URL(string: UIApplication.openSettingsURLString)!) }.buttonStyle(.bordered).tint(.white)
+                }
+                .font(.headline).padding(8).background(.red, in: .rect(cornerRadius: 8)).foregroundStyle(.white)
+            }
             if let p = engine.problem { banner(p, .red) }
-            if let t = trackingText { banner(t, .yellow) }
+            if !engine.cameraOff, let t = trackingText { banner(t, .yellow) }
             if engine.storage != .ok { banner(engine.storage == .low ? "Storage almost full" : "Storage full", engine.storage == .low ? .yellow : .red) }
-            if engine.speech != "ready", engine.mode != .photo { banner(engine.speech == "starting" ? "Preparing the transcript. Audio is still recorded." : "No transcript (\(engine.speech)). Audio is still recorded.", .gray) }
-            if engine.mode == .walk, engine.marks < 2 { banner("Aim, tap Capture, then say what it is", .green) }
+            if engine.microphoneOff { if engine.mode == .walk { banner("Microphone off. No audio is recorded.", .gray) } }
+            else if engine.speech != "ready", engine.mode != .photo, !engine.cameraOff { banner(engine.speech == "starting" ? "Preparing the transcript. Audio is still recorded." : "No transcript (\(engine.speech)). Audio is still recorded.", .gray) }
+            if engine.mode == .walk, engine.marks < 2 { banner(engine.microphoneOff ? "Aim, then tap Capture" : "Aim, tap Capture, then say what it is", .green) }
             if !engine.notice.isEmpty { banner(engine.notice, .green) }
         }
     }

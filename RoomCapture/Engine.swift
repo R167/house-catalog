@@ -1,5 +1,6 @@
 // The AR session and the recording state. Main thread only; slow work goes to the session's writer queue.
 import ARKit
+import AVFoundation
 import SwiftUI
 import UIKit
 
@@ -28,6 +29,10 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     @Published var notice = ""
     @Published var problem: String?                 // stays until the next start
     @Published var speech = "starting"              // "ready" or why not
+    /// Shown first while iOS has not asked for the camera or the microphone yet: it says what they are for. Neither starts before.
+    @Published private(set) var welcome = Engine.canAsk && (AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined || AVAudioApplication.shared.recordPermission == .undetermined)
+    @Published private(set) var cameraOff = false   // refused: nothing can be recorded
+    @Published private(set) var microphoneOff = false       // refused: walks are recorded without sound
     @Published var finishing: Set<String> = []      // sessions still being wrapped up
     /// Told before a walk begins, and once it is saved: nothing else may take the disk, the memory or the radio then.
     @MainActor var walking: ((Bool) -> Void)?
@@ -44,6 +49,11 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     static let supported = ARWorldTrackingConfiguration.isSupported
         && ARWorldTrackingConfiguration.supportsSceneReconstruction(.meshWithClassification)
         && ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth)
+    #if targetEnvironment(simulator)
+    static let canAsk = true                        // so that the first launch can be tested
+    #else
+    static let canAsk = supported                   // a phone that cannot record needs no permission
+    #endif
     static let root = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("sessions")
 
     /// Names one world frame. Every pose in it is comparable; poses in different worlds are not.
@@ -84,14 +94,29 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         checkStorage()
         recoverUnfinished()
         try? FileManager.default.removeItem(at: SessionsView.exports)
+        if !welcome { begin() }
+    }
+
+    /// Continue on the welcome screen: iOS asks for the camera, then for the microphone. Then the camera starts.
+    @MainActor func askForPermissions() {
+        guard welcome else { return }
         Task { @MainActor in
-            #if !targetEnvironment(simulator)
+            _ = await AVCaptureDevice.requestAccess(for: .video)
             _ = await AudioRecorder.requestPermission()
-            #endif
+            welcome = false
+            begin()
+        }
+    }
+
+    /// Everything that needs the camera or the microphone.
+    @MainActor private func begin() {
+        cameraOff = Self.canAsk && AVCaptureDevice.authorizationStatus(for: .video) != .authorized
+        microphoneOff = Self.canAsk && AVAudioApplication.shared.recordPermission != .granted
+        Task { @MainActor in
             guard let l = await Transcriber.bestLocale() else { speech = "not supported on this iPhone"; return }
             do { try await Transcriber.prepare(l); locale = l; speech = "ready" } catch { speech = error.localizedDescription }
         }
-        camera.ready = true
+        camera.ready = !cameraOff
         guard Self.supported else { problem = "Room Capture requires an iPhone Pro with LiDAR."; settleCamera(); return }
         session.delegate = self
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.flush() }
@@ -265,6 +290,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
 
     private func startAudio() {
         guard let w = writer else { return }
+        guard !microphoneOff else { log("audio_failed", "no access to the microphone"); return }
         let a = AudioRecorder(), start = t0
         let feed = SpeechFeed()
         a.onSamples = { samples, uptime, fresh in
@@ -500,7 +526,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
 
     func session(_ session: ARSession, didFailWithError error: Error) {
         log("session_failed", error.localizedDescription)
-        if (error as? ARError)?.code == .cameraUnauthorized { problem = "Camera access is off. Turn it on in Settings > Privacy & Security > Camera."; return }
+        if (error as? ARError)?.code == .cameraUnauthorized { cameraOff = true; return }
         problem = error.localizedDescription
         if let c = (error as? ARError)?.code, [.unsupportedConfiguration, .invalidConfiguration, .sensorFailed].contains(c) { plainFormat = true }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { if self.camera.isOn { self.newWorld("session_failed") } }

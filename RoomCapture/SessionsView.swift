@@ -35,7 +35,7 @@ struct SessionsView: View {
                         else { Image(systemName: "photo").foregroundStyle(.secondary) }
                     }
                     .buttonStyle(.borderless).frame(width: 84, height: 112).background(.quaternary).clipShape(.rect(cornerRadius: 8))
-                    .disabled(row.preview == nil).accessibilityLabel("View photo, \(full(row))")
+                    .disabled(row.preview == nil).accessibilityLabel("View \(full(row))")
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
                             Button { typed = sender.names.given[row.id] ?? made(row)?.plain ?? ""; renaming = row } label: {
