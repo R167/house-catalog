@@ -209,6 +209,16 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
         a.end(all)
     }
 
+    print("the app: no house is shared with the person")
+    do {
+        let a = try await App(capture, "sites=0")
+        a.send(walk)
+        await until("it waits, says so, and the iPhone's access stays") { a.sender.hold == .catalog(Uploader.noHouse) && a.sender.account.ready && a.sender.isQueued(walk) }
+        try await control("sites=1")
+        await until("with a house it goes on by itself") { a.sender.sent(walk) != nil }
+        a.end(all)
+    }
+
     print("the app: closed in the middle, then the access ends")
     do {
         let a = try await App(capture)
@@ -463,7 +473,7 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
         try await control("sites=2")
         a.sendAll()
         await until("a second one: it asks which") { a.sender.hold == .house && a.sender.several && a.sender.sites.count == 2 }
-        a.sender.choose(a.sender.sites[1])
+        a.sender.choose(a.sender.sites.first { $0.id == "site_b" })
         await until("then goes on, to that one") { a.sender.notSent == 0 && a.sender.queue.isEmpty }
         check("and says where they are", a.sender.sent(walk)?.site == "site_b" && a.sender.sent(walk)?.house == "Example Cabin" && a.sender.sent(photo3)?.site == "site_a")
         try a.restart()
@@ -475,7 +485,7 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
         check("none is known to be sent", a.sender.notSent == 3)
         a.sendAll()
         await until("it asks again") { a.sender.hold == .house }
-        a.sender.choose(a.sender.sites[0])
+        a.sender.choose(a.sender.sites.first { $0.id == "site_a" })
         await until("they are found where they are") { a.sender.notSent == 0 && a.sender.queue.isEmpty }
         check("in the other house, and it says so", a.sender.sent(walk)?.moved == true && a.sender.sent(walk)?.house == "Example Cabin" && a.sender.sent(photo3)?.moved == nil)
         check("no second copies", try await codes() == ["CP-1", "CP-2", "CP-3"])

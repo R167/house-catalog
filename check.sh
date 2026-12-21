@@ -1,6 +1,6 @@
 #!/bin/bash
 # Everything that can be checked without a phone. Only what a change can affect runs: a group of tests that passed on the same files and tools is skipped, see passed.sh.
-#   check.sh           the app's core, signing in, sending and deleting against local stand-ins, and the reader of the captures
+#   check.sh           the app's core, signing in, sending and deleting against local stand-ins, the reader of the captures, and whether the catalog's API is as the stand-ins have it
 #   check.sh quick     without the reader: for every change to the app
 #   check.sh screens   the tests in uitest/, in a simulator
 #   check.sh release   everything before a release: all of these and publish.sh --dry-run. It says how long it took: see the budget in CLAUDE.md
@@ -54,6 +54,7 @@ if [ "$MODE" != screens ]; then
   group send "signing in, sending and deleting" with send
   [ "$MODE" = quick ] || group reader "the reader of the captures" with reader
 fi
+case $MODE in ''|release) ./catalog-api.sh check;; esac         # half a second: has the API moved on from the copy that the stand-in is held to?
 case $MODE in screens|release) group screens "the screens" with screens;; esac
 if [ "$MODE" = release ]; then
   ./publish.sh --dry-run

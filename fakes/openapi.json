@@ -1,0 +1,1646 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "House catalog",
+  "version": "1"
+ },
+ "servers": [
+  {
+   "url": "/api/v1"
+  }
+ ],
+ "paths": {
+  "/entities": {
+   "get": {
+    "operationId": "listEntities",
+    "parameters": [
+     {
+      "name": "q",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "kind",
+      "in": "query",
+      "style": "form",
+      "explode": false,
+      "schema": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "enum": [
+         "place",
+         "thing",
+         "link",
+         "attachment"
+        ]
+       }
+      }
+     },
+     {
+      "name": "type",
+      "in": "query",
+      "style": "form",
+      "explode": false,
+      "schema": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      }
+     },
+     {
+      "name": "place",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "direct",
+      "in": "query",
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "name": "site",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "tag",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "ref",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "domain",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "level",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "checked",
+        "likely",
+        "guess"
+       ]
+      }
+     },
+     {
+      "name": "deleted",
+      "in": "query",
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "name": "unfiled",
+      "in": "query",
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "name": "as_of",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "default": 50
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EntityPage"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Bad request (kind: invalid)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Not signed in (kind: unauthenticated)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Not allowed (kind: forbidden, no_house)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Not found (kind: not_found)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "Internal error (kind: internal)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/entities/{id}": {
+   "get": {
+    "operationId": "getEntity",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "as_of",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EntityDetail"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Bad request (kind: invalid)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Not signed in (kind: unauthenticated)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Not allowed (kind: forbidden, no_house)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Not found (kind: not_found)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "Internal error (kind: internal)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/attachments": {
+   "post": {
+    "operationId": "createAttachment",
+    "parameters": [
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "schema": {
+       "type": "string",
+       "pattern": "^[\\x21-\\x7e]{16,100}$",
+       "minLength": 16,
+       "maxLength": 100
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "multipart/form-data": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "file"
+        ],
+        "properties": {
+         "meta": {
+          "$ref": "#/components/schemas/AttachmentUploadInput"
+         },
+         "file": {
+          "type": "string",
+          "format": "binary"
+         }
+        }
+       },
+       "encoding": {
+        "meta": {
+         "contentType": "application/json"
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ChangesetResult"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Bad request (kind: invalid)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Not signed in (kind: unauthenticated)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Not allowed (kind: forbidden, may_not_write, no_house)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Not found (kind: not_found)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "Conflict (kind: conflict)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "Too large (kind: too_large)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "Internal error (kind: internal)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Busy; try again shortly (kind: busy)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/attachments/{id}/capture": {
+   "get": {
+    "operationId": "getCapture",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Capture"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Bad request (kind: invalid)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Not signed in (kind: unauthenticated)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Not allowed (kind: forbidden, no_house)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Not found (kind: not_found)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "Internal error (kind: internal)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/uploads/{key}": {
+   "get": {
+    "operationId": "getUpload",
+    "parameters": [
+     {
+      "name": "key",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9._-]{16,100}$",
+       "minLength": 16,
+       "maxLength": 100
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UploadParts"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Bad request (kind: invalid)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Not signed in (kind: unauthenticated)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Not allowed (kind: forbidden, no_house)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "Internal error (kind: internal)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "operationId": "finishUpload",
+    "parameters": [
+     {
+      "name": "key",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9._-]{16,100}$",
+       "minLength": 16,
+       "maxLength": 100
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UploadFinish"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ChangesetResult"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Bad request (kind: invalid)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Not signed in (kind: unauthenticated)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Not allowed (kind: forbidden, may_not_write, no_house)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Not found (kind: not_found)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "Conflict (kind: conflict)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "Too large (kind: too_large)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "Internal error (kind: internal)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Busy; try again shortly (kind: busy)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/uploads/{key}/{part}": {
+   "put": {
+    "operationId": "putUploadPart",
+    "parameters": [
+     {
+      "name": "key",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9._-]{16,100}$",
+       "minLength": 16,
+       "maxLength": 100
+      }
+     },
+     {
+      "name": "part",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 255
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/octet-stream": {
+       "schema": {
+        "type": "string",
+        "format": "binary"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UploadPart"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Bad request (kind: invalid)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Not signed in (kind: unauthenticated)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Not allowed (kind: forbidden, may_not_write, no_house)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "Too large (kind: too_large)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "Internal error (kind: internal)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "schemas": {
+   "AttachmentUploadInput": {
+    "type": "object",
+    "properties": {
+     "type": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "caption": {
+      "type": "string"
+     },
+     "date": {
+      "type": "string"
+     },
+     "attached_to": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "site_id": {
+      "type": "string"
+     },
+     "tags": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "content_type": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string"
+     },
+     "attrs": {
+      "type": "object",
+      "additionalProperties": true
+     }
+    },
+    "additionalProperties": false
+   },
+   "Capture": {
+    "type": "object",
+    "properties": {
+     "capture": {
+      "$ref": "#/components/schemas/Summary"
+     },
+     "session": {
+      "type": "string"
+     },
+     "started_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "seconds": {
+      "type": "number"
+     },
+     "marks": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/CaptureMark"
+      }
+     },
+     "said": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/CaptureMark"
+      }
+     },
+     "marks_unknown": {
+      "type": "boolean"
+     },
+     "transcript": {
+      "type": "boolean"
+     },
+     "audio": {
+      "type": "boolean"
+     },
+     "complete": {
+      "type": "boolean"
+     },
+     "problems": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "capture",
+     "seconds",
+     "marks",
+     "said",
+     "transcript",
+     "audio",
+     "complete",
+     "problems"
+    ]
+   },
+   "CaptureMark": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "t": {
+      "type": "number"
+     },
+     "photo": {
+      "type": "boolean"
+     },
+     "turn": {
+      "type": "integer"
+     },
+     "said": {
+      "type": "string"
+     },
+     "words": {
+      "type": "string"
+     },
+     "t0": {
+      "type": "number"
+     },
+     "t1": {
+      "type": "number"
+     },
+     "sound_from": {
+      "type": "number"
+     },
+     "sound_to": {
+      "type": "number"
+     },
+     "distance": {
+      "type": "number"
+     },
+     "height": {
+      "type": "number"
+     },
+     "surface": {
+      "type": "string"
+     },
+     "state": {
+      "$ref": "#/components/schemas/MarkState"
+     },
+     "entity": {
+      "$ref": "#/components/schemas/Summary"
+     },
+     "changeset_id": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "by": {
+      "type": "string"
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "id",
+     "t",
+     "photo",
+     "state"
+    ]
+   },
+   "Changeset": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "actor": {
+      "type": "string"
+     },
+     "via": {
+      "$ref": "#/components/schemas/Via"
+     },
+     "reason": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "source": {
+      "type": "string"
+     },
+     "reverts": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "reverted_by": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "entities": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "at",
+     "actor",
+     "via",
+     "entities"
+    ]
+   },
+   "ChangesetResult": {
+    "type": "object",
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "changeset": {
+      "$ref": "#/components/schemas/Changeset"
+     },
+     "entities": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Entity"
+      }
+     },
+     "tmp": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "string"
+      }
+     },
+     "unchanged": {
+      "type": "integer"
+     },
+     "replaced": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Replacement"
+      }
+     },
+     "moved": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Moved"
+      }
+     }
+    },
+    "required": [
+     "entities",
+     "tmp",
+     "unchanged"
+    ]
+   },
+   "Conflict": {
+    "type": "object",
+    "properties": {
+     "entity": {
+      "$ref": "#/components/schemas/Summary"
+     },
+     "code": {
+      "type": "string"
+     },
+     "message": {
+      "type": "string"
+     },
+     "changeset_id": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "actor": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "entity",
+     "code",
+     "message"
+    ]
+   },
+   "Direction": {
+    "type": "string",
+    "enum": [
+     "out",
+     "in",
+     "both"
+    ]
+   },
+   "Entity": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "kind": {
+      "$ref": "#/components/schemas/Kind"
+     },
+     "type": {
+      "type": "string"
+     },
+     "code": {
+      "type": "string"
+     },
+     "site_id": {
+      "type": "string"
+     },
+     "place_id": {
+      "type": "string"
+     },
+     "from_id": {
+      "type": "string"
+     },
+     "to_id": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "notes": {
+      "type": "string"
+     },
+     "tags": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "attrs": {
+      "type": "object",
+      "additionalProperties": true
+     },
+     "facts": {
+      "type": "object",
+      "additionalProperties": {
+       "$ref": "#/components/schemas/Fact"
+      }
+     },
+     "refs": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Ref"
+      }
+     },
+     "geom": {
+      "$ref": "#/components/schemas/Geom"
+     },
+     "rev": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "deleted_at": {
+      "type": "string",
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "id",
+     "kind",
+     "type",
+     "code",
+     "site_id",
+     "name",
+     "notes",
+     "tags",
+     "attrs",
+     "facts",
+     "refs",
+     "rev",
+     "created_at",
+     "updated_at"
+    ]
+   },
+   "EntityDetail": {
+    "type": "object",
+    "properties": {
+     "entity": {
+      "$ref": "#/components/schemas/Entity"
+     },
+     "place_path": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Summary"
+      }
+     },
+     "links": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/LinkView"
+      }
+     },
+     "attachments": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Entity"
+      }
+     },
+     "related": {
+      "type": "object",
+      "additionalProperties": {
+       "$ref": "#/components/schemas/Summary"
+      }
+     },
+     "as_of": {
+      "type": "string",
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "entity",
+     "place_path",
+     "links",
+     "attachments",
+     "related"
+    ]
+   },
+   "EntityPage": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Entity"
+      }
+     },
+     "cursor": {
+      "type": "string"
+     },
+     "total": {
+      "type": "integer"
+     },
+     "instead": {
+      "$ref": "#/components/schemas/Instead"
+     }
+    },
+    "required": [
+     "items",
+     "total"
+    ]
+   },
+   "Error": {
+    "type": "object",
+    "properties": {
+     "kind": {
+      "$ref": "#/components/schemas/ErrorKind"
+     },
+     "message": {
+      "type": "string"
+     },
+     "errors": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/OpError"
+      }
+     },
+     "conflicts": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Conflict"
+      }
+     }
+    },
+    "required": [
+     "kind",
+     "message"
+    ]
+   },
+   "ErrorKind": {
+    "type": "string",
+    "enum": [
+     "invalid",
+     "unauthenticated",
+     "forbidden",
+     "may_not_write",
+     "no_house",
+     "not_found",
+     "conflict",
+     "too_large",
+     "too_many",
+     "internal",
+     "not_implemented",
+     "busy"
+    ]
+   },
+   "Fact": {
+    "type": "object",
+    "properties": {
+     "file": {
+      "type": "string"
+     },
+     "source": {
+      "type": "string"
+     },
+     "by": {
+      "type": "string"
+     },
+     "date": {
+      "type": "string"
+     },
+     "status": {
+      "$ref": "#/components/schemas/Level"
+     }
+    },
+    "required": [
+     "status"
+    ]
+   },
+   "Geom": {
+    "type": "object",
+    "properties": {
+     "level": {
+      "type": "number"
+     },
+     "pos": {
+      "type": "array",
+      "items": {
+       "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3
+     },
+     "height": {
+      "type": "number"
+     },
+     "outline": {
+      "type": "array",
+      "items": {
+       "type": "array",
+       "items": {
+        "type": "number"
+       },
+       "minItems": 2,
+       "maxItems": 2
+      }
+     },
+     "ceiling": {
+      "type": "number"
+     },
+     "wall": {
+      "type": "string"
+     },
+     "model_node": {
+      "type": "string"
+     },
+     "fits": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   },
+   "Instead": {
+    "type": "object",
+    "properties": {
+     "q": {
+      "type": "string"
+     },
+     "total": {
+      "type": "integer"
+     },
+     "without": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "nowhere": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "q",
+     "total",
+     "without"
+    ]
+   },
+   "Kind": {
+    "type": "string",
+    "enum": [
+     "place",
+     "thing",
+     "link",
+     "attachment"
+    ]
+   },
+   "Level": {
+    "type": "string",
+    "enum": [
+     "checked",
+     "likely",
+     "guess"
+    ]
+   },
+   "LinkView": {
+    "type": "object",
+    "properties": {
+     "link": {
+      "$ref": "#/components/schemas/Entity"
+     },
+     "direction": {
+      "$ref": "#/components/schemas/Direction"
+     },
+     "other": {
+      "$ref": "#/components/schemas/Summary"
+     }
+    },
+    "required": [
+     "link",
+     "direction",
+     "other"
+    ]
+   },
+   "MarkState": {
+    "type": "string",
+    "enum": [
+     "open",
+     "recorded",
+     "nothing"
+    ]
+   },
+   "Moved": {
+    "type": "object",
+    "properties": {
+     "entity": {
+      "$ref": "#/components/schemas/Summary"
+     },
+     "room": {
+      "$ref": "#/components/schemas/Summary"
+     },
+     "what": {
+      "$ref": "#/components/schemas/MovedWhat"
+     },
+     "inches": {
+      "type": "number"
+     },
+     "changeset": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "to": {
+      "type": "array",
+      "items": {
+       "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3
+     },
+     "checked": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "entity",
+     "room",
+     "what",
+     "inches",
+     "changeset",
+     "at"
+    ]
+   },
+   "MovedWhat": {
+    "type": "string",
+    "enum": [
+     "wall",
+     "corner",
+     "room"
+    ]
+   },
+   "OpError": {
+    "type": "object",
+    "properties": {
+     "op": {
+      "type": "integer"
+     },
+     "field": {
+      "type": "string"
+     },
+     "code": {
+      "type": "string"
+     },
+     "message": {
+      "type": "string"
+     },
+     "fix": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "op",
+     "code",
+     "message"
+    ]
+   },
+   "Ref": {
+    "type": "object",
+    "properties": {
+     "source": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string"
+     },
+     "value": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "source",
+     "kind",
+     "value"
+    ]
+   },
+   "Replacement": {
+    "type": "object",
+    "properties": {
+     "entity": {
+      "$ref": "#/components/schemas/Summary"
+     },
+     "field": {
+      "type": "string"
+     },
+     "value": {},
+     "fact": {
+      "$ref": "#/components/schemas/Fact"
+     }
+    },
+    "required": [
+     "entity",
+     "field",
+     "fact"
+    ]
+   },
+   "Summary": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "kind": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Kind"
+       },
+       {
+        "const": ""
+       }
+      ]
+     },
+     "type": {
+      "type": "string"
+     },
+     "code": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "site_id": {
+      "type": "string"
+     },
+     "place_id": {
+      "type": "string"
+     },
+     "deleted": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "id",
+     "kind",
+     "type",
+     "code",
+     "name",
+     "site_id"
+    ]
+   },
+   "UploadFinish": {
+    "type": "object",
+    "properties": {
+     "parts": {
+      "type": "integer"
+     },
+     "sha256": {
+      "type": "string"
+     },
+     "filename": {
+      "type": "string"
+     },
+     "meta": {
+      "$ref": "#/components/schemas/AttachmentUploadInput"
+     }
+    },
+    "required": [
+     "parts",
+     "sha256",
+     "meta"
+    ],
+    "additionalProperties": false
+   },
+   "UploadPart": {
+    "type": "object",
+    "properties": {
+     "part": {
+      "type": "integer"
+     },
+     "size": {
+      "type": "integer",
+      "format": "int64"
+     }
+    },
+    "required": [
+     "part",
+     "size"
+    ]
+   },
+   "UploadParts": {
+    "type": "object",
+    "properties": {
+     "parts": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/UploadPart"
+      }
+     }
+    },
+    "required": [
+     "parts"
+    ]
+   },
+   "Via": {
+    "type": "string",
+    "enum": [
+     "ui",
+     "mcp",
+     "api",
+     "import",
+     "review"
+    ]
+   }
+  }
+ }
+}

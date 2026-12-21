@@ -79,6 +79,8 @@ final class Uploader: @unchecked Sendable {
         struct Conflict: Decodable { struct Entity: Decodable { var id: String; var code: String }; var code: String; var entity: Entity }
         var kind: String?
         var message: String?
+        var errors: [Problem]?      // what is wrong with it; the message then only counts them
+        struct Problem: Decodable { var message: String }
         var conflicts: [Conflict]?
     }
     private struct Made: Decodable { var id: String; var code: String }
@@ -115,8 +117,12 @@ final class Uploader: @unchecked Sendable {
                     continue
                 }
                 if status == 401 || status / 100 == 3 { throw SendError.refused("Your sign-in wasn\u{2019}t accepted. Sign out, then sign in again.") }
-                // The catalog's own word for somebody who may look at a house and not change it. The iPhone's access is fine then.
-                if status == 403, (try? JSONDecoder().decode(Refusal.self, from: data))?.kind == "may_not_write" { throw SendError.refused(Self.viewOnly) }
+                // The catalog's own words for somebody who may look at a house and not change it, or has none. The iPhone's access is fine then.
+                switch status == 403 ? (try? JSONDecoder().decode(Refusal.self, from: data))?.kind : nil {
+                case "may_not_write": throw SendError.refused(Self.viewOnly)
+                case "no_house": throw SendError.refused(Self.noHouse)
+                default: break
+                }
                 if status == 403 { throw SendError.access(.notAllowed(principal: (try? await iap.registration())?.principal ?? "")) }
                 if status == 429 || status >= 500 { throw SendError.tryAgain("The catalog isn\u{2019}t responding (\(status)).") }
                 return (status, data)
@@ -286,7 +292,7 @@ final class Uploader: @unchecked Sendable {
                 let key = "room-capture.\(id).\(hex(SHA256.hash(data: info)).prefix(16))"
                 let photos = all.count { $0.name.hasPrefix("stills/") && $0.name.hasSuffix(".jpg") }
                 let length = id.contains("-walk") ? (session?.ended_t).map { String(format: ", %d:%02d min", Int($0) / 60, Int($0) % 60) } ?? "" : ""
-                return Packed(zip: zip, bytes: bytes, files: all.count, content: content, sha: hex(h.finalize()), key: key, title: name ?? Naming.title(Naming.heard(dir)).text ?? title(id),
+                return Packed(zip: zip, bytes: bytes, files: all.count, content: content, sha: hex(h.finalize()), key: key, title: fit(name ?? Naming.title(Naming.heard(dir)).text ?? title(id)),
                               caption: "\(title(id).split(separator: ", ").last ?? ""), \(photos) photo\(photos == 1 ? "" : "s")\(length)\(session?.ended_cleanly == false ? ", was cut short" : "")", preview: preview)
             } catch let e as CocoaError where e.code == .fileWriteOutOfSpace {
                 throw SendError.refused("Not enough storage. Uploading needs as much free space as the capture takes, plus 1 GB.")
@@ -302,6 +308,13 @@ final class Uploader: @unchecked Sendable {
         let n = id.prefix(17).split(whereSeparator: { "-_".contains($0) }).compactMap { Int($0) }
         guard n.count == 4, n[0] >= 1980 else { return DateComponents(year: 1980, month: 1, day: 1, hour: 0, minute: 0, second: 0) }
         return DateComponents(year: n[0], month: n[1], day: n[2], hour: n[3] / 10000, minute: n[3] / 100 % 100, second: n[3] % 100)
+    }
+
+    /// The catalog takes a name of 200 bytes. An emoji or a Chinese character has several.
+    private static func fit(_ name: String) -> String {
+        var s = name
+        while s.utf8.count > 200 { s.removeLast() }
+        return s
     }
 
     /// "Walk, 2030-01-01 17:58"
@@ -365,10 +378,12 @@ final class Uploader: @unchecked Sendable {
         return Made(id: c.entity.id, code: c.entity.code)
     }
 
+    static let noHouse = "No house is shared with you yet. Ask the house owner for access."
     static let viewOnly = "You can view this house, but not upload to it. Ask the house admin for edit access."
 
     private static func refusal(_ status: Int, _ data: Data) -> String {
-        if let m = (try? JSONDecoder().decode(Refusal.self, from: data))?.message, !m.isEmpty { return "The catalog didn\u{2019}t accept the upload: \(m)" }
+        let r = try? JSONDecoder().decode(Refusal.self, from: data), why = r?.errors?.map(\.message).joined(separator: "; ") ?? ""
+        if let m = why.isEmpty ? r?.message : why, !m.isEmpty { return "The catalog didn\u{2019}t accept the upload: \(m)" }
         return "The catalog didn\u{2019}t accept the upload (\(status))."
     }
 }

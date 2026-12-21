@@ -11,7 +11,7 @@ affects() {
     fakes/*) echo send screens;;
     reader/*|"$READER"/*) echo reader;;
     RoomCapture/*|RoomCapture.xcodeproj/*|Info.plist|Config/App.xcconfig|uitest/*|fakes.sh) echo screens;;
-    *.md|LICENSE|NOTICE|.gitignore|Config/Local.xcconfig.example|icon/*|mactools/*|phone.sh|pull.sh|publish.sh) ;;     # no test reads these
+    *.md|LICENSE|NOTICE|.gitignore|Config/Local.xcconfig.example|icon/*|mactools/*|phone.sh|pull.sh|publish.sh|catalog-api.sh) ;;     # no test reads these
     *) echo core send reader screens;;
   esac
 }
@@ -30,7 +30,7 @@ inputs() {
   echo "$TOOLS the tools"
   [ "$1" != screens ] || {
     # Of this Mac's settings all but those that only other scripts read.
-    echo "$( { echo "$BUNDLE"; grep -vE '^[[:space:]]*(//|$|(PHONE_ID|CAPTURES|HOUSE_CAPTURE|AFTER_UPLOAD|UPLOAD_KEY_[A-Z]+)[[:space:]]*=)' Config/Local.xcconfig 2>/dev/null; } | shasum | cut -c1-40) Config/Local.xcconfig"
+    echo "$( { echo "$BUNDLE"; grep -vE '^[[:space:]]*(//|$|(PHONE_ID|CAPTURES|HOUSE_CAPTURE|CATALOG_SOURCE|AFTER_UPLOAD|UPLOAD_KEY_[A-Z]+)[[:space:]]*=)' Config/Local.xcconfig 2>/dev/null; } | shasum | cut -c1-40) Config/Local.xcconfig"
     echo "$( { echo "${PHONE:-}"; xcrun simctl list runtimes; } | shasum | cut -c1-40) the simulator"
   }
 }

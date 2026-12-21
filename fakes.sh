@@ -30,6 +30,7 @@ if [ "${1:-}" = test ]; then
   R=0 T=(-only-testing:"UITest/SendTests${2:+/$2}"); [ -n "${2:-}" ] || T+=(-skip-testing:UITest/SendTests/testManyTimes)
   TEST_RUNNER_PORT=$PORT TEST_RUNNER_CONTROL=$CONTROL TEST_RUNNER_APP_BUNDLE_ID=$B TEST_RUNNER_CAPTURE=$CAPTURE xcodebuild test-without-building "${T[@]}" -project uitest/UITest.xcodeproj -scheme UITest -destination "id=$U" -derivedDataPath build/uitest \
     -parallel-testing-enabled NO -resultBundlePath build/uitest.xcresult > build/uitest.log 2>&1 || R=1
+  FAULTS=$(curl -s "http://127.0.0.1:$CONTROL/" | jq -r '.faults[]'); [ -z "$FAULTS" ] || { echo "not as in fakes/openapi.json: $FAULTS"; R=1; }
   sed -i '' -E 's/[A-Za-z0-9_-]{43}/(code)/g' build/uitest.log       # what the test typed
   grep -E "Test Case.*(passed|failed)|error:|^sign-in|^Testing failed" build/uitest.log | cut -c1-6000 || true
   grep -q "Test Case.*passed" build/uitest.log || { echo "no test passed; see build/uitest.log"; R=1; }

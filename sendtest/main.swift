@@ -38,7 +38,7 @@ let browser = HTTP.session(config, delegate: HTTP.Guard(config), timeout: 30)
 
 struct Report: Decodable {
     struct E: Decodable { var id, code, type: String; var tags: [String]?; var attrs: Attrs; struct Attrs: Decodable { var filename, sha256: String; var attached_to: [String] } }
-    var registrations, rotations, grants, parts_waiting: Int; var entities: [E]; var log: [String]
+    var registrations, rotations, grants, parts_waiting: Int; var entities: [E]; var log, faults, unused: [String]
 }
 @discardableResult func control(_ q: String = "") async throws -> Report {
     try JSONDecoder().decode(Report.self, from: try await URLSession.shared.data(from: URL(string: "\(controls)\(q.isEmpty ? "" : "set?" + q)")!).0)
@@ -162,7 +162,7 @@ check("nothing leaves the session", files(tiny) == was && !FileManager.default.f
 check("the same again is the same record", try await up.send(tiny, site: "site_a") { _ in } == one)
 var elsewhere = one; elsewhere.moved = true
 check("for another house it says where it is already", try await up.send(tiny, site: "site_b") { _ in } == elsewhere)
-try await control("move=CP-1")
+try await control("move=CP-1&sites=2")
 elsewhere.site = "site_b"
 check("also after somebody moved it there", try await up.send(tiny, site: "site_a") { _ in } == elsewhere)
 check("and then that house is no news", try await up.send(tiny, site: "site_b") { _ in }.moved == nil)
@@ -259,6 +259,16 @@ check("and nothing of it is kept there", kept == waiting)
 check("the houses can still be read", try await up.sites().count == 1)
 try await control("edit=1")
 
+print("somebody with whom no house is shared")
+try await control("sites=0")
+check("it says so, not that the iPhone has no access", await failure { _ = try await up.sites() } as? SendError == .refused(Uploader.noHouse))
+try await control("sites=1")
+
+print("what the catalog knows and takes")
+check("the rooms of a house, by their use", try await up.rooms("site_a").mapValues { $0.sorted() } == ["bedroom": ["Guest Bedroom"], "bathroom": ["Lower Bathroom", "Upper Bathroom"]])
+check("a house that is not shared is refused with the reason", await failure { _ = try await up.send(tiny, site: "site_b", attempt: 8) { _ in } } as? SendError == .refused("The catalog didn\u{2019}t accept the upload: nothing has the id or code \"site_b\""))
+check("a long name in letters of several bytes goes", try await up.send(tiny, site: "site_a", name: String(repeating: "\u{5BB6}", count: 80), attempt: 7) { _ in }.read == .whole)
+
 print("when the access ends")
 try await control("speed=0&allow=0")
 await iap.dropToken()
@@ -269,12 +279,17 @@ try await control("revoke=1")
 check("revoked: signed out, and who it was is kept", await failure { _ = try await up.sites() } as? SendError == .access(.ended))
 check("the credential is gone", try store.load()?.refresh == "" && store.load()?.email == "you@example.com")
 try await signIn(iap)
-check("signing in again picks up", try await up.send(third, site: "site_a") { _ in }.code == "CP-2")
+check("signing in again picks up", try await up.send(third, site: "site_a") { _ in }.code == "CP-3")
 try await iap.signOut()
 check("signed out", try store.load() == nil)
 check("then nothing is sent", await failure { _ = try await up.send(tiny, site: "site_a") { _ in } } as? SendError == .access(.signedOut))
 
 try await testSender(walk)
+
+print("against fakes/openapi.json, the catalog\u{2019}s own description")
+let end = try await control()
+check("all that the app sent, and all that the stand-in answered, is as it says", end.faults.isEmpty, end.faults.prefix(10).joined(separator: " | "))
+check("and the app makes every call that is in it", end.unused.isEmpty, "\(end.unused)")
 
 print(failures == 0 ? "all ok" : "\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

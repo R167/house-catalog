@@ -25,6 +25,7 @@ The checks need the skill `house-capture`. They look for it in `../../.claude/sk
 |---|---|
 | `./check.sh quick` | For every change to the app: its core, and signing in, sending and deleting against stand-ins on this Mac. About half a minute. |
 | `./check.sh` | The same, and the reader of the captures against what the app writes. Under a minute. Before a commit. |
+| `./catalog-api.sh` | Copies the part of the catalog's API that the app uses to `fakes/openapi.json`. `./check.sh` says when the catalog has moved on from the copy. |
 | `./check.sh screens` | The app in a simulator, driven by the tests in `uitest/`. About two minutes. After a change to a screen. |
 | `./fakes.sh` | The app in a simulator, with invented captures and the stand-ins. Ctrl-C ends it. |
 | `./fakes.sh test` | The same, driven by the tests in `uitest/`. Screenshots are in `build/shots/send`. `./fakes.sh test testWalk` runs one. |
@@ -85,7 +86,7 @@ What TestFlight sets:
 | `Config/` | Settings of the build. |
 | `coretest/`, `sendtest/`, `uitest/` | Tests of the core, of signing in, sending and deleting, and of the screens. |
 | `RoomCapture/Staged.swift` | How the tests start the app in a simulator: as new, with invented captures, on a given screen. |
-| `fakes/` | Stand-ins for the login page and the catalog, in Go. |
+| `fakes/` | Stand-ins for the login page and the catalog, in Go. `openapi.json` is the catalog's own description of the calls that the app makes, and the tests fail when the app or the stand-in differs from it. |
 | `reader/` | The invented room that `check.sh` uses, and what the reader must find in it. |
 | `mactools/` | `main.swift` writes a transcript on the Mac with the app's own transcriber; `walk.py` says how well a walk was recorded. |
 | `icon/` | `make.py` draws both icons. |

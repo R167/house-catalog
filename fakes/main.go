@@ -6,9 +6,11 @@
 //
 // PORT and CONTROL are free ports, so that two checkouts never meet, unless FAKES_PORT and FAKES_CONTROL say which. -ports names the file they are written to.
 //
-// main_test.go signs in to it with the real client, github.com/R167/iap/iapclient. Nothing is kept, and no credential is printed.
+// main_test.go signs in to it with the real client, github.com/R167/iap/iapclient. The catalog is held to openapi.json, its own description of itself:
+// what the app sends and what the stand-in answers has to be as it says, and "faults" in what CONTROL answers lists what was not.
+// Nothing is kept, and no credential is printed.
 // /set takes: person=, allow=0|1 (is there a grant), edit=0|1 (may the person change the house, or only view it), revoke=1, lose=N (cut the connection after N more bytes to the catalog), down=0|1|2 (2: the catalog only, not the sign-in),
-// speed=N (bytes a second, 0 as fast as it goes), old=0|1 (a catalog that takes no parts), sites=1|2, move=CP-1 (to the second house),
+// speed=N (bytes a second, 0 as fast as it goes), old=0|1 (a catalog that takes no parts), sites=0|1|2 (houses that are shared with the person), move=CP-1 (to the second house),
 // delete=CP-1, reset=1, and what the catalog can read of a capture: good=CP-1 (as they all are at first), unread=CP-1 (nothing), part=CP-1
 // (not all of it), cut=CP-1 (all, with a sentence the app does not know), older=CP-1 and olderpart=CP-1 (as a catalog that does not say whether it is complete), fail=CP-1 (an error instead of an answer), odd=CP-1 (an answer that makes no sense)
 package main
@@ -24,7 +26,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base32"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -39,7 +40,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -70,22 +70,6 @@ type token struct {
 	expires   time.Time
 }
 
-type entity struct {
-	ID    string         `json:"id"`
-	Code  string         `json:"code"`
-	Type  string         `json:"type"`
-	Name  string         `json:"name"`
-	Site  string         `json:"site_id"`
-	Gone  string         `json:"deleted_at,omitempty"`
-	Tags  []string       `json:"tags"`
-	Attrs map[string]any `json:"attrs"`
-}
-
-type write struct {
-	hash string
-	e    entity
-}
-
 type fakes struct {
 	mu       sync.Mutex
 	person   string
@@ -99,16 +83,19 @@ type fakes struct {
 	codes    map[string]code
 	regs     []*registration
 	tokens   map[string]token
-	parts    map[string]map[int][]byte
+	parts    map[string]map[int][]byte // by who sends them and the key
 	writes   map[string]write
 	entities []entity
 	reads    map[string]string // by code: what the catalog says when asked what is in it
 	log      []string
 	upstream http.Handler // a real catalog, when given
+	api      *api
+	faults   []string        // where the app or the built-in catalog was not as in openapi.json; reset keeps them
+	used     map[string]bool // the calls that the app made and got an answer to; reset keeps them
 }
 
 func newFakes() *fakes {
-	f := &fakes{person: "you@example.com", allow: true, lose: -1, sites: 1}
+	f := &fakes{person: "you@example.com", allow: true, lose: -1, sites: 1, api: newAPI(), used: map[string]bool{}}
 	f.reset()
 	return f
 }
@@ -371,7 +358,7 @@ func (f *fakes) gate(w http.ResponseWriter, r *http.Request) {
 		up.ServeHTTP(w, r)
 		return
 	}
-	f.catalog(w, r)
+	f.catalog(w, r, t.who)
 }
 
 // line is a slow connection, or one that breaks.
@@ -407,187 +394,6 @@ func (l *line) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func (f *fakes) catalog(w http.ResponseWriter, r *http.Request) {
-	p, _ := strings.CutPrefix(r.URL.Path, "/api/v1/")
-	say := func(status int, kind, msg string) { answer(w, status, map[string]string{"kind": kind, "message": msg}) }
-	key, part, _ := strings.Cut(strings.TrimPrefix(p, "uploads/"), "/")
-	if strings.HasPrefix(p, "uploads/") && f.old {
-		say(404, "not_found", "there is no "+r.Method+" "+r.URL.Path)
-		return
-	}
-	f.mu.Lock()
-	viewer := f.viewer
-	f.mu.Unlock()
-	if viewer && r.Method != "GET" {
-		say(403, "may_not_write", "You can look at Example House, but not change it. To change things, ask admin@example.com and say that you are "+f.person+".")
-		return
-	}
-	switch {
-	case r.Method == "GET" && p == "entities":
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		items := []entity{}
-		if r.URL.Query().Get("type") == "site" {
-			items = []entity{{ID: "site_a", Code: "ST-1", Type: "site", Name: "Example House"}, {ID: "site_b", Code: "ST-2", Type: "site", Name: "Example Cabin"}}[:f.sites]
-		} else {
-			items = append(items, f.entities...)
-		}
-		answer(w, 200, map[string]any{"items": items, "total": len(items)})
-	case r.Method == "GET" && strings.HasPrefix(p, "entities/"):
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		for _, e := range f.entities {
-			if e.ID == p[len("entities/"):] {
-				answer(w, 200, map[string]any{"entity": e})
-				return
-			}
-		}
-		say(404, "not_found", "nothing has that id")
-	case r.Method == "GET" && strings.HasPrefix(p, "attachments/") && strings.HasSuffix(p, "/capture"):
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		for _, e := range f.entities {
-			if e.ID != strings.TrimSuffix(strings.TrimPrefix(p, "attachments/"), "/capture") {
-				continue
-			}
-			if e.Type != "capture" {
-				break
-			}
-			how := f.reads[e.Code]
-			f.note("%s read: %s", e.Code, how)
-			c := map[string]any{"capture": map[string]any{"id": e.ID, "code": e.Code, "type": e.Type, "name": e.Name}, "session": "2030", "seconds": 75, "said": []any{}, "transcript": false, "audio": true, "complete": true,
-				"marks": []any{map[string]any{"id": "s001", "t": 3.5, "photo": true, "state": "open"}}, "problems": []string{"The app was stopped while it recorded, so the last moments may be missing."}}
-			switch how {
-			case "unread":
-				c["marks"], c["marks_unknown"], c["audio"], c["complete"], c["problems"] = []any{}, true, false, false, []string{"The file is not a whole zip, so nothing in it can be read."}
-			case "part":
-				c["complete"], c["problems"] = false, []string{} // it need not say what is missing
-			case "cut":
-				c["problems"] = []string{"A sentence that no version of the app knows."}
-			case "older":
-				delete(c, "complete")
-			case "olderpart":
-				delete(c, "complete")
-				c["problems"] = []string{"Recorded, and not in the file: mesh.ply."}
-			case "fail":
-				say(500, "internal", "the object store did not answer")
-				return
-			case "odd":
-				c = map[string]any{"ok": true}
-			}
-			answer(w, 200, c)
-			return
-		}
-		say(404, "not_found", "there is no such capture")
-	case r.Method == "GET" && strings.HasPrefix(p, "uploads/"):
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		list := []map[string]int{}
-		for n, b := range f.parts[key] {
-			list = append(list, map[string]int{"part": n, "size": len(b)})
-		}
-		sort.Slice(list, func(i, j int) bool { return list[i]["part"] < list[j]["part"] })
-		answer(w, 200, map[string]any{"parts": list})
-	case r.Method == "PUT" && part != "":
-		n, err := strconv.Atoi(part)
-		b, rerr := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<20))
-		if err != nil || rerr != nil || len(b) == 0 {
-			say(400, "invalid", "the part did not arrive whole")
-			return
-		}
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		if f.parts[key] == nil {
-			f.parts[key] = map[int][]byte{}
-		}
-		f.parts[key][n] = b
-		f.note("part %d, %d bytes", n, len(b))
-		answer(w, 200, map[string]int{"part": n, "size": len(b)})
-	case r.Method == "POST" && strings.HasPrefix(p, "uploads/"):
-		var fin struct {
-			Parts            int
-			SHA256, Filename string
-			Meta             map[string]any
-		}
-		if err := json.NewDecoder(r.Body).Decode(&fin); err != nil {
-			say(400, "invalid", "the body is not valid")
-			return
-		}
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		if _, done := f.writes[key]; !done {
-			h := sha256.New()
-			for n := range fin.Parts {
-				h.Write(f.parts[key][n])
-			}
-			if hex.EncodeToString(h.Sum(nil)) != fin.SHA256 {
-				delete(f.parts, key)
-				say(400, "invalid", "the parts do not make the file that was promised; send them again")
-				return
-			}
-		}
-		delete(f.parts, key)
-		f.store(w, key, fin.SHA256, fin.Filename, fin.Meta)
-	case r.Method == "POST" && p == "attachments":
-		if err := r.ParseMultipartForm(32 << 20); err != nil {
-			say(400, "invalid", err.Error())
-			return
-		}
-		file, head, err := r.FormFile("file")
-		var meta map[string]any
-		if err != nil || json.Unmarshal([]byte(r.FormValue("meta")), &meta) != nil {
-			say(400, "invalid", `there is no "file" or "meta"`)
-			return
-		}
-		h := sha256.New()
-		_, _ = io.Copy(h, file)
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		f.store(w, r.Header.Get("Idempotency-Key"), hex.EncodeToString(h.Sum(nil)), head.Filename, meta)
-	default:
-		say(404, "not_found", "there is no "+r.Method+" "+r.URL.Path)
-	}
-}
-
-func (f *fakes) store(w http.ResponseWriter, key, sum, filename string, meta map[string]any) {
-	raw, _ := json.Marshal(meta)
-	hash := sum + string(raw)
-	if had, ok := f.writes[key]; ok {
-		if had.hash != hash {
-			answer(w, 409, map[string]any{"kind": "conflict", "message": "this was already saved, before what you changed since", "conflicts": []any{map[string]any{"code": "already_saved", "entity": had.e}}})
-			return
-		}
-		f.note("%s again: nothing new", filename)
-		answer(w, 201, map[string]any{"entities": []entity{had.e}})
-		return
-	}
-	site := ""
-	if on, _ := meta["attached_to"].([]any); len(on) == 1 {
-		site, _ = on[0].(string)
-	}
-	for _, e := range f.entities {
-		if e.ID == site {
-			site = e.Site
-		}
-	}
-	prefix, n := map[string]string{"capture": "CP", "photo": "PH"}[meta["type"].(string)], 1
-	for _, e := range f.entities {
-		if strings.HasPrefix(e.Code, prefix) {
-			n++
-		}
-	}
-	e := entity{ID: meta["type"].(string) + "_" + secret("")[:12], Code: fmt.Sprintf("%s-%d", prefix, n), Type: meta["type"].(string), Name: meta["name"].(string), Site: site,
-		Attrs: map[string]any{"filename": filename, "sha256": sum, "attached_to": meta["attached_to"], "caption": meta["caption"]}}
-	if t, ok := meta["tags"].([]any); ok {
-		for _, x := range t {
-			e.Tags = append(e.Tags, x.(string))
-		}
-	}
-	f.entities, f.writes[key] = append(f.entities, e), write{hash, e}
-	f.note("kept %s as %s", filename, e.Code)
-	answer(w, 201, map[string]any{"entities": []entity{e}})
-}
-
 // --- the controls ---
 
 func (f *fakes) control(w http.ResponseWriter, r *http.Request) {
@@ -616,13 +422,17 @@ func (f *fakes) control(w http.ResponseWriter, r *http.Request) {
 			case "old":
 				f.old = n == 1
 			case "sites":
-				f.sites = int(min(max(n, 1), 2))
+				f.sites = int(min(max(n, 0), 2))
 			case "move", "delete":
 				for i := range f.entities {
-					if e := &f.entities[i]; e.Code == v[0] && k == "move" {
-						e.Site = "site_b"
-					} else if e.Code == v[0] {
-						e.Gone = time.Now().UTC().Format(time.RFC3339)
+					if e := &f.entities[i]; e.Code == v[0] {
+						at := time.Now().UTC()
+						e.Rev, e.Updated = e.Rev+1, at
+						if k == "move" {
+							e.Site = "site_b"
+						} else {
+							e.Gone = &at
+						}
 					}
 				}
 			case "good", "unread", "part", "cut", "older", "olderpart", "fail", "odd":
@@ -644,7 +454,13 @@ func (f *fakes) control(w http.ResponseWriter, r *http.Request) {
 	for _, p := range f.parts {
 		waiting += len(p)
 	}
-	answer(w, 200, map[string]any{"registrations": len(f.regs), "rotations": rot, "grants": uses, "parts_waiting": waiting, "entities": append([]entity{}, f.entities...), "log": append([]string{}, f.log...)})
+	unused := []string{}
+	for _, op := range f.api.ops {
+		if !f.used[op.OperationID] {
+			unused = append(unused, op.OperationID)
+		}
+	}
+	answer(w, 200, map[string]any{"faults": append([]string{}, f.faults...), "unused": unused, "registrations": len(f.regs), "rotations": rot, "grants": uses, "parts_waiting": waiting, "entities": append([]entity{}, f.entities...), "log": append([]string{}, f.log...)})
 }
 
 // certificate makes a CA and a certificate of its own, with the keys in memory only; what it returns in DER is the CA to trust.
