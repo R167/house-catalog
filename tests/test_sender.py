@@ -6,6 +6,8 @@ from datetime import timedelta
 from itertools import pairwise
 import time
 
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, issue_registry as ir
@@ -16,7 +18,7 @@ from pytest_homeassistant_custom_component.components.diagnostics import (
     get_diagnostics_for_config_entry,
 )
 
-from custom_components.house_catalog import sender
+from custom_components.house_catalog import api, sender
 from custom_components.house_catalog.const import DOMAIN
 from custom_components.house_catalog.sender import _is_news
 
@@ -24,6 +26,17 @@ from .conftest import House
 from .receiver import Receiver
 
 LOCK = "lock.front_door"
+
+
+@pytest.fixture(autouse=True, params=["connection", "calls"])
+def way(request: pytest.FixtureRequest, receiver: Receiver) -> str:
+    """Have each test twice: with a connection, and with a catalog that has none."""
+    receiver.old = request.param == "calls"
+    return request.param
+
+
+only_connection = pytest.mark.parametrize("way", ["connection"], indirect=True)
+only_calls = pytest.mark.parametrize("way", ["calls"], indirect=True)
 
 
 async def until(what: Callable[[], object], seconds: float = 8) -> None:
@@ -111,18 +124,10 @@ async def test_changed_back_meanwhile(
     lamps: Callable[[str], None],
     entry: MockConfigEntry,
     receiver: Receiver,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """What changes back while a message is on its way is sent after it."""
     await start(hass, entry, receiver)
-    send = sender.call
-
-    async def slow(hass: HomeAssistant, *message: object) -> dict:
-        monkeypatch.setattr(sender, "call", send)
-        lamps("off")
-        return await send(hass, *message)
-
-    monkeypatch.setattr(sender, "call", slow)
+    receiver.meanwhile = lambda: lamps("off")
     lamps("on")
     await until(lambda: receiver.value(LAMPS[0])["yes"])
     await until(lambda: not receiver.value(LAMPS[0])["yes"], 5)
@@ -167,6 +172,7 @@ async def test_measured(
     assert len(receiver.reports[-1]["values"]["values"]) == 2
 
 
+@only_calls
 async def test_sign_of_life(
     hass: HomeAssistant,
     entry: MockConfigEntry,
@@ -258,6 +264,7 @@ async def test_other_copy(
     assert not ir.async_get(hass).async_get_issue(DOMAIN, "other_copy")
 
 
+@only_calls
 async def test_paused(
     hass: HomeAssistant, entry: MockConfigEntry, receiver: Receiver
 ) -> None:
@@ -316,8 +323,12 @@ async def test_registry(
     await until(lambda: receiver.value("binary_sensor.window"))
     ar.async_get(hass).async_update("kitchen", icon="mdi:stove")
     count = len(receiver.reports)
-    await until(lambda: len(receiver.reports) > count)
-    assert "devices" not in receiver.reports[-1]
+    await until(lambda: not entry.runtime_data._registry_changed)
+    if receiver.old:
+        await until(lambda: len(receiver.reports) > count)
+        assert "devices" not in receiver.reports[-1]
+    else:
+        assert len(receiver.reports) == count
     # It leaves the shared rooms: the list is shorter, and all values are sent.
     entity = house.device("Window", "Bedroom")
     await until(lambda: receiver.value("binary_sensor.window") is None)
@@ -361,6 +372,7 @@ async def test_remove_while_down(
     assert not hass.config_entries.async_entries(DOMAIN)
 
 
+@only_calls
 async def test_no_redirect(
     hass: HomeAssistant,
     entry: MockConfigEntry,
@@ -376,6 +388,189 @@ async def test_no_redirect(
     assert "HTTP status" in entry.runtime_data.last_error
 
 
+def tick(entry: MockConfigEntry) -> None:
+    """Let the minute pass."""
+    entry.runtime_data._due = 0.0
+    entry.runtime_data._wake.set()
+
+
+@only_connection
+async def test_quiet(
+    hass: HomeAssistant, entry: MockConfigEntry, receiver: Receiver
+) -> None:
+    """With nothing to say it sends nothing. A temperature goes with the minute."""
+    await start(hass, entry, receiver)
+    it = entry.runtime_data
+    for full in (it._next_full, 0.0):  # the hourly list is for calls only
+        it._next_full = full
+        before = it._last
+        tick(entry)
+        await until(lambda before=before: it._last > before)
+    assert len(receiver.reports) == 2
+    hass.states.async_set(
+        "sensor.hall_temperature", "70", {"unit_of_measurement": "°F"}
+    )
+    await hass.async_block_till_done()
+    tick(entry)
+    await until(lambda: receiver.value("sensor.hall_temperature")["number"] == 70)
+    assert len(receiver.reports) == 3
+    assert len(receiver.opened) == 1
+
+
+@only_connection
+async def test_changed_there(
+    hass: HomeAssistant, entry: MockConfigEntry, receiver: Receiver
+) -> None:
+    """What somebody connects in the catalog is sent then."""
+    receiver.records = set()
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await until(lambda: len(receiver.reports) == 2)
+    receiver.records = None
+    await receiver.changed()
+    await until(lambda: receiver.value(LOCK))
+    assert receiver.reports[-1]["values"]["full"] is True
+    # What it does not know it leaves alone.
+    before = len(receiver.reports)
+    await receiver.socket.send_str('{"command": {"id": "entity_id:lock.front_door"}}')
+    await receiver.socket.send_str('["x"]')
+    hass.states.async_set(LOCK, "unlocked")
+    await until(lambda: receiver.value(LOCK)["yes"] is False)
+    assert len(receiver.reports) == before + 1
+    assert len(receiver.opened) == 1
+
+
+@only_connection
+async def test_paused_there(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    receiver: Receiver,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Paused, it connects again and waits, and sends all when that is over."""
+    monkeypatch.setattr(sender, "RETURN", 0)
+    await start(hass, entry, receiver)
+    receiver.paused = True
+    await receiver.close("paused")
+    await until(lambda: len(receiver.reports) == 3)
+    assert not {"devices", "values"} & receiver.reports[-1].keys()
+    hass.states.async_set(LOCK, "unlocked")
+    before = entry.runtime_data._last
+    tick(entry)
+    await until(lambda: entry.runtime_data._last > before)
+    assert len(receiver.reports) == 3
+    receiver.paused = False
+    await receiver.changed()
+    await until(lambda: receiver.value(LOCK)["yes"] is False)
+    assert receiver.reports[3]["devices"]
+    assert len(receiver.opened) == 2
+
+
+@only_connection
+async def test_restart(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    receiver: Receiver,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After a restart of the catalog it is back at once, with everything."""
+    monkeypatch.setattr(sender, "RETURN", 0)
+    await start(hass, entry, receiver)
+    await receiver.close("restart")
+    hass.states.async_set(LOCK, "unlocked")
+    await until(lambda: receiver.value(LOCK)["yes"] is False)
+    assert receiver.reports[2]["devices"]
+    assert entry.runtime_data._failures == entry.runtime_data._short == 0
+
+
+@only_connection
+async def test_revoked_there(
+    hass: HomeAssistant, entry: MockConfigEntry, receiver: Receiver
+) -> None:
+    """A key that ends is found out at once, and a new one is left alone."""
+    await start(hass, entry, receiver)
+    it, new = entry.runtime_data, {**entry.data, "key": "hcsk_" + "b" * 43}
+    hass.config_entries.async_update_entry(entry, data=new)
+    await receiver.close("unauthenticated")
+    await until(lambda: it.last_error)
+    assert entry.data == new
+    receiver.key = new["key"]
+    await hass.config_entries.async_reload(entry.entry_id)
+    await until(lambda: receiver.socket and receiver.reports[-1]["number"] == 2)
+    await receiver.close("unauthenticated")
+    await until(lambda: entry.state is ConfigEntryState.SETUP_ERROR)
+    assert "key" not in entry.data
+
+
+@only_connection
+async def test_breaks_again_and_again(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    receiver: Receiver,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Where no connection holds, reports go by themselves, and it tries again later."""
+    await start(hass, entry, receiver)
+    for number in range(1, 4):
+        await until(
+            lambda: receiver.socket and receiver.reports[-1].get("values"),
+        )
+        await receiver.close("unavailable")
+        await until(lambda n=number: len(receiver.reports) == n + 2)
+    assert len(receiver.opened) == 3
+    assert receiver.socket is None
+    assert entry.runtime_data.no_connection
+    hass.states.async_set(LOCK, "unlocked")
+    await until(lambda: receiver.value(LOCK)["yes"] is False)
+    entry.runtime_data._next_open = 0.0
+    tick(entry)
+    await until(lambda: len(receiver.opened) == 4)
+    await until(lambda: len(receiver.reports) == 7)
+    assert receiver.reports[-1]["devices"]
+    assert entry.runtime_data.no_connection is None
+
+
+@only_calls
+async def test_newer_catalog(
+    hass: HomeAssistant, entry: MockConfigEntry, receiver: Receiver
+) -> None:
+    """A catalog that learns to hold connections gets one, in its time."""
+    await start(hass, entry, receiver)
+    receiver.old = False
+    tick(entry)
+    await until(lambda: len(receiver.reports) == 3)
+    assert not receiver.opened
+    entry.runtime_data._next_open = 0.0
+    tick(entry)
+    await until(lambda: receiver.opened)
+    await until(lambda: len(receiver.reports) == 4)
+    assert receiver.reports[-1]["devices"]
+
+
+@only_connection
+async def test_connection_no_redirect(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    receiver: Receiver,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A redirect is an error for a connection too."""
+    away = []
+
+    async def moved(request: web.Request) -> web.Response:
+        away.append(request.path)
+        raise web.HTTPFound("/elsewhere")
+
+    app = web.Application()
+    app.router.add_get("/{path:.*}", moved)
+    async with TestServer(app) as server:
+        monkeypatch.setattr(api, "ADDRESS", str(server.make_url("")).rstrip("/"))
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await until(lambda: entry.runtime_data.no_connection)
+        assert "302" in entry.runtime_data.no_connection
+        assert set(away) == {"/house.ingest.v1.IngestService/Connect"}
+        await hass.config_entries.async_unload(entry.entry_id)
+
+
 async def test_diagnostics(
     hass: HomeAssistant, hass_client, entry: MockConfigEntry, receiver: Receiver
 ) -> None:
@@ -384,10 +579,12 @@ async def test_diagnostics(
     found = await get_diagnostics_for_config_entry(hass, hass_client, entry)
     assert found["devices"] == found["connected"] == 3
     assert found["has_key"] is True
+    assert found["connection_open"] is not receiver.old
     for private in ("hcsk_", "Larkspur", "Front", "front_door"):
         assert private not in str(found)
 
 
+@only_calls
 def test_is_news() -> None:
     """A measurement is confirmed now and then, a state is not."""
     now = dt_util.utcnow()

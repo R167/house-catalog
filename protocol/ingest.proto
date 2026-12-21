@@ -10,6 +10,9 @@ syntax = "proto3";
 //   Connect-Protocol-Version: 1
 //   Authorization: Bearer <source key>
 //
+// Connect is a WebSocket at the path of its method, with a message as JSON in
+// each text frame.
+//
 // Both sides ignore fields they do not know.
 package house.ingest.v1;
 
@@ -34,6 +37,17 @@ service IngestService {
   // much or too often; invalid_argument, the message breaks a rule and nothing
   // of it was kept.
   rpc Report(ReportRequest) returns (ReportResponse);
+
+  // Connect keeps one connection open, and reports go over it as they come up.
+  // It is what a sender uses; Report is for one that cannot. The house opens it,
+  // with its key, as a WebSocket with the subprotocol house.ingest.v1. A source
+  // has one: a newer one closes the older.
+  //
+  // An error closes the connection, with a code of its own for each: 4400
+  // invalid_argument, 4401 unauthenticated, 4403 the source was paused, 4409
+  // aborted, 4429 resource_exhausted, 1011 unavailable. 1012 is a restart of the
+  // catalog.
+  rpc Connect(stream FromHouse) returns (stream ToHouse);
 
   // Disconnect gives up the key, which stops at once. A sender calls it when a
   // person removes it. The source stays in the catalog until a person removes
@@ -118,6 +132,31 @@ message ReportResponse {
   repeated Refused refused = 6;
 }
 
+// FromHouse is a message of the house on a connection.
+message FromHouse {
+  // 2 is kept for the result of a command.
+  reserved 2;
+  // What it is. A reader ignores one that it does not know.
+  oneof message {
+    // A report, as in Report. The next one waits for the answer.
+    ReportRequest report = 1;
+  }
+}
+
+// ToHouse is a message of the catalog on a connection.
+message ToHouse {
+  // 2 is kept for a command.
+  reserved 2;
+  // What it is. A reader ignores one that it does not know.
+  oneof message {
+    // The answer to the report that is open.
+    ReportResponse report = 1;
+    // The same, without a report: something changed in the catalog. The sender
+    // does what it asks for with its next report, which it sends now.
+    ReportResponse changed = 3;
+  }
+}
+
 // DisconnectRequest is empty: the key says which source.
 message DisconnectRequest {}
 
@@ -164,6 +203,8 @@ message Device {
 
 // Part is one function or channel of a device: a relay, a sensor, a port.
 message Part {
+  // 5 is kept for whether the house lets the catalog operate the part.
+  reserved 5;
   // The part's ID, unique in the whole list.
   string id = 1;
   // Its name without the device's, or empty for the main one.

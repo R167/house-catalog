@@ -22,7 +22,7 @@ When you connect, the version of House Catalog and an ID made from the ID of you
 
 | | When | What |
 |---|---|---|
-| Devices | At the start, when they change, and every hour | Name, room, floor, maker, model, serial number, network (MAC) address, and the names and IDs of the entities below |
+| Devices | At the start and when they change | Name, room, floor, maker, model, serial number, network (MAC) address, and the names and IDs of the entities below |
 | Values | When they change, within 5 seconds. Temperature, humidity and power once a minute, if they changed | Only of devices that have a record in the catalog |
 
 Entities that are shared:
@@ -34,6 +34,8 @@ Entities that are shared:
 - temperature, humidity and power
 
 If a device is in a room that you did not choose, but one of its entities is in a room that you did, that entity is sent with the name of the device.
+
+It keeps one connection to the catalog open, so while nothing changes, nothing of the above is sent. After an interruption everything in the table is sent again. If no connection can be kept open, it sends each change by itself, a short sign of life every minute and everything every hour, and tries the connection again after 10 to 20 minutes.
 
 ## What is never sent
 
@@ -52,8 +54,8 @@ Everybody with access to your house in the catalog sees what you share. Locks an
 
 - The connection has a key that can only send, and only for this house. Home Assistant stores it like the passwords of other integrations, in `.storage/core.config_entries` and in your backups.
 - An admin of the house can replace the key or remove this Home Assistant in the catalog. The old key stops at once.
-- Everything goes over HTTPS to `https://house-ingest.ext.r167.dev`, which is set in [`const.py`](custom_components/house_catalog/const.py). It opens no port and takes no commands.
-- Like every custom integration, it runs with full access to your Home Assistant. It is about 1,000 lines and needs no other packages, so you or Claude Code can read all of it before you install it, and the changes before you update.
+- Everything goes over HTTPS to `https://house-ingest.ext.r167.dev`, which is set in [`const.py`](custom_components/house_catalog/const.py). It opens no port and takes no commands: over the open connection the catalog can only answer, and say that something changed there, such as which devices have a record.
+- Like every custom integration, it runs with full access to your Home Assistant. It is about 1,300 lines and needs no other packages, so you or Claude Code can read all of it before you install it, and the changes before you update.
 
 A prompt for Claude Code, in a copy of this repository:
 
@@ -61,7 +63,7 @@ A prompt for Claude Code, in a copy of this repository:
 
 ## When something is wrong
 
-If nothing arrives for a few minutes, Home Assistant shows the last error under Settings, Repairs. **Download diagnostics** in the menu of House Catalog has the last error, when it last sent something, and how many devices are shared. It has no key, no names and no values.
+If nothing arrives for a few minutes, Home Assistant shows the last error under Settings, Repairs. **Download diagnostics** in the menu of House Catalog has the last error, when it last sent something, whether the connection is open or why not, and how many devices are shared. It has no key, no names and no values.
 
 After an outage, at most 5 minutes later, everything is sent again as it is then. What changed during it is not sent later.
 

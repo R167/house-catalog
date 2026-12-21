@@ -21,6 +21,8 @@ async def async_get_config_entry_diagnostics(
         out |= {
             "last_sent": sender.last_sent and sender.last_sent.isoformat(),
             "last_error": sender.last_error,
+            "connection_open": sender.connection.is_open,
+            "no_connection": sender.no_connection,
             "paused": sender.paused,
             "devices": len(sender.shared.devices),
             "entities": len(sender.shared.kinds),

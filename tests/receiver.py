@@ -18,7 +18,7 @@ import sys
 import tempfile
 import time
 
-from aiohttp import web
+from aiohttp import WSMsgType, web
 from google.protobuf import json_format
 import grpc_tools
 from grpc_tools import protoc
@@ -82,8 +82,22 @@ class Refusal(Exception):
 class Receiver:
     """One source of one house."""
 
+    CLOSE = {
+        "restart": 1012,
+        "invalid_argument": 4400,
+        "unauthenticated": 4401,
+        "paused": 4403,
+        "aborted": 4409,
+        "resource_exhausted": 4429,
+        "unavailable": 1011,
+    }
+
     def __init__(self) -> None:
         """Begin with nothing connected."""
+        self.old = False  # it knows no connections, only calls
+        self.socket: web.WebSocketResponse | None = None
+        self.opened: list[float] = []
+        self.meanwhile = None  # called once, before the next answer
         self.codes: dict[str, str] = {}  # code: PKCE challenge, or "" for a typed one
         self.key: str | None = None
         self.source = "main-house-ha"
@@ -116,6 +130,7 @@ class Receiver:
         """Return the server."""
         app = web.Application(client_max_size=4 << 20)
         app.router.add_post(SERVICE + "{method}", self.handle)
+        app.router.add_get(SERVICE + "Connect", self.connect)
         app.router.add_get("/approve", self.approve)
         app.router.add_post("/test/code", self.test_code)
         app.router.add_post("/test/set", self.test_set)
@@ -157,6 +172,56 @@ class Receiver:
                 {"code": code, "message": "As the test wants it"},
                 status=Refusal.STATUS[code],
             )
+
+    async def connect(self, request: web.Request) -> web.StreamResponse:
+        """Hold a connection, as PROTOCOL.md says."""
+        if self.old:
+            raise web.HTTPNotFound
+        if self.down:
+            return web.Response(status=502, text="<html>Bad gateway</html>")
+        if not self.key or request.headers["Authorization"] != f"Bearer {self.key}":
+            return web.json_response({"code": "unauthenticated"}, status=401)
+        socket = web.WebSocketResponse(
+            protocols=("house.ingest.v1",), max_msg_size=2 << 20, timeout=1
+        )
+        await socket.prepare(request)
+        if self.socket:
+            await self.close("aborted")
+        self.socket = socket
+        self.opened.append(time.monotonic())
+        runs = {report["run"] for report in self.reports}
+        async for message in socket:
+            if message.type is not WSMsgType.TEXT:
+                self.wrong.append("not a text frame")
+                break
+            if self.down:
+                request.transport.abort()
+                break
+            said = json.loads(message.data)
+            self.check(said, pb.FromHouse)
+            report = said["report"]
+            if report["run"] in runs:
+                self.wrong.append("a connection does not begin a new run")
+            if report["number"] > 1 and not {"devices", "values"} & report.keys():
+                self.wrong.append("a report on a connection says nothing")
+            code = self.fail or ("" if self.key else "unauthenticated")
+            if code:
+                await self.close(code)
+                break
+            await socket.send_json(self.checked({"report": self.report(report)}))
+        if self.socket is socket:
+            self.socket = None
+        return socket
+
+    async def close(self, code: str) -> None:
+        """End the connection."""
+        socket, self.socket = self.socket, None
+        await socket.close(code=self.CLOSE[code], message=code.encode())
+
+    async def changed(self) -> None:
+        """Say what is connected now, as after somebody changed it."""
+        answer = {"paused": True} if self.paused else self._answer("")
+        await self.socket.send_json(self.checked({"changed": answer}))
 
     def check(self, message: dict, kind: type) -> None:
         """Note what is not in the .proto."""
@@ -208,11 +273,20 @@ class Receiver:
         elif number != self.run[1] + 1:
             self.wrong.append(f"number {number} after {self.run[1]}")
         self.run = (run, number)
+        if self.meanwhile:
+            meanwhile, self.meanwhile = self.meanwhile, None
+            meanwhile()
         if self.paused:
             return self.checked({"paused": True} | self._more(), pb.ReportResponse)
-        out: dict = {}
         if devices := message.get("devices"):
             self._devices(devices)
+        if values := message.get("values"):
+            self._find()
+            self._values(values, message["connectedRevision"])
+        return self._answer(message["connectedRevision"])
+
+    def _find(self) -> list[str]:
+        """Return what has a record."""
         ids = [
             d["id"]
             for d in self.devices
@@ -220,9 +294,12 @@ class Receiver:
         ]
         if ids != self.connected or not self.revision:
             self.connected, self.revision = ids, self.revision + 1
-        if values := message.get("values"):
-            self._values(values, message["connectedRevision"])
-        if message["connectedRevision"] != str(self.revision):
+        return ids
+
+    def _answer(self, revision: str) -> dict:
+        out: dict = {}
+        ids = self._find()
+        if revision != str(self.revision):
             out["connected"] = {"revision": str(self.revision), "ids": ids}
         return self.checked(out | self._more(), pb.ReportResponse)
 
@@ -230,7 +307,7 @@ class Receiver:
         more, self.answer = self.answer, {}
         return more
 
-    def checked(self, answer: dict, kind: type) -> dict:
+    def checked(self, answer: dict, kind: type = pb.ToHouse) -> dict:
         """Return the answer, which has to follow the protocol too."""
         json_format.ParseDict(answer, kind())
         return answer

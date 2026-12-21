@@ -38,6 +38,9 @@ async def receiver(
     # Real time, only shorter.
     monkeypatch.setattr(sender, "FIRST_RETRY", 0.1)
     yield it
+    it.down = True  # the server waits for an open connection
+    if it.socket:
+        await it.close("restart")
     await server.close()
     assert it.wrong == []
 

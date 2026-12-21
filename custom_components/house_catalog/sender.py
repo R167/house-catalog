@@ -1,4 +1,8 @@
-"""Sends to the catalog what changed. It does nothing else, and takes no orders."""
+"""Sends to the catalog what changed. It does nothing else, and takes no orders.
+
+It keeps a connection open and sends nothing over it while nothing changes. Where there
+can be none it sends each Report as a request of its own, and one each minute.
+"""
 
 import asyncio
 from datetime import datetime, timedelta
@@ -20,7 +24,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import dt as dt_util
 
-from .api import CatalogError, call
+from .api import CatalogError, Connection, call
 from .const import CONF_KEY, CONF_ROOMS, DOMAIN
 from .shared import MEASURED, Shared, shared, timestamp, value
 
@@ -36,6 +40,15 @@ GATHER, APART = 1, 3
 QUIET = 180
 # A measurement that stays the same is sent again when it is this much newer.
 CONFIRM = timedelta(minutes=30)
+# Seconds to wait at most after the catalog closed the connection for its own reasons,
+# such as a restart. Random, as all houses connect again then.
+RETURN = 3
+# A connection that ends sooner than this is a short one. After so many in a row, or
+# when none can be opened, reports go by themselves, and a connection is tried again
+# after this long.
+STEADY = 300
+SHORT_ONES = 3
+WITHOUT = (600, 1200)
 MAX_DEVICES, MAX_PLACES, MAX_VALUES = 2000, 500, 5000
 
 type HouseCatalogEntry = ConfigEntry[Sender]
@@ -54,6 +67,11 @@ class Sender:
         self.last_error: str | None = None
         self.shared = Shared()
         self.connected: set[str] = set()
+        self.connection = Connection(hass, self._on_answer, self._on_ended)
+        self.no_connection: str | None = None  # why there is none
+        self._opened = self._next_open = 0.0
+        self._short = 0
+        self._key = ""
         # What the catalog has: the list that it named, and each entity's value.
         self._revision = ""
         self._sent: dict[str, dict[str, Any]] = {}
@@ -61,6 +79,7 @@ class Sender:
         # When the next Report is due. While _waiting, after an error, nothing
         # moves that forward.
         self._interval = 60
+        self._next_full = 0.0
         self._due = self._last = 0.0
         self._wake = asyncio.Event()
         self._waiting = False
@@ -105,6 +124,15 @@ class Sender:
         if _is_news(self._sent.get(entity_id), now):
             self._soon(max(GATHER, self._last + APART - monotonic()))
 
+    @callback
+    def _on_answer(self, answer: dict[str, Any]) -> None:
+        """Take what the catalog says without being asked."""
+        self._answered(answer)
+
+    @callback
+    def _on_ended(self) -> None:
+        self._wake.set()
+
     def _soon(self, seconds: float) -> None:
         if not self._waiting and not self.paused:
             self._due = min(self._due, monotonic() + seconds)
@@ -131,46 +159,90 @@ class Sender:
         return [i for i, ids in self.shared.ids.items() if ids & self.connected]
 
     async def _send(self) -> None:
-        next_full = 0.0
-        while True:
-            while (left := self._due - monotonic()) > 0:
-                self._wake.clear()
+        try:
+            while True:
+                await self._until_due()
                 try:
-                    async with asyncio.timeout(left):
-                        await self._wake.wait()
-                except TimeoutError:
-                    break
-            self._last = monotonic()
-            if self._last >= next_full:
-                self._all_devices = self._all_values = True
-                next_full = self._last + HOUR
-            # Before sending, so that what changes meanwhile can move it forward.
-            self._due = self._last + self._interval
-            self._waiting = False
+                    if self.connection.error:
+                        raise self.connection.error
+                    await self._report()
+                except CatalogError as err:
+                    again = self._failed(err)
+                    # An error ends the connection too, whichever side it is from.
+                    await self.connection.close()
+                    if not again:
+                        return
+                except Exception:
+                    _LOGGER.exception("Could not put together what to send")
+                    await self.connection.close()
+                    self._failed(
+                        CatalogError("internal", "See the log of Home Assistant")
+                    )
+        finally:
+            await self.connection.close()
+
+    async def _until_due(self) -> None:
+        """Wait for the next Report, or for the end of the connection."""
+        while (left := self._due - monotonic()) > 0:
+            self._wake.clear()
+            if self.connection.error and not self._waiting:
+                return
             try:
-                await self._report()
-            except CatalogError as err:
-                if not self._failed(err):
-                    return
-            except Exception:
-                _LOGGER.exception("Could not put together what to send")
-                self._failed(CatalogError("internal", "See the log of Home Assistant"))
+                async with asyncio.timeout(left):
+                    await self._wake.wait()
+            except TimeoutError:
+                return
+
+    async def _connect(self) -> None:
+        """Open a connection, if there is none and it is time to try."""
+        if self.connection.is_open or monotonic() < self._next_open:
+            return
+        try:
+            await self.connection.open(self._key)
+        except CatalogError as err:
+            # An older catalog, or something on the way that lets none through. What
+            # else it may be, the Report says that now goes by itself.
+            _LOGGER.debug("No connection: %s", err)
+            self.no_connection = str(err)
+            self._next_open = monotonic() + random.uniform(*WITHOUT)
+            return
+        self.no_connection = None
+        self._opened = monotonic()
+        self._new_run()
 
     async def _report(self) -> None:
-        """Send one Report, and do what the answer says."""
-        self._number += 1
+        """Send one Report, if there is anything to say, and do what the answer says."""
+        self._key = self.entry.data[CONF_KEY]
+        await self._connect()
+        self._last = monotonic()
+        # Before sending, so that what changes meanwhile can move it forward.
+        self._due = self._last + self._interval
+        self._waiting = False
+        if not self.connection.is_open and self._last >= self._next_full:
+            self._all_devices = self._all_values = True
         body: dict[str, Any] = {
             "run": self._run,
-            "number": self._number,
+            "number": self._number + 1,
             "sentAt": timestamp(dt_util.utcnow()),
             "connectedRevision": self._revision,
         }
         if not self.paused:
+            if self._all_devices and self._all_values:
+                self._next_full = self._last + HOUR
             self._add_devices(body)
             # Before it is there, so that what changes back meanwhile is news. After
             # an error all values are sent anyway.
             self._sent = self._add_values(body)
-        answer = await call(self.hass, "Report", body, self.entry.data[CONF_KEY])
+            # The catalog may ask for them again before it has answered.
+            self._all_devices = self._all_values = False
+        if self.connection.is_open:
+            if self._number and "devices" not in body and "values" not in body:
+                return  # its pings say that the house is there
+            self._number += 1
+            answer = await self.connection.report(body)
+        else:
+            self._number += 1
+            answer = await call(self.hass, "Report", body, self._key)
         self._answered(answer)
 
     def _add_devices(self, body: dict[str, Any]) -> None:
@@ -217,8 +289,8 @@ class Sender:
                 refused.get("reason"),
             )
         self._interval = min(max(answer.get("intervalSeconds") or 60, 10), HOUR)
-        self._all_devices = answer.get("sendDevices", False)
-        self._all_values = answer.get("sendValues", False)
+        self._all_devices |= answer.get("sendDevices", False)
+        self._all_values |= answer.get("sendValues", False)
         if connected := answer.get("connected"):
             self._revision = connected.get("revision", "")
             self.connected = set(connected.get("ids", []))
@@ -233,8 +305,17 @@ class Sender:
     def _failed(self, err: CatalogError) -> bool:
         """Say what is wrong, and return whether to try again."""
         _LOGGER.debug("Report failed: %s", err)
+        if err.code in ("restart", "paused"):
+            # Nothing is wrong. While paused, the next one waits for the end of that.
+            self.paused = err.code == "paused"
+            self._new_run()
+            self._due = monotonic() + random.uniform(0, RETURN)
+            self._waiting = True
+            return True
         self.last_error = str(err)
         if err.code == "unauthenticated":
+            if self.entry.data.get(CONF_KEY) != self._key:
+                return False  # connected again already, and about to be reloaded
             # Without a key, setting up the entry asks a person to connect again.
             data = {k: v for k, v in self.entry.data.items() if k != CONF_KEY}
             self.hass.config_entries.async_update_entry(self.entry, data=data)
@@ -245,18 +326,36 @@ class Sender:
             return False
         self._new_run()
         self._failures += 1
+        if err is self.connection.error:
+            self._broke()
+        else:
+            # It may be that nothing can be reached, and not only no connection.
+            self._next_open = 0.0
         self._failing_since = self._failing_since or monotonic()
         if err.code in ("too_large", "unimplemented"):
             self._tell("not_sending", err.code)
         elif monotonic() - self._failing_since >= QUIET:
             self._tell("not_sending", "not_sending", error=err.message)
-        longest = min(LAST_RETRY, FIRST_RETRY * 2 ** min(self._failures - 1, 10))
+        longest = min(
+            LAST_RETRY, FIRST_RETRY * 2 ** min(max(self._failures, self._short) - 1, 10)
+        )
         wait = random.uniform(longest / 2, longest)
         if err.code == "unimplemented":
             wait = HOUR
         self._due = monotonic() + min(max(wait, err.retry_after), HOUR)
         self._waiting = True
         return True
+
+    def _broke(self) -> None:
+        """Count how often a connection ended soon after it was opened."""
+        if monotonic() - self._opened >= STEADY:
+            self._short = 1
+            return
+        self._short += 1
+        if self._short >= SHORT_ONES:
+            self._short = SHORT_ONES - 1  # the next one gets one try
+            self.no_connection = str(self.connection.error)
+            self._next_open = monotonic() + random.uniform(*WITHOUT)
 
     def _tell(self, issue: str, text: str, **placeholders: str) -> None:
         """Show an issue under Settings, Repairs."""
