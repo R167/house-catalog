@@ -58,8 +58,9 @@ RETURN = 3
 STEADY = 300
 SHORT_ONES = 3
 WITHOUT = (600, 1200)
-# Seconds that the result of a command waits at most for the Report before it.
-STATE_FIRST = 10
+# Seconds that the result of a command waits at most for the Report before it. The
+# catalog waits 10 for both, and the device can take 5 of them.
+STATE_FIRST = 4
 MAX_DEVICES, MAX_PLACES, MAX_VALUES = 2000, 500, 5000
 
 type HouseCatalogEntry = ConfigEntry[Sender]

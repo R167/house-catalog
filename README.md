@@ -26,7 +26,7 @@ When you connect, the version of House Catalog and an ID made from the ID of you
 |---|---|---|
 | Devices | At the start and when they change | Name, room, floor, maker, model, serial number, network (MAC) address, and the names and IDs of the entities below |
 | What you allow | With the devices | Which lights and switches the catalog can turn on and off, and whether AI assistants can |
-| Results | After each command from the catalog | Whether it worked. If not, why, which can be the error message of Home Assistant |
+| Results | After each command from the catalog | Whether it worked, and if not, why. The error message of Home Assistant stays in its log |
 | Values | When they change, within 5 seconds. Temperature, humidity and power once a minute, if they changed | Only of devices that have a record in the catalog |
 
 Entities that are shared:
@@ -111,7 +111,7 @@ To stop for good:
 
 ## Development
 
-[`protocol/ingest.proto`](protocol/ingest.proto) describes every message, and [`protocol/returns.json`](protocol/returns.json) the addresses to which the catalog sends the browser back without having saved them. Both are copies of the catalog's.
+[`protocol/ingest.proto`](protocol/ingest.proto) describes every message, and [`protocol/returns.json`](protocol/returns.json) the addresses to which the catalog sends the browser back without having saved them. [`protocol/commands.json`](protocol/commands.json) has signed commands with invented devices, and what has to become of each. All three are copies of the catalog's.
 
 ```sh
 python3.14 -m venv .venv

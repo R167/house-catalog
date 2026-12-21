@@ -99,14 +99,15 @@ def check(
         said = json.loads(data)
         command = Command(
             id=_text(said["id"]),
-            part=_text(said["part"]),
+            part=_text(said.get("part", "")),
             by=_text(said.get("by", "")),
-            agent=said.get("agent", False) is not False,
+            agent=bool(said.get("agent")),
             on=said["on"] if isinstance(said.get("on"), bool) else None,
         )
-        expires = datetime.fromisoformat(said["expiresAt"])
-        left = expires - now
         is_for = said["sourceId"], said["run"]
+        # Without a time it is long past, as the protocol has it.
+        expires = said.get("expiresAt")
+        left = datetime.fromisoformat(expires) - now if expires else -LONGEST
     except (KeyError, TypeError, ValueError, RecursionError) as err:
         raise Refusal(REFUSED, "Not a command") from err
     if is_for[0] != source:
@@ -130,13 +131,13 @@ def _text(value: Any) -> str:
 
 def allowed(command: Command, shared: Shared, assistants: bool) -> str:
     """Return the entity to switch, if the house lets the catalog do that."""
+    if command.on is None:
+        raise Refusal(NOT_ALLOWED, "This version can only turn on and off")
     kind, _, entity_id = command.part.partition(":")
     if kind != "entity_id" or entity_id not in shared.operable:
         raise Refusal(NOT_ALLOWED, "The house does not allow this device")
     if command.agent and not assistants:
         raise Refusal(NOT_ALLOWED, "The house does not allow AI assistants")
-    if command.on is None:
-        raise Refusal(NOT_ALLOWED, "This version can only turn on and off")
     return entity_id
 
 
@@ -187,7 +188,8 @@ async def perform(
                 (switching, showing), return_when=asyncio.FIRST_COMPLETED
             )
             if switching.done() and (err := switching.exception()):
-                return FAILED, str(err) or type(err).__name__
+                # Its text can have names and addresses of the house, so it stays here.
+                return FAILED, f"{type(err).__name__}, see the log of Home Assistant"
             if shown()[0] == NO_CHANGE:
                 await showing
             return shown()

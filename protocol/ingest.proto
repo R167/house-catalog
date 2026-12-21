@@ -153,83 +153,84 @@ message ToHouse {
   oneof message {
     // The answer to the report that is open.
     ReportResponse report = 1;
-    // A command for the house.
+    // Turn something on or off. It may come at any time after the answer to the
+    // first report, also while a report is open.
     SignedCommand command = 2;
-    // The same, without a report: something changed in the catalog. The sender
-    // does what it asks for with its next report, which it sends now.
+    // The same as report, without a report: something changed in the catalog. The
+    // sender does what it asks for with its next report, which it sends now.
     ReportResponse changed = 3;
   }
 }
 
-// SignedCommand is passed on by the receiver as the web app made it.
+// SignedCommand is a command as the catalog's web application signed it. What
+// carries it can not change it.
 message SignedCommand {
-  // A Command in proto3 JSON. The signature is checked over these bytes,
-  // before they are read.
+  // A Command as proto3 JSON. The signature is checked over these bytes, before
+  // anything in them counts.
   bytes command = 1;
-  // Ed25519, over "house.ingest.v1.Command", a zero byte, and `command`.
+  // Ed25519 (RFC 8032), 64 bytes, over the text "house.ingest.v1.Command", a zero
+  // byte, and `command`.
   bytes signature = 2;
-  // Which of the integration's public keys to check with.
+  // Which of the public keys that the sender has to check with.
   string key_id = 3;
 }
 
 // Command asks for one thing, once.
 message Command {
-  // A random ID. A second command with it is not run.
+  // A random ID, as ReportRequest.run. A second command with it is not run.
   string id = 1;
   // The source that it is for, from ExchangeResponse.source_id.
   string source_id = 2;
   // The run of the connection that it is for.
   string run = 3;
-  // Not begun after this, by the house's clock. One that is more than a
-  // minute away is refused.
+  // It is not begun after this, by the house's clock. One that is more than a
+  // minute away is refused too. The catalog gives it 10 seconds.
   google.protobuf.Timestamp expires_at = 4;
-  // The part, such as "entity_id:light.hall".
+  // The ID of a part, or of a device, that the house said is operable.
   string part = 5;
-  // Who asked, for the house's own record.
+  // Who asked, for the house's own record: a person's name, or their address. At
+  // most 100 characters.
   string by = 6;
   // An AI assistant asked, for the person in `by`.
   bool agent = 7;
+  // What to do. A sender refuses a command without one that it knows.
   oneof action {
-    // Turn on, or off.
+    // Turn it on, or off.
     bool on = 8;
   }
 }
 
-// CommandResult follows the Report that has the new state.
+// CommandResult says what became of a command.
 message CommandResult {
   // The command's ID.
   string id = 1;
+  // What became of it.
   Outcome outcome = 2;
-  // For a log: why it failed. At most 200 characters.
+  // Why it failed, for a log. At most 200 characters, and nothing else of the
+  // house.
   string detail = 3;
 }
 
+// Outcome is what became of a command.
 enum Outcome {
+  // Not said, or newer than the reader.
   OUTCOME_UNSPECIFIED = 0;
   // The device shows what was asked for.
   OUTCOME_DONE = 1;
-  // Home Assistant sent it, and the device doesn't report its state.
+  // It was sent to the device, which does not report its state.
   OUTCOME_SENT = 2;
-  // Home Assistant sent it, and the state did not follow within 5 seconds.
+  // It was sent to the device, whose state did not follow within 5 seconds.
   OUTCOME_NO_CHANGE = 3;
-  // The device can't be reached. Nothing was sent to it.
+  // The device can not be reached. Nothing was sent to it.
   OUTCOME_UNAVAILABLE = 4;
-  // The house doesn't allow this device, this action or assistants.
+  // The house does not allow this device, this action, or assistants.
   OUTCOME_NOT_ALLOWED = 5;
-  // Too late, or the house's clock is wrong.
+  // It came too late, or a clock is wrong.
   OUTCOME_EXPIRED = 6;
-  // Wrong signature, source or run, or an ID that was used.
+  // Its signature, source or run is wrong, or its ID was there before.
   OUTCOME_REFUSED = 7;
-  // Home Assistant reported an error.
+  // The device or the sending system answered with an error.
   OUTCOME_FAILED = 8;
-}
-
-// Operable is what the house allows with a part.
-message Operable {
-  // It can be turned on and off.
-  bool on_off = 1;
-  // AI assistants may do so too.
-  bool agents = 2;
 }
 
 // DisconnectRequest is empty: the key says which source.
@@ -274,7 +275,8 @@ message Device {
   repeated Part parts = 9;
   // An ID that stays when `id` changes, or empty.
   string stable_id = 10;
-  // As in Part, for a device that is its own only part.
+  // What the house allows with the device itself, where it is no part that does
+  // something, such as "entity_id:light.hall" without parts. Missing: nothing.
   Operable operable = 11;
 }
 
@@ -290,6 +292,15 @@ message Part {
   string place = 4;
   // What the house allows with it. Missing: nothing.
   Operable operable = 5;
+}
+
+// Operable is what the house allows with a part, or with a device itself. It says
+// what the catalog may offer. What is done, the house decides with each command.
+message Operable {
+  // It can be turned on and off.
+  bool on_off = 1;
+  // AI assistants may do so too.
+  bool agents = 2;
 }
 
 // Place is a room or a floor.

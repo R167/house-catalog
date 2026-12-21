@@ -3,11 +3,14 @@
 import asyncio
 import base64
 from collections.abc import Callable
-from datetime import timedelta
+from dataclasses import asdict
+from datetime import datetime, timedelta
 import json
+from pathlib import Path
 import secrets
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from google.protobuf import json_format
 from homeassistant.components.logbook.const import EVENT_LOGBOOK_ENTRY
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
@@ -22,11 +25,51 @@ from custom_components.house_catalog import const, control, sender
 from custom_components.house_catalog.shared import shared, timestamp
 
 from .conftest import House
-from .receiver import Receiver
+from .receiver import Receiver, pb
 from .test_sender import until
 
 LAMP, OTHER, PLUG = "light.hall_lamp", "light.sink_lamp", "switch.kettle"
 LOCK = "lock.front_door"
+
+
+EXAMPLES = json.loads(
+    (Path(__file__).parent.parent / "protocol/commands.json").read_text()
+)
+
+
+@pytest.mark.parametrize("example", EXAMPLES["examples"], ids=lambda e: e["name"])
+def test_example(
+    hass: HomeAssistant, house: House, monkeypatch: pytest.MonkeyPatch, example: dict
+) -> None:
+    """The catalog's own signed examples end as it expects."""
+    for name, key in EXAMPLES["keys"].items():
+        monkeypatch.setitem(const.COMMAND_KEYS, name, key)
+    for entity_id in ("light.hall", "light.not_allowed", "light.other", "switch.fan"):
+        house.entity(entity_id, "off", house.device(entity_id, "Hall"))
+    json_format.ParseDict(example["message"], pb.ToHouse())
+    allows = EXAMPLES["allowed"]
+    control_list = [
+        part.removeprefix("entity_id:") for part, it in allows.items() if "onOff" in it
+    ]
+    assert LOCK in control_list
+    signed = example["message"]["command"]
+    assert control.unchecked_id(signed)
+    try:
+        command = control.check(
+            signed,
+            EXAMPLES["sourceId"],
+            EXAMPLES["run"],
+            datetime.fromisoformat(EXAMPLES["now"]),
+            EXAMPLES["before"],
+        )
+        # The house has one setting for all devices, and the examples one for each.
+        assistants = allows.get(command.part, {}).get("agents", False)
+        now = shared(hass, ["hall"], control_list, assistants)
+        control.allowed(command, now, assistants)
+    except control.Refusal as err:
+        assert err.outcome == example.get("outcome")
+    else:
+        assert asdict(command) == example.get("asks")
 
 
 class Catalog:
@@ -219,7 +262,8 @@ async def test_time(lamps: Lamps, catalog: Catalog) -> None:
     """Too late, too far ahead, and no time at all."""
     await _refused(lamps, catalog, "EXPIRED", seconds=-0.1)
     await _refused(lamps, catalog, "EXPIRED", seconds=70)
-    for at in (None, "soon", 5, "2030-05-04T09:00:00"):
+    await _refused(lamps, catalog, "EXPIRED", expiresAt=None)
+    for at in ("soon", 5, "2030-05-04T09:00:00"):
         await _refused(lamps, catalog, "REFUSED", expiresAt=at)
 
 
@@ -328,11 +372,12 @@ def _remove(hass: HomeAssistant) -> Callable[[], object]:
 async def test_error(
     lamps: Lamps, catalog: Catalog, caplog: pytest.LogCaptureFixture
 ) -> None:
-    lamps.error = HomeAssistantError("No route" + "." * 300)
+    """What went wrong is in the log here. Its text can say something of the house."""
+    lamps.error = HomeAssistantError("No route to the hall")
     result = await catalog.send()
     assert result["outcome"] == "OUTCOME_FAILED"
-    assert result["detail"].startswith("No route")
-    assert len(result["detail"]) == 200
+    assert "hall" not in result["detail"]
+    assert "No route to the hall" in caplog.text
 
 
 async def test_slow_device(
