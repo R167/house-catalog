@@ -11,6 +11,7 @@ from aiohttp.test_utils import TestServer
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, issue_registry as ir
+from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -72,6 +73,21 @@ async def test_start(
     assert receiver.value("sensor.hall_temperature")["number"] == 68.5
     assert "Bed" not in str(receiver.reports)
     assert "Shed" not in str(receiver.reports)
+
+
+async def test_version(
+    hass: HomeAssistant, entry: MockConfigEntry, receiver: Receiver
+) -> None:
+    """Each run begins with the version that runs, and says it once."""
+    version = str((await async_get_integration(hass, DOMAIN)).version)
+    await start(hass, entry, receiver)
+    entry.runtime_data._new_run()
+    entry.runtime_data._soon(0)
+    await until(lambda: len(receiver.reports) == 3)
+    hass.states.async_set(LOCK, "unlocked")
+    await until(lambda: len(receiver.reports) == 4)
+    said = [(r["number"], r.get("appVersion")) for r in receiver.reports]
+    assert said == [(1, version), (2, None), (1, version), (2, None)]
 
 
 async def test_only_connected(

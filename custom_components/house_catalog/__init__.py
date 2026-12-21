@@ -6,6 +6,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.start import async_at_started
+from homeassistant.loader import async_get_integration
 
 from .api import CatalogError, call
 from .const import CONF_KEY, DOMAIN
@@ -20,7 +21,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: HouseCatalogEntry) -> bo
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN, translation_key="not_connected"
         )
-    entry.runtime_data = Sender(hass, entry)
+    integration = await async_get_integration(hass, DOMAIN)
+    entry.runtime_data = Sender(hass, entry, str(integration.version))
     entry.async_on_unload(async_at_started(hass, entry.runtime_data.start))
     return True
 

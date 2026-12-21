@@ -57,10 +57,13 @@ type HouseCatalogEntry = ConfigEntry[Sender]
 class Sender:
     """One task that sends a Report when one is due, so never two at once."""
 
-    def __init__(self, hass: HomeAssistant, entry: HouseCatalogEntry) -> None:
+    def __init__(
+        self, hass: HomeAssistant, entry: HouseCatalogEntry, version: str
+    ) -> None:
         """Begin with nothing sent."""
         self.hass = hass
         self.entry = entry
+        self._version = version
         # For diagnostics.
         self.paused = False
         self.last_sent: datetime | None = None
@@ -226,6 +229,8 @@ class Sender:
             "sentAt": timestamp(dt_util.utcnow()),
             "connectedRevision": self._revision,
         }
+        if not self._number:
+            body["appVersion"] = self._version
         if not self.paused:
             if self._all_devices and self._all_values:
                 self._next_full = self._last + HOUR

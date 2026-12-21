@@ -20,7 +20,7 @@ Without the Marketplace, copy `custom_components/house_catalog` into the `custom
 
 ## What is sent
 
-When you connect, the version of House Catalog and an ID made from the ID of your installation, which can't be turned back into it. If you approve in the browser, also the address at which you opened Home Assistant. After that, only from the rooms you chose. "No area" is one of them, and is off at first. A room that you add to Home Assistant later is not shared until you choose it.
+When you connect, the version of House Catalog and an ID made from the ID of your installation, which can't be turned back into it. The version is sent again each time it starts or connects anew, so that the catalog shows the one you have now. If you approve in the browser, also the address at which you opened Home Assistant. After that, only from the rooms you chose. "No area" is one of them, and is off at first. A room that you add to Home Assistant later is not shared until you choose it.
 
 | | When | What |
 |---|---|---|

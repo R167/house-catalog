@@ -112,6 +112,10 @@ message ReportRequest {
   DeviceList devices = 5;
   // Values of connected devices.
   ValueList values = 6;
+  // The sender's version, as in ExchangeRequest: in the first Report of a run,
+  // so that the catalog knows of an update. Missing means that nothing
+  // changed, and one that is no version is ignored.
+  string app_version = 7;
 }
 
 // ReportResponse says what the sender does next.
