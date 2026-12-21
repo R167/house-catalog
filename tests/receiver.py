@@ -312,4 +312,4 @@ class Receiver:
 
 
 if __name__ == "__main__":
-    web.run_app(Receiver().app(), port=int(sys.argv[1]))
+    web.run_app(Receiver().app(), host="127.0.0.1", port=int(sys.argv[1]))

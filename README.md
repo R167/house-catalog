@@ -61,7 +61,7 @@ A prompt for Claude Code, in a copy of this repository:
 
 If nothing arrives for a few minutes, Home Assistant shows the last error under Settings, Repairs. **Download diagnostics** in the menu of House Catalog has the last error, when it last sent something, and how many devices are shared. It has no key, no names and no values.
 
-After an outage everything is sent again as it is then. What changed during it is not sent later.
+After an outage, at most 5 minutes later, everything is sent again as it is then. What changed during it is not sent later.
 
 If the catalog no longer accepts the key, Home Assistant asks you to connect again. Your rooms stay.
 

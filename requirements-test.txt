@@ -1,2 +1,4 @@
 pytest-homeassistant-custom-component==0.13.375
 grpcio-tools
+# Home Assistant 2026.10.4 does not work with a newer one.
+habluetooth==7.1.2
