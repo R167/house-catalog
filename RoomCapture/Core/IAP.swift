@@ -31,6 +31,14 @@ struct IAPConfig: Sendable {
     var testAnchor: Data?
     #endif
 
+    /// The page where the person can let this phone in themselves, from a refusal that says that only their own choice is missing.
+    /// Only one that is on the login page's own address over https is ever shown.
+    func ownerPage(_ reason: String?, _ page: String?) -> URL? {
+        guard reason == "owner_choice", let page, page.utf8.allSatisfy({ $0 > 0x20 && $0 < 0x7F }), let u = URL(string: page, encodingInvalidCharacters: false),
+              u.scheme == "https", u.user == nil, u.password == nil, u.host == issuer.host, u.port == issuer.port else { return nil }
+        return u
+    }
+
     /// The tools on the Mac have no Info.plist; they say themselves where to go.
     private static func built(_ key: String) -> URL {
         (Bundle.main.object(forInfoDictionaryKey: key) as? String).flatMap(URL.init(string:)) ?? URL(string: "https://not-set.invalid")!
@@ -40,7 +48,7 @@ struct IAPConfig: Sendable {
 enum IAPError: Error, Equatable {
     case signedOut                      // never signed in, or signed out here
     case ended                          // the registration was revoked or expired
-    case notAllowed(principal: String)  // signed in, but no grant for the catalog
+    case notAllowed(principal: String, page: URL? = nil)    // signed in, but not let in to the catalog; `page`: where the person can change that themselves
     case unreachable(String)            // try again later
     case refused(String)                // the issuer said no, or something unexpected
     case keychain(OSStatus)
@@ -239,7 +247,7 @@ actor IAPClient {
     // MARK: the issuer's token address
 
     private struct Answer: Decodable {
-        var refresh_token, access_token, principal, expires_at, registration_expires_at, error: String?
+        var refresh_token, access_token, principal, expires_at, registration_expires_at, error, reason, allow_url: String?
         var expires_in: Int?
     }
 
@@ -259,7 +267,7 @@ actor IAPClient {
         if a?.error == "invalid_grant" { throw IAPError.ended }
         if a?.error == "forbidden" {
             if let a { try onRefusal?(a) }
-            throw IAPError.notAllowed(principal: a?.principal ?? "")
+            throw IAPError.notAllowed(principal: a?.principal ?? "", page: config.ownerPage(a?.reason, a?.allow_url))
         }
         if status == 429 || status >= 500 { throw IAPError.unreachable("The sign-in page isn\u{2019}t responding (\(status)).") }
         throw IAPError.refused("The sign-in page refused the request (\(status)).")

@@ -192,9 +192,12 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
         await until("the row says what is missing, and it waits") { a.sender.account == .notAllowed(email: "you@example.com", pattern: "agent:user:you@example.com:iphone:room-capture:*") && a.sender.hold == .access && a.sender.isQueued(walk) }
         let no = await a.sender.checkAccess()
         check("asked again, still no", !no)
-        try await control("allow=1")
+        try await control("allow=2")
         await a.sender.checkAccess()
-        await until("with a grant it goes on") { a.sender.sent(walk) != nil && a.sender.account.ready }
+        check("the person can allow it themselves: the page for that, and it still waits", a.sender.account == .notAllowed(email: "you@example.com", pattern: "agent:user:you@example.com:iphone:room-capture:*", page: config.issuer.appendingPathComponent("agents/7/sites")) && a.sender.isQueued(walk))
+        try await control("allow=1")
+        a.phone.comeBack()
+        await until("back from the page it goes on by itself") { a.sender.sent(walk) != nil && a.sender.account.ready }
         a.end(all)
     }
 

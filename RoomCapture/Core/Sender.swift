@@ -31,11 +31,11 @@ final class Sender: ObservableObject {
     enum Account: Equatable {
         case signedOut
         case ended(email: String)                           // revoked or unused for a month
-        case notAllowed(email: String, pattern: String)     // signed in, but no grant for the catalog
+        case notAllowed(email: String, pattern: String, page: URL? = nil)       // signed in, but not let in to the catalog; `page`: where the person can change that
         case signedIn(email: String)
 
         var email: String? {
-            switch self { case .signedOut: nil; case .ended(let e), .signedIn(let e), .notAllowed(let e, _): e }
+            switch self { case .signedOut: nil; case .ended(let e), .signedIn(let e), .notAllowed(let e, _, _): e }
         }
         var ready: Bool { if case .signedIn = self { true } else { false } }
     }
@@ -118,7 +118,7 @@ final class Sender: ObservableObject {
         let left = trash.waiting
         if !left.isEmpty { Task { await clear(left) } }
         watching.append(NotificationCenter.default.addObserver(forName: phone.left, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.finishDeletion(); self?.away = true; self?.stopNaming() } })
-        watching.append(NotificationCenter.default.addObserver(forName: phone.back, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.away = false; self?.nameWalks() } })
+        watching.append(NotificationCenter.default.addObserver(forName: phone.back, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.away = false; self?.nameWalks(); self?.maybeAllowed() } })
         // Nothing is sent without a tap, so after a restart it only offers to go on.
         queue = (d.stringArray(forKey: "queue") ?? []).filter { ids.contains($0) && sent($0)?.lost != false }.map(phone.sessions.appendingPathComponent)
         if !queue.isEmpty { hold = .restart; stopped = true }
@@ -255,6 +255,9 @@ final class Sender: ObservableObject {
         return true
     }
 
+    /// Back in the app, maybe from the page where this phone can be let in.
+    private func maybeAllowed() { if case .notAllowed(_, _, _?) = account { Task { await checkAccess() } } }
+
     private func readSites() async throws {
         sites = try await uploader.sites()
         several = sites.count > 1
@@ -306,7 +309,7 @@ final class Sender: ObservableObject {
         case .ended: account = .ended(email: account.email ?? ""); problem = nil
         case .signedOut: account = .signedOut
         // The grant has to cover every session of this phone, so the last part is a star.
-        case .notAllowed(let p): account = .notAllowed(email: account.email ?? "", pattern: p.split(separator: ":").dropLast().joined(separator: ":") + ":*"); problem = nil
+        case .notAllowed(let p, let page): account = .notAllowed(email: account.email ?? "", pattern: p.split(separator: ":").dropLast().joined(separator: ":") + ":*", page: page); problem = nil
         default: problem = Self.words(e)
         }
     }

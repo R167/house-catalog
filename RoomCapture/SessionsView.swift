@@ -145,7 +145,7 @@ struct SessionsView: View {
         case .walk?: return "Paused during the walk"
         case .house?: return "Choose a house"
         case .access?:
-            if case .notAllowed = sender.account { return AccountRows.notIn }
+            if case .notAllowed(_, _, let page) = sender.account { return page == nil ? AccountRows.notIn : "Allow access to continue" }
             return "Sign in to continue"
         }
     }

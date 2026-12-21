@@ -128,7 +128,11 @@ final class SendTests: XCTestCase {
         see("Ask the house owner for access.", 20); shot("22-not-in")
         button("3 not uploaded").tap(); button("Check again").tap(); see("Access not granted yet")
         button("Details").tap(); see("agent:user:you@example.com:iphone:room-capture:*"); shot("23-ask-the-owner")
-        control("allow=1"); button("Check again").tap(); gone("Ask the house owner")
+        control("allow=2"); button("Check again").tap(); see("isn\u{2019}t allowed to use the catalog yet"); shot("24-allow-it-yourself")
+        app.navigationBars.buttons.firstMatch.tap(); see("3 not uploaded"); shot("25-allow-in-the-list")
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Allow access'")).firstMatch.tap()
+        XCTAssertTrue(XCUIApplication(bundleIdentifier: "com.apple.mobilesafari").wait(for: .runningForeground, timeout: 15))
+        control("allow=1"); app.activate(); gone("Allow access")
     }
 
     /// The welcome and the camera screen at the largest text. All of the first can be read, with Continue in reach. During a walk Help gives a hint over the running camera, where it covers nothing, and the list

@@ -78,6 +78,7 @@ final class Uploader: @unchecked Sendable {
     private struct Refusal: Decodable {
         struct Conflict: Decodable { struct Entity: Decodable { var id: String; var code: String }; var code: String; var entity: Entity }
         var kind: String?
+        var reason, allow_url: String?      // from the login in front of the catalog, see IAPConfig.ownerPage
         var message: String?
         var errors: [Problem]?      // what is wrong with it; the message then only counts them
         struct Problem: Decodable { var message: String }
@@ -118,12 +119,13 @@ final class Uploader: @unchecked Sendable {
                 }
                 if status == 401 || status / 100 == 3 { throw SendError.refused("Your sign-in wasn\u{2019}t accepted. Sign out, then sign in again.") }
                 // The catalog's own words for somebody who may look at a house and not change it, or has none. The iPhone's access is fine then.
-                switch status == 403 ? (try? JSONDecoder().decode(Refusal.self, from: data))?.kind : nil {
+                let no = status == 403 ? try? JSONDecoder().decode(Refusal.self, from: data) : nil
+                switch no?.kind {
                 case "may_not_write": throw SendError.refused(Self.viewOnly)
                 case "no_house": throw SendError.refused(Self.noHouse)
                 default: break
                 }
-                if status == 403 { throw SendError.access(.notAllowed(principal: (try? await iap.registration())?.principal ?? "")) }
+                if status == 403 { throw SendError.access(.notAllowed(principal: (try? await iap.registration())?.principal ?? "", page: config.ownerPage(no?.reason, no?.allow_url))) }
                 if status == 429 || status >= 500 { throw SendError.tryAgain("The catalog isn\u{2019}t responding (\(status)).") }
                 return (status, data)
             } catch {

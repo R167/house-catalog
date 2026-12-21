@@ -18,7 +18,12 @@ struct AccountRows: View {
                 head("Signed out", "\(count). \(email.isEmpty ? "" : email + ". ")Your sign-in expired or was revoked.", "person.crop.circle.badge.exclamationmark", .yellow)
                 signInButton("Sign in again")
                 if !sender.queue.isEmpty { stopLine("\(sender.queue.count) waiting to upload") }
-            case .notAllowed(let email, _):
+            case .notAllowed(let email, _, let page?):
+                NavigationLink { AccountView() } label: { head(title, "\(email). \(Self.notYet)", "person.crop.circle.badge.exclamationmark", .yellow) }
+                AllowAccess(page: page)
+                problem
+                if !sender.queue.isEmpty { stopLine("\(sender.queue.count) waiting to upload") }
+            case .notAllowed(let email, _, nil):
                 NavigationLink { AccountView() } label: { head(title, "\(email). \(Self.notIn)", "person.crop.circle.badge.exclamationmark", .yellow) }
                 problem
                 if !sender.queue.isEmpty { stopLine("\(sender.queue.count) waiting to upload") }
@@ -30,6 +35,7 @@ struct AccountRows: View {
         }
     }
 
+    static let notYet = "This app isn\u{2019}t allowed to use the catalog yet."
     static let notIn = "Ask the house owner for access."
 
     /// "2 not uploaded" or "All 5 uploaded"
@@ -100,6 +106,20 @@ struct AccountRows: View {
     }
 }
 
+/// To the page where the person lets this phone in themselves. Sender asks again when they come back.
+private struct AllowAccess: View {
+    @EnvironmentObject var sender: Sender
+    let page: URL
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("On the next page, choose \(sender.config.catalog.host ?? "") and tap Save. Then come back here.").font(.subheadline)
+            Link(destination: page) { Text("Allow access").font(.headline).frame(maxWidth: .infinity, minHeight: 36) }
+                .buttonStyle(.borderedProminent).buttonBorderShape(.roundedRectangle(radius: 18)).tint(.orange).foregroundStyle(.black)
+        }
+    }
+}
+
 struct AccountView: View {
     @EnvironmentObject var sender: Sender
     @EnvironmentObject var engine: Engine
@@ -113,14 +133,18 @@ struct AccountView: View {
 
     var body: some View {
         List {
-            if case .notAllowed(let email, let pattern) = sender.account {
+            if case .notAllowed(_, _, let page?) = sender.account {
+                Section {
+                    Text(AccountRows.notYet).font(.headline)
+                    AllowAccess(page: page)
+                    again
+                }
+            } else if case .notAllowed(let email, let pattern, nil) = sender.account {
                 let host = sender.config.catalog.host ?? ""
                 Section {
                     Text(AccountRows.notIn).font(.headline)
                     ShareLink(item: "Please grant my iPhone access to the house catalog, so I can upload room captures.\n\nAccount: \(email)\nAdd a grant at \(sender.config.issuer.absoluteString)\nPrincipal: \(pattern)\nHost: \(host)") { Label("Request access", systemImage: "square.and.arrow.up") }
-                    Button { check() } label: { HStack { Text("Check again"); if checking { ProgressView().padding(.leading, 4) } } }.disabled(checking)
-                    if checking {} else if let p = sender.problem { Text(p).font(.subheadline).foregroundStyle(.yellow) }
-                    else if refused { Text("Access not granted yet").font(.subheadline).foregroundStyle(.yellow) }
+                    again
                     DisclosureGroup("Details") {
                         LabeledContent("Principal") { Text(pattern).font(.footnote.monospaced()).textSelection(.enabled) }
                         LabeledContent("Host") { Text(host).font(.footnote.monospaced()).textSelection(.enabled) }
@@ -164,6 +188,12 @@ struct AccountView: View {
             if sender.notSent > 0, sender.account.ready { Button(sender.notSent == 1 ? "Upload it first" : "Upload them first") { sender.send(Engine.sessions().filter { !engine.finishing.contains($0.lastPathComponent) }); dismiss() } }
             Button("Sign out", role: .destructive) { sender.signOut() }
         } message: { Text(warning) }
+    }
+
+    @ViewBuilder private var again: some View {
+        Button { check() } label: { HStack { Text("Check again"); if checking { ProgressView().padding(.leading, 4) } } }.disabled(checking)
+        if checking {} else if let p = sender.problem { Text(p).font(.subheadline).foregroundStyle(.yellow) }
+        else if refused { Text("Access not granted yet").font(.subheadline).foregroundStyle(.yellow) }
     }
 
     /// Sent, and not among those that can go.

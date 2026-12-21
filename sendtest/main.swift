@@ -273,6 +273,13 @@ print("when the access ends")
 try await control("speed=0&allow=0")
 await iap.dropToken()
 check("no grant: it names who needs one", await failure { _ = try await up.sites() } as? SendError == .access(.notAllowed(principal: "agent:user:you@example.com:iphone:room-capture:app")))
+let page = "\(config.issuer)/agents/7/sites", none = SendError.access(.notAllowed(principal: "agent:user:you@example.com:iphone:room-capture:app"))
+let mine = SendError.access(.notAllowed(principal: "agent:user:you@example.com:iphone:room-capture:app", page: URL(string: page)!))
+try await control("allow=2")
+check("only the person's own choice is missing: it says where to make it", await failure { _ = try await up.sites() } as? SendError == mine && mine != none)
+check("that page is only taken on the login's own address over https", config.ownerPage("owner_choice", page) != nil && ["http://access.iap.localhost:\(port)/", "https://access.iap.localhost/", "https://access.example.com:\(port)/",
+    "https://access.iap.localhost:\(port)@example.com/", "https://you@access.iap.localhost:\(port)/", "https://access.iap.localhost.example.com:\(port)/", "//access.iap.localhost:\(port)/", "\(page)\n", "\(page)\u{202E}", ""].allSatisfy { config.ownerPage("owner_choice", $0) == nil }
+    && config.ownerPage(nil, page) == nil && config.ownerPage("owner_choice", nil) == nil)
 try await control("allow=1")
 check("and works once there is one, with the credential the refusal carried", try await up.sites().count == 1)
 try await control("revoke=1")

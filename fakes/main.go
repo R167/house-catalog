@@ -9,7 +9,7 @@
 // main_test.go signs in to it with the real client, github.com/R167/iap/iapclient. The catalog is held to openapi.json, its own description of itself:
 // what the app sends and what the stand-in answers has to be as it says, and "faults" in what CONTROL answers lists what was not.
 // Nothing is kept, and no credential is printed.
-// /set takes: person=, allow=0|1 (is there a grant), edit=0|1 (may the person change the house, or only view it), revoke=1, lose=N (cut the connection after N more bytes to the catalog), down=0|1|2 (2: the catalog only, not the sign-in),
+// /set takes: person=, allow=0|1|2 (is there a grant; 2: no, but the person can let the phone in themselves, on the page that the refusal names), edit=0|1 (may the person change the house, or only view it), revoke=1, lose=N (cut the connection after N more bytes to the catalog), down=0|1|2 (2: the catalog only, not the sign-in),
 // speed=N (bytes a second, 0 as fast as it goes), old=0|1 (a catalog that takes no parts), sites=0|1|2 (houses that are shared with the person), move=CP-1 (to the second house),
 // delete=CP-1, reset=1, and what the catalog can read of a capture: good=CP-1 (as they all are at first), unread=CP-1 (nothing), part=CP-1
 // (not all of it), cut=CP-1 (all, with a sentence the app does not know), older=CP-1 and olderpart=CP-1 (as a catalog that does not say whether it is complete), fail=CP-1 (an error instead of an answer), odd=CP-1 (an answer that makes no sense)
@@ -74,6 +74,7 @@ type fakes struct {
 	mu       sync.Mutex
 	person   string
 	allow    bool
+	choice   bool // without a grant, only the person's own choice is missing
 	viewer   bool // the person may look at the house and not change it
 	down     int64
 	old      bool
@@ -87,6 +88,7 @@ type fakes struct {
 	writes   map[string]write
 	entities []entity
 	reads    map[string]string // by code: what the catalog says when asked what is in it
+	address  string            // of the login page
 	log      []string
 	upstream http.Handler // a real catalog, when given
 	api      *api
@@ -163,6 +165,8 @@ func (f *fakes) issuer(w http.ResponseWriter, r *http.Request) {
 		f.authorize(w, r)
 	case "POST /api/agent/token":
 		f.token(w, r)
+	case "GET /agents/7/sites":
+		fmt.Fprintf(w, "LOCAL STAND-IN: here the person chooses the sites that the app may use.")
 	case "GET /":
 		fmt.Fprintf(w, "The access page would list the registrations here.")
 	default:
@@ -242,6 +246,14 @@ func refuse(w http.ResponseWriter, status int, why string) {
 	answer(w, status, map[string]string{"error": why})
 }
 
+// forbidden adds what the real one says when only the person's own choice is missing.
+func (f *fakes) forbidden(body map[string]any) map[string]any {
+	if f.choice {
+		body["reason"], body["allow_url"] = "owner_choice", f.address+"/agents/7/sites"
+	}
+	return body
+}
+
 func (f *fakes) token(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
 	if f.down == 1 {
@@ -316,7 +328,7 @@ func (f *fakes) mint(w http.ResponseWriter, r *http.Request) {
 	if !f.allow {
 		f.note("no grant for %s on %s", who, host)
 		body["error"], body["host"] = "forbidden", host
-		answer(w, 403, body)
+		answer(w, 403, f.forbidden(body))
 		return
 	}
 	t := secret("at-")
@@ -333,6 +345,7 @@ func (f *fakes) gate(w http.ResponseWriter, r *http.Request) {
 	raw, _ := strings.CutPrefix(r.Header.Get("Proxy-Authorization"), "Bearer ")
 	t, ok := f.tokens[raw]
 	allowed, down, up := f.allow, f.down > 0, f.upstream
+	no := f.forbidden(map[string]any{"error": "forbidden", "principal": t.who})
 	f.mu.Unlock()
 	r.Header.Del("Proxy-Authorization")
 	switch {
@@ -347,7 +360,7 @@ func (f *fakes) gate(w http.ResponseWriter, r *http.Request) {
 		answer(w, 401, map[string]string{"error": "invalid_token"})
 		return
 	case !allowed:
-		answer(w, 403, map[string]string{"error": "forbidden", "principal": t.who})
+		answer(w, 403, no)
 		return
 	case down:
 		http.Error(w, "no available server", http.StatusServiceUnavailable)
@@ -406,7 +419,7 @@ func (f *fakes) control(w http.ResponseWriter, r *http.Request) {
 			case "person":
 				f.person = v[0]
 			case "allow":
-				f.allow = n == 1
+				f.allow, f.choice = n == 1, n == 2
 			case "edit":
 				f.viewer = n == 0
 			case "revoke":
@@ -439,7 +452,7 @@ func (f *fakes) control(w http.ResponseWriter, r *http.Request) {
 				f.reads[v[0]] = k
 			case "reset":
 				f.reset()
-				f.allow, f.viewer, f.down, f.old, f.lose, f.speed, f.sites = true, false, 0, false, -1, 0, 1
+				f.allow, f.choice, f.viewer, f.down, f.old, f.lose, f.speed, f.sites = true, false, false, 0, false, -1, 0, 1
 			default:
 				http.Error(w, "unknown: "+k, http.StatusBadRequest)
 				return
@@ -519,6 +532,7 @@ func main() {
 	}
 	control, controlPort := listen("FAKES_CONTROL")
 	web, port := listen("FAKES_PORT")
+	f.address = fmt.Sprintf("https://access%s:%d", suffix, port)
 	go func() { log.Fatal(http.Serve(control, http.HandlerFunc(f.control))) }()
 	log.Printf("login page https://access%s:%d, catalog https://catalog%s:%d, controls http://127.0.0.1:%d", suffix, port, suffix, port, controlPort)
 	if *ports != "" {
