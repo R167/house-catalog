@@ -363,7 +363,7 @@ final class Sender: ObservableObject {
 
     func goOn() {
         stopped = false
-        if run != nil { return tryNow() }
+        if let run, !run.isCancelled { return tryNow() }        // one that was stopped and has not ended yet sends nothing more: go() starts another after it
         if hold == .restart { hold = nil }
         switch account {
         case .signedOut, .ended: hold = .access; signIn()

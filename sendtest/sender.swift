@@ -313,6 +313,20 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
         a.end(all)
     }
 
+    print("the app: Upload right after Stop")
+    do {
+        let a = try await App(capture)
+        await a.signIn()
+        try await control("speed=4000000")
+        a.send(photo1)
+        await until("on its way") { if case .sending(let p) = a.sender.step { p > 0.02 && a.sender.going } else { false } }
+        a.sender.stop()
+        a.send(photo1, photo3)          // nothing awaited in between, so what was stopped has not ended yet
+        try await control("speed=0")
+        await until("both go") { a.sender.queue.isEmpty && a.sender.sent(photo1) != nil && a.sender.sent(photo3) != nil }
+        a.end(all)
+    }
+
     print("the app: names, deleting, and the way back")
     do {
         let a = try await App(capture)
