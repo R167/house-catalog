@@ -931,10 +931,11 @@ class Section:
         u = c.q[:, self.k]
         over = g.over()
         top = np.nanmax(g.high[p.near]) if np.isfinite(g.high[p.near]).any() else p.level + 2.6
-        ok = g.of(p.near, c.q, False) & (off > -self.THICK) & (u >= self.lo) & (u <= self.hi) & (over > -.6) & np.isfinite(over) & (c.q[:, 2] < top + .25)
+        i = np.flatnonzero((off > -self.THICK) & (u >= self.lo) & (u <= self.hi) & (c.q[:, 2] < top + .25))      # what costs more is asked of these alone
+        ok = g.of(p.near, c.q[i], False) & (over[i] > -.6) & np.isfinite(over[i])
         if g.stairs:
-            ok &= off < 1.3
-        self.i = np.flatnonzero(ok)
+            ok &= off[i] < 1.3
+        self.i = i[ok]
         self.off, self.u = off[self.i], u[self.i]
         z = c.q[self.i, 2]
         self.z0, self.z1 = (float(z.min()) - .05, float(z.max()) + .05) if len(z) else (p.level, p.level + 2.5)
@@ -1244,7 +1245,7 @@ def run(s, out, world=None, say=print):
                     continue
                 ims = [v.draw(min(220, 2400 / max(v.size)), 20) for v in both]
                 keep(flow(ims, max(i.width for i in ims), 20), f"section-{l}.png")
-                sections.append(max(both, key=lambda v: len(np.unique(np.floor(np.c_[v.u, c.q[v.i, 2]] / .05), axis=0))))
+                sections.append(max(both, key=lambda v: len(np.unique(np.floor(np.c_[v.u, c.q[v.i, 2]] / .05) @ [1e6, 1]))))
     pairs = raw_sheet(c, 20)
     keep(draw_sheet(pairs, 2400, 385, 18), "raw.png")
     words = words_of(c)
