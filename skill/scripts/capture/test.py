@@ -724,6 +724,23 @@ def commands(folder, tmp):
         code, said, _ = call("frames", zip_, tmp / "f", "17", "18-19/0.5", "900", "--sheet")
         lines = said.splitlines()
         yes("frames says which file is which time, and which is not near", code == 0 and lines[0].startswith("asked 17.00 s, got 1") and "NOT NEAR" in lines[4] and "NOT NEAR" not in "".join(lines[:4]) and (tmp / "f" / "sheet.jpg").exists())
+    code, said, _ = call("path", zip_, "17-19", "900")
+    lines = said.splitlines()
+    yes("path: a line for each second, and which one has no pose", code == 0 and len(lines) == 5 and "metres" in lines[0] and "no pose" not in "".join(lines[1:4]) and "no pose" in lines[4])
+    code, said, _ = call("path", zip_)
+    yes("path: without times, every second of the walk, with all its photos", code == 0 and len(said.splitlines()) > 50 and all(f"photo {i}" in said for i in s.stills))
+    import over
+    layers = tmp / "layers"
+    layers.mkdir()
+    for name, parts in (("house.glb", "walls floor roof"), ("older.glb", "walls floor"), ("furnishings.glb", "table chair floor_x")):
+        (layers / name).write_text(parts)
+    real, over.glb.read = over.glb.read, lambda f: [dict(name=n, tris=[0]) for n in pathlib.Path(f).read_text().split()]      # the names of parts are all that counts
+    try:
+        got = over.left_out([str(layers / "house.glb")], over.parts([str(layers / "house.glb")]))
+        both = [str(layers / n) for n in ("house.glb", "furnishings.glb")]
+        yes("a layer left beside the model is named, another version of the house is not", got == [str(layers / "furnishings.glb")] and not over.left_out(both, over.parts(both)))
+    finally:
+        over.glb.read = real
     skill = tmp / "skill"
     shutil.copytree(pathlib.Path(__file__).parent, skill / "scripts" / "capture", ignore=shutil.ignore_patterns("__pycache__"))
     script = str(skill / "scripts" / "capture" / "roomcapture.py")
@@ -1024,6 +1041,10 @@ def in_feet(zip_, tmp, truth):
     said_by("crop", zip_, tmp / "grid.jpg", window, x - 40, y - 40, x + 40, y + 40, "--grid")
     yes("with lines over it", ((np.asarray(Image.open(tmp / "grid.jpg")).astype(int) @ [1, 1, -2]) > 0).mean() > .01)
     yes("several go on one sheet", "two.jpg" in said_by("crop", zip_, tmp / "two.jpg", window, x - 40, y - 40, x + 40, y + 40, frame, 10, 10, 300, 200) and (tmp / "two.jpg").exists())
+
+    many = [v for _ in range(7) for v in (window, x - 40, y - 40, x + 40, y + 40)]
+    said = said_by("crop", zip_, tmp / "many.jpg", *many)
+    yes("seven crops go on two sheets, none made small", "many-2.jpg" in said and all(max(Image.open(tmp / f).size) <= 2000 for f in ("many.jpg", "many-2.jpg")) and Image.open(tmp / "many.jpg").width >= 1800)
 
     q = (1.1, .55, 2.2)
     said = said_by("sees", zip_, tmp / "sees", *true(q), *by)

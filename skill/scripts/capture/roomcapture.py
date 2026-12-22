@@ -16,6 +16,7 @@ Look closer, and measure:
   roomcapture.py quad   S ID X Y X Y X Y X Y the same for a flat thing, by its corners (clockwise from top left), on the surface that the depth shows around them
   roomcapture.py crop   S OUT.jpg ID X0 Y0 X1 Y1 [ID ...]   parts of photos, cut from the full ones; --grid: lines with the pixels to give to the others
   roomcapture.py over   S OUT.jpg HOUSE.glb ID [ID ...] --place FILE    the model's edges over the photo, and the model beside it from the same place
+  roomcapture.py path   S [T ...]            second by second where the camera was and which way it looked, with the photos
   roomcapture.py sees   S OUT X Y Z          the photos and seconds of the video that show a point, best first, with a ring where it is
   roomcapture.py walls  S OUT [--house ...]  walls, openings and heights, also with the names and in the frame of a described house
   roomcapture.py fuse   S OUT.ply [WORLD]    every depth map put together: cleaned, with normals and colour (stills: only the photos' depth; rate=5: only so many of the recorded maps a second)
@@ -33,8 +34,9 @@ And:
   roomcapture.py cloud  S OUT.ply [WORLD]    coloured point cloud of the photos' depth
   roomcapture.py map    S OUT.png [WORLD]    top-down plan with the marks
 
-COMMAND --help says more. Lengths are metres, but feet in marks, walls and depth, which share one frame. With --place FILE, point, box, quad and sees speak feet of the house, z up. FILE is the
+COMMAND --help says more. Lengths are metres, but feet in marks, walls and depth, which share one frame. With --place FILE, point, box, quad, path and sees speak feet of the house, z up. FILE is the
 walk.npz of missed.py align or of walls --house, or the capture's record from the catalog as JSON, if it has frame_x, frame_y, frame_z and frame_rotation.
+The parts of a model, by name, material and how far each reaches: model/look.py HOUSE.glb --list.
 
 Slow ones, for each minute of the walk: start about 40 s, walls 35 s, fuse 30 s, depth 15 s, and on a busy computer more. Run them in the background and go on
 with something else. walls and fuse share one cloud, which is kept in
@@ -1232,6 +1234,61 @@ def write_sheets(out, pictures, side=2000, least=230):
         left = left[len(now):]
 
 
+def camera_path(s, times, place):
+    """(second, camera) along the walk, at each of the times, or once a second: the pose of the recording, or of poses.jsonl where there is none. By the nearest one that there is."""
+    import fusion
+    have = fusion.Stream(s).rows
+    if have:
+        camera = fusion.Stream(s).camera
+    else:                                                                # no recording of every frame: the path, ten a second
+        have = s.poses
+
+        def camera(r):
+            T = np.array(r["T"], float)
+            if (d := s.drift) is not None and r["world"] == d.world:
+                T = d.bent(T, r["t"]) @ T
+            return Camera(np.eye(3), T, 1, 1)
+    mine = lambda world: place is None or world == (place.world or s.main_world())
+    have = sorted((r for r in have if mine(r["world"])), key=lambda r: r["t"])
+    stills = [t for t in s.stills.values() if mine(t.world)]           # also where a second has a photo and no other record
+    if not have and not stills:
+        raise SystemExit("this capture has no record of where the camera was")
+    at = np.array([r["t"] for r in have])
+    if not times:
+        ends = [*at[:1], *at[-1:], *(t.t for t in stills)]
+        times = np.arange(np.floor(min(ends)), max(ends) + .5)
+    for want in times:
+        i = int(np.argmin(abs(at - want))) if len(at) else None
+        photo = min(stills, key=lambda t: abs(t.t - want), default=None)
+        if i is not None and abs(at[i] - want) <= .5:
+            yield want, have[i]["world"], camera(have[i])
+        elif photo is not None and abs(photo.t - want) <= .5:
+            yield want, photo.world, photo.cam
+        else:
+            yield want, None, None
+
+
+def say_path(s, times, place):
+    """A line for each second: where the camera was, which way it looked, and the photo taken then"""
+    print("second      x       y       z   heading  tilt   " + ("feet of the house, z up; heading in degrees from +x toward +y" if place else
+          "metres in the capture's axes, y up; heading in degrees from +x toward -z"))
+    worlds = s.info.get("worlds") or []
+    for want, world, cam in camera_path(s, times, place):
+        if cam is None:
+            print(f"{want:6.1f}   no pose within half a second")
+            continue
+        o, d = cam.origin, -cam.T[:3, 2]                                  # a camera looks along its -z
+        if place:
+            o, d = place.points(o), place.ways(d)
+        else:
+            d = np.array([d[0], -d[2], d[1]])
+        heading = np.degrees(np.arctan2(d[1], d[0])) % 360
+        tilt = np.degrees(np.arcsin(np.clip(d[2] / np.linalg.norm(d), -1, 1)))
+        now = [t.id for t in s.stills.values() if want - .5 <= t.t < want + .5]
+        print(f"{want:6.1f} {o[0]:7.2f} {o[1]:7.2f} {o[2]:7.2f}   {heading:5.0f}  {tilt:+4.0f}"
+              + (f"   photo {', '.join(now)}" if now else "") + (f"   world {world}" if len(worlds) > 1 else ""))
+
+
 def write_frames(s, out, times, sheet):
     import fusion
     made = fusion.save_frames(s, out, times)
@@ -1340,15 +1397,21 @@ def parser():
     command("box", "Size and place of the object in a box, as JSON. Metres, or feet with --place. The box may include some floor and wall around it.", photo_too, *pixels("X0", "Y0", "X1", "Y1"), place)
     command("quad", "A flat thing, by its four corners, clockwise from top left, as JSON. Metres, or feet with --place. The surface it lies on is fitted to the\n"
             "depth at its edges, at any angle. fit says how well: rough is how far those points lie from it. Read doubt, if there is one.", photo_too, *pixels("X1", "Y1", "X2", "Y2", "X3", "Y3", "X4", "Y4"), place)
-    command("crop", "Parts of photos, cut from the full picture, by the pixels of the views images. One is written as it is, several side by side with their names.",
+    command("crop", "Parts of photos, cut from the full picture, by the pixels of the views images. One is written as it is. Several are each made\n"
+            "900 to 960 pixels long, under their names, and as many as fit go on a sheet: OUT.jpg, then OUT-2.jpg and on. All that are said are to be looked at.",
             ("OUT", dict(metavar="OUT.jpg")), ("what", dict(nargs="+", metavar="ID X0 Y0 X1 Y1", help="photo, or picture that frames wrote, and the box in it. Several may follow")),
-            ("--grid", dict(action="store_true", help="lines, labelled with the pixels to give to point, box and quad")))
+            ("--grid", dict(action="store_true", help="lines, numbered at the top and left edges with the pixels to give to point, box and quad")))
     command("over", "The model of the house over photos: each photo with the model's edges in green, and beside it the model as that camera sees it. Says which\n"
-            "parts the photo's depth has elsewhere. Needs cc, a C compiler.", ("OUT", dict(metavar="OUT.jpg")),
+            "parts the photo's depth has elsewhere. Needs cc, a C compiler.\n"
+            "Give every layer of the house, such as over S OUT.jpg house.glb built_ins.glb furnishings.glb 0012: a railing or a table that only\n"
+            "a layer holds is else missing from the picture and in the list. It says so when other models lie beside those given.", ("OUT", dict(metavar="OUT.jpg")),
             ("what", dict(nargs="+", metavar="HOUSE.glb | ID", help="the model, more than one file if it has layers, and the photos, or pictures that frames wrote")), place)
     command("sees", "The photos and seconds of the video that show a point, best first, with its pixel and whether something is in the way. Writes OUT/sheet.jpg:\n"
             "1.6 m around the point in each, with a ring where it is. Takes about 10 s for each minute of the walk.", out,
             *[(n, dict(type=float, help="the point: metres in the capture's axes, y up; or feet of the house with --place")) for n in "XYZ"], place)
+    command("path", "Where the camera was and which way it looked, a line for each second of the walk, with the photos: to find who faced a wall,\n"
+            "or what a second of the speech was about. With --place in feet of the house.",
+            ("T", dict(nargs="*", type=times, help="second of the walk, or FROM-TO/STEP, such as 5-9/0.5; else every second")), place)
     command("cloud", "Coloured point cloud of the photos' depth, as PLY. Metres, y up. fuse makes a better one.", ("OUT", dict(metavar="OUT.ply")), world)
     command("map", "Plan from above with the walls and the marks: x to the right, z down.", ("OUT", dict(metavar="OUT.png")), world)
     command("fuse", "Every depth map put together, as PLY with normals and colours. Metres, y up. Takes about 30 s for each minute of the walk.", ("OUT", dict(metavar="OUT.ply")),
@@ -1443,6 +1506,8 @@ def main(argv):
     elif cmd == "sees":
         import measure
         measure.sees(s, a.OUT, (a.X, a.Y, a.Z), place)
+    elif cmd == "path":
+        say_path(s, sum(a.T, []), place)
     elif cmd == "cloud":
         P, C = s.cloud(s.world(a.WORLD))
         write_ply(a.OUT, P, C)
