@@ -8,6 +8,8 @@ What passes only fits. Two bedrooms of one shape cannot be told apart by their w
 looks at them, and says so: `same` ties two walks together at a place, `never` rules a place out.
 
 Feet, z up. A walk's own frame has 0 where the phone began; place.Place takes it into the common one."""
+from types import SimpleNamespace
+
 import numpy as np
 
 import fusion
@@ -30,6 +32,7 @@ ALONE = 300                                 # seen points, below which there is 
 RIVAL = .5                                  # another place with this share of the points of the best makes both doubtful
 SHARED = 60                                 # points, 2 square feet and more, that two photos have to share to be worth a comparison
 NOT = 1.5, 10.                              # feet and degrees around a place that was ruled out
+MET = .1, .5                                # feet and degrees between two that go on to the same place
 STILL = 5e-4, 5e-5                          # feet and radians
 
 
@@ -315,21 +318,25 @@ def said(fit):
     return str(fit), verdict([fit])
 
 
-def best(a, b):
-    """The places of body b on a that are worth a look, the best first; a part of the points finds them"""
+def best(a, b, least=0):
+    """The places of body b on a that are worth a look, the best first; a part of the points finds them. least: points that have to lie on a, for the place to be of use"""
     some = max(1, len(b.p) // 3000)
-    out = []
+    out, met = [], []
     for _, turn, move in tries(a, b):
-        turn, move, on = lay(a, b.p[::some], b.n[::some], turn, move, (*WIDE, *SETTLE), 20)
+        turn, move, on = lay(a, b.p[::some], b.n[::some], turn, move, WIDE)
+        if on * some <= least or any(same(turn, move, m, b, *MET) for m in met):      # one that came to where another was goes on as that one did
+            continue
+        met.append(SimpleNamespace(turn=turn, move=move))
+        turn, move, on = lay(a, b.p[::some], b.n[::some], turn, move, SETTLE, 20)
         if on and not any(same(turn, move, f, b) for f in out):
             out.append(Fit(a, b, turn, move, 3))
     return sorted(out, key=lambda f: -f.good)
 
 
-def same(turn, move, f, b, near=.5):
-    """whether two places are one: what is in the middle of the body lies within `near` feet, and it is turned the same way to 3 degrees"""
+def same(turn, move, f, b, near=.5, askew=3.):
+    """whether two places are one: what is in the middle of the body lies within `near` feet, and it is turned the same way to `askew` degrees"""
     mid = b.p.mean(0)[None]
-    return abs((turn - f.turn + np.pi) % (2 * np.pi) - np.pi) < np.radians(3) and np.linalg.norm(rot(mid, turn) + move - rot(mid, f.turn) - f.move) < near
+    return abs((turn - f.turn + np.pi) % (2 * np.pi) - np.pi) < np.radians(askew) and np.linalg.norm(rot(mid, turn) + move - rot(mid, f.turn) - f.move) < near
 
 
 def verdict(fits):
@@ -467,22 +474,38 @@ def join(walks, placed=(), same=(), never=(), say=print):
     say(f"begins with {one(known).name}")
     why, asks, out = {}, {}, set()
 
-    def find(base, u):
-        fits = [f for f in best(base, u.body) if not ruled_out(base, u.body, f, never)]
+    made, looks, pairs = {}, {}, {}                                        # what was computed for the same walks at the same places is not computed again
+
+    def body(units):
+        key = tuple((u, u.turn, *u.move) for u in units)
+        if key not in made:
+            made[key] = one(units)
+        return key, made[key]
+
+    def find(units, u):
+        key, base = body(units)
+        if (key, u) not in looks:
+            looks[key, u] = [f for f in best(base, u.body) if not ruled_out(base, u.body, f, never)]
+        fits = looks[key, u]
         no = verdict(fits)
         why[u], asks[u] = no, []
         if no and verdict(fits[:1]) is None:                               # it fits more than one: each is a question
-            asks[u] = [question(base, u.body, f) for f in [fits[0], *rivals(fits)][:3]]
+            asks[u] = [(base, f) for f in [fits[0], *rivals(fits)][:3]]
         elif no:
             why[u] += helps(base, fits)
         return fits[0] if no is None else None
 
+    def several(v, u):
+        """Whether u fits more than one place in what v saw, wherever the two are"""
+        if (v, u) not in pairs:
+            pairs[v, u] = len([f for f in best(v.body, u.body, HELD / FINE ** 2 / 4) if verdict([f]) is None and not ruled_out(v.body, u.body, f, never)]) > 1
+        return pairs[v, u]
+
     while True:
-        base = one(known)
-        sure = [(f, u) for u in rest if u not in out and (f := find(base, u))]
+        sure = [(f, u) for u in rest if u not in out and (f := find(known, u))]
         n = len(known)
-        for i, (f, u) in enumerate(sorted(sure, key=lambda x: -x[0].held)):
-            base = one(known) if i else base
+        for f, u in sorted(sure, key=lambda x: -x[0].held):
+            base = body(known)[1]
             u.turn, u.move = firm(base, u.body, f.turn, f.move)
             u.fit = Fit(base, u.body, u.turn, u.move)
             no = verdict([u.fit])                                          # those placed before it in this round have a say too
@@ -495,13 +518,12 @@ def join(walks, placed=(), same=(), never=(), say=print):
             settle(known)
         gone = 0
         for u in [u for u in known if not u.fixed]:                        # all once more: what came later can speak against it, or show a second place for it
-            base = one([v for v in known if v is not u])
-            u.fit = Fit(base, u.body, u.turn, u.move)
-            two = next((v for v in rest if len([f for f in best(v.body, u.body) if verdict([f]) is None and not ruled_out(v.body, u.body, f, never)]) > 1), None)
-            if two:
+            others = [v for v in known if v is not u]
+            if two := next((v for v in rest if several(v, u)), None):
+                base = body(others)[1]
                 why[u] = f"it fits here, but {two.body.name} went through more than one place that it fits. Settle first where {two.body.name} lies"
-                asks[u] = [question(base, u.body, u.fit)]
-            elif find(base, u):
+                asks[u] = [(base, Fit(base, u.body, u.turn, u.move))]
+            elif find(others, u):
                 continue
             known.remove(u)
             rest.append(u)
@@ -511,7 +533,7 @@ def join(walks, placed=(), same=(), never=(), say=print):
             break
     for u in known:
         if not u.fixed:
-            base = one([v for v in known if v is not u])
+            base = body([v for v in known if v is not u])[1]
             u.fit = Fit(base, u.body, u.turn, u.move)
             u.ask = question(base, u.body, u.fit)
-    return known, [(u.body, why[u], asks[u]) for u in rest]
+    return known, [(u.body, why[u], [question(base, u.body, f) for base, f in asks[u]]) for u in rest]
