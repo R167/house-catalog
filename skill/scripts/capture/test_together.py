@@ -86,17 +86,13 @@ def test_a_walk_that_saw_nothing_of_the_others_is_left_out(first, second):
     assert "cellar" not in at and "cellar" in rest
 
 
-def test_one_world_goes_together(first, second):
-    """the cellar has nothing in common with the hall, but it was walked in the same world as the study"""
-    cellar, study = walk("cellar", (4, -16), at=BEGAN, world="w"), walk("study", (12, 4), (18, 5), at=BEGAN, world="w")
-    at, rest, _ = ran([first, cellar, study], first=KNOWN)
-    assert not rest and at["cellar"].turn == at["study"].turn and off(at["cellar"], BEGAN) < .1
-
-
-def test_what_is_given_for_one_walk_holds_for_its_world(first):
-    cellar, study = walk("cellar", (4, -16), at=BEGAN, world="w"), walk("study", (12, 4), (18, 5), at=BEGAN, world="w")
-    at, rest, _ = ran([first, cellar, study], study=BEGAN)
-    assert not rest and off(at["cellar"], BEGAN) < 1e-9 and off(at["first"], KNOWN) < .1
+def test_one_world_goes_together():
+    """the cellar has nothing in common with the hall, but it was walked in the same world as the study: where one goes, the other goes. What is given for one holds for both"""
+    walks = [bare("first"), bare("cellar", "w"), bare("study", "w")]
+    a, b = together.tied(walks, dict(first=KNOWN), [])
+    assert (a.fixed, b.fixed) == (True, False) and b.body.name == "cellar + study" and all(off(p, places.Place(0, [0, 0, 0])) < 1e-9 for _, p in b.places())
+    b, a = together.tied(walks, dict(study=BEGAN), [])
+    assert (a.fixed, b.fixed) == (False, True) and b.body.name == "study + cellar" and all(off(p, BEGAN) < 1e-9 for _, p in b.places())
 
 
 def test_a_room_that_fits_turned_round():
@@ -273,7 +269,7 @@ def scripted(monkeypatch, finds, fits):
         f.agree, f.through, f.held = numbers
         f.turn, f.move, f.mid, f.by, f.good, f.at = 0., np.zeros(3), np.zeros(3), {"a": 1}, 1., [KNOWN]
         return f
-    monkeypatch.setattr(together, "best", lambda a, b: [fit(finds(a.name, b.name))])
+    monkeypatch.setattr(together, "best", lambda a, b, *_: [fit(finds(a.name, b.name))])
     monkeypatch.setattr(together, "Fit", lambda a, b, *_: fit(fits(a.name, b.name)))
     monkeypatch.setattr(together, "firm", lambda *_: (0., np.zeros(3)))
     monkeypatch.setattr(together, "question", lambda *_: None)
@@ -282,8 +278,8 @@ def scripted(monkeypatch, finds, fits):
     return settled
 
 
-def bare(name):
-    return together.Walk(name, name, name, [])
+def bare(name, world=None):
+    return together.Walk(name, name, world or name, [])
 
 
 def test_what_comes_later_speaks_against_what_was_placed(monkeypatch):
@@ -304,3 +300,11 @@ def test_what_would_help(by, agree, where):
     f = object.__new__(together.Fit)
     f.agree, f.through, f.by = agree, 0, by
     assert where in together.helps(None, [f]) and "placed walk into" in together.helps(None, [])
+
+
+def test_nothing_is_looked_for_twice(monkeypatch):
+    """a, then b fits, c does not. Each is looked for once on each set of placed walks: b and c on a, c on a and b, and whether c saw two places for b"""
+    asked = []
+    scripted(monkeypatch, lambda a, b: asked.append((a, b)) or (BAD if b == "c" or a == "c" else GOOD), lambda a, b: GOOD)
+    ran([bare("a"), bare("b"), bare("c")], a=KNOWN)
+    assert sorted(asked) == [("a", "b"), ("a", "c"), ("a + b", "c"), ("c", "b")]
