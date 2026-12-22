@@ -25,6 +25,8 @@ Read this before you review a change, and before you write a test. Each point is
 - **The whole program runs once** in all the tests, on a tiny walk, to show that its parts fit together.
 - **Time**: a test over 1 second needs a reason, 20 seconds is the limit that ends it, and all of them take less than a minute.
 - **Would it fail?** Take the line out that the test is about, or turn its condition round. If the test still passes, it checks nothing.
+- **Before you replace a test, break the code and run both on it.** What the old test catches, the new one has to catch. Choose the breaks from the code, going through the file, and not from what the new test looks at. One test checks that the real constructor or command passes its settings on: a test that brings its own timeout or stub does not see that.
+- **Work the expected value out by hand.** A test that takes it from the code it checks agrees with every fault.
 
 ## Claims about speed
 
