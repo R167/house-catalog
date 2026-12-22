@@ -2,8 +2,7 @@
 
 The Room Capture app writes it. The scripts named here are in the toolkit
 ([local.md](local.md)). `scripts/capture/synth.py` writes one of two rooms
-that do not exist, to try things on, and `scripts/capture/test.py` compares what
-the reader makes of that with what is true.
+that do not exist, to try things on.
 
 One session is one folder, exported as one `.zip` of the same name that unpacks to that folder: `2030-01-01_100000-walk`, or `-photo` for a single picture. `scripts/capture/roomcapture.py` reads the zip or the folder.
 
