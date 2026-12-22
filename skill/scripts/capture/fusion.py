@@ -563,10 +563,13 @@ def fuse(s, world=None, voxel=VOXEL, stills=False, rate=None, say=print, where=N
     if not colours:
         for m in maps:
             m.picture = lambda: None
-    fits = needs.memory() > 1e6 * len(maps)                         # the compiled module holds the walk at once: 2.1 GB for 2400 maps with colours
-    if house_capture and not fits:
-        say("there is little memory: put together square by square, which takes several times as long")
-    c = compiled(maps, voxel, streamed) if house_capture and fits else put_together(maps, voxel, streamed, where, say)
+    c, most = None, house_capture and most_cells(needs.memory(), len(maps), max(m.mm.size for m in maps), colours, streamed)
+    if most:
+        c = compiled(maps, voxel, streamed, most)
+    if c is None:
+        if house_capture:
+            say("there is little memory: put together square by square, which takes several times as long")
+        c = put_together(maps, voxel, streamed, where, say)
     say(f"{c['cells']} cells, {c['drawn']} after drawing together; dropped {c['seen_through']} seen through or moving, {c['alone']} alone, {c['seen_once']} seen once")
     say(f"{len(c['p'])} points")
     return {"cameras": maps, **{k: c[k] for k in ("p", "n", "maps", *["c"] * colours)}}
@@ -644,15 +647,24 @@ class Stretches:
         return (Cells.sums(rows["k"], rows["v"].astype(float), rows["n"]) if len(rows) else (None, None, None))
 
 
-def compiled(maps, voxel, streamed):
-    """put_together by the module house_capture"""
-    f = house_capture.Fusion(len(maps), maps[0].t, maps[-1].t, voxel=voxel, streamed=streamed)
+def most_cells(free, maps, pixels, colours, streamed):
+    """How many cells the compiled module may hold with so many bytes of memory free; 0 where it cannot work. As measured: 200 bytes for each cell while it
+    finishes, 230 for each pixel of the 32 maps that it works on at once, a thousand maps that it looks through again, and the pictures it takes colours from."""
+    held = 230 * 32 * pixels + 2 * pixels * min(maps, 1000) + colours * (.4e9 if streamed else min(2e9, 2.4e6 * maps))
+    return int(min(SURFACE, max(0, free - held) / 200))
+
+
+def compiled(maps, voxel, streamed, most=SURFACE):
+    """put_together by the module house_capture. None where the place has more than `most` cells, and that is not more than a house has"""
+    f = house_capture.Fusion(len(maps), maps[0].t, maps[-1].t, voxel=voxel, streamed=streamed, most_cells=most)
     try:
         for m in maps:
             shown = m.picture()
             f.add(m.t, m.mm, m.cam.K, m.T, m.strong, shown and (shown[0], shown[1].K, shown[1].T))
         c = f.finish()
     except ValueError as e:
+        if "more surface" in str(e) and most < SURFACE:
+            return None
         raise Broken(f"the depth cannot be put together: {e}")
     checked.place(c["p"])
     return c

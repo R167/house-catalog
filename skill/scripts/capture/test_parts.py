@@ -220,6 +220,34 @@ class Opened(Case):
             here.close(), there.close()
 
 
+class Memory(Case):
+    PHONE, LARGE = 256 * 192, 640 * 480
+
+    def test_cells_by_the_memory_that_is_free(self):
+        cells = lambda free, maps, pixels, colours=False, streamed=True: fusion.most_cells(free, maps, pixels, colours, streamed) / 1e6
+        self.assertGreater(cells(2.2e9, 2400, self.PHONE), 8)                       # the largest walk measured: 8 million cells, 1.7 GB in all
+        self.assertLess(cells(2.2e9, 2400, self.PHONE, True), cells(2.2e9, 2400, self.PHONE) - 1.9)
+        self.assertLess(cells(4e9, 190, self.LARGE), 39)                            # took 6.2 GB
+        self.assertEqual(cells(2e9, 48, self.LARGE), 0)                             # took 2.8 GB
+        self.assertEqual(cells(100e9, 48, self.LARGE), 60)
+        self.assertEqual(cells(4e9, 1000, self.PHONE, True, False), cells(4e9, 2000, self.PHONE, True, False))       # photos: 2 GB of them are kept at most
+
+    def test_more_cells_than_there_is_memory_for(self):
+        """is no fault of the capture, unless a house has fewer"""
+        def add(*a):
+            raise ValueError(said)
+        was, fusion.house_capture = fusion.house_capture, types.SimpleNamespace(Fusion=lambda *a, **k: types.SimpleNamespace(add=add))
+        self.addCleanup(setattr, fusion, "house_capture", was)
+        one = [fusion.Map(0., rc.Camera(np.eye(3), np.eye(4), 3, 2), np.zeros((2, 3), "<u2"), lambda: None)]
+        said = "the capture has more surface than a house"
+        self.assertIsNone(fusion.compiled(one, .01, True, 1000))
+        with self.assertRaisesRegex(fusion.Broken, "more surface"):
+            fusion.compiled(one, .01, True)
+        said = "a pose that no phone has"
+        with self.assertRaisesRegex(fusion.Broken, "a pose"):
+            fusion.compiled(one, .01, True, 1000)
+
+
 class Maps(Case):
     """The depth maps of a recording, by the compiled module where there is one, and by numpy"""
 
