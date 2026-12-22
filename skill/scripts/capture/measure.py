@@ -57,7 +57,7 @@ def picture(s, id):
 
 # ---- in feet
 POINTS, WAYS = {"position", "center", "corners"}, {"normal"}
-LENGTHS = {"distance", "width", "height", "depth", "above_floor", "distance_from_camera", "bottom_above_floor", "top_above_floor", "rough", "spread"}
+LENGTHS = {"distance", "width", "height", "depth", "above_floor", "distance_from_camera", "bottom_above_floor", "top_above_floor", "others", "rough", "spread"}
 
 
 def in_house(r, place):
@@ -74,7 +74,7 @@ def in_house(r, place):
             return place.ways(v)
         if k in LENGTHS and isinstance(v, (int, float, np.number)) and not isinstance(v, bool):
             return float(v) * FT
-        return [turn("", x) for x in v] if isinstance(v, list) else v
+        return [turn(k, x) for x in v] if isinstance(v, list) else v
     return {"units": place.units(), **turn("", r)}
 
 

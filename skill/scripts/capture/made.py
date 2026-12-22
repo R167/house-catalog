@@ -107,3 +107,41 @@ def session(files):
 
 def capture(*stills, **more):
     return session(files(*stills, **more))
+
+
+# ---- a room that is known, in round feet of a house, z up. Its numbers stand in the tests as they are here: nothing of the skill computes them.
+#
+# x 10 to 24, y 28 to 42, its floor at 1 and its ceiling at 9. The phone began at 20, 35, 5, and what it calls ahead (-z) is -x in the house: it has the
+# wall x = 10 ten feet before it. A chest of 2 x 3 x 2.5 ft stands a foot from that wall. Photos are 4032 x 3024, so that their views are smaller, 1600 long,
+# and a point u to the right, v up and d ahead (feet) is at the pixel 799.5 + 800 u/d, 599.5 - 800 v/d of an upright view that is wide; one that is high has its middle at 599.5, 799.5.
+
+RECORD = dict(frame_x=20, frame_y=35, frame_z=5, frame_rotation=270)      # as the catalog has it: a compass
+LARGE = dict(size=(4032, 3024), K=[[2016., 0, 2015.5], [0, 2016., 1511.5], [0, 0, 1]], grid=(256, 192))
+
+
+def at(p, left=90):
+    """Points of the house, in feet, as the phone counts them; left: by how much the walk is turned, in degrees"""
+    x, y, z = np.moveaxis((np.asarray(p, float) - [20, 35, 5]) * .3048, -1, 0)
+    c, s = np.cos(np.radians(left)), np.sin(np.radians(left))
+    return np.stack([c * x + s * y, z, s * x - c * y], -1)
+
+
+CHEST = [11, 34, 1], [13, 37, 3.5]
+HOUSE = [tuple(at(corner).tolist() for corner in box) for box in (
+    ([0, 0, -9], [40, 90, 1]), ([0, 0, 9], [40, 90, 19]), ([0, 0, -9], [10, 90, 19]), ([24, 0, -9], [40, 90, 19]), ([0, 0, -9], [40, 28, 19]), ([0, 42, -9], [40, 90, 19]), CHEST)]
+
+
+def in_the_room(id="0001", eye=(20, 35, 5), target=(10, 35, 5), hold=0, **more):
+    """A photo from one place of the room to another"""
+    return still(id, look(at(eye), at(target), hold), HOUSE, hold=hold, **{**LARGE, **more})
+
+
+def planes():
+    """What the phone knew of it: the floor, one 3 ft lower in a place far off, and the walls x = 10 and y = 42"""
+    flat = lambda id, z, x0, y0, x1, y1: dict(id=id, world="w-a", surface="floor", center=at([x0, y0, z]).tolist(), normal=[0, 1, 0], boundary=at([[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]]).tolist())
+    wall = lambda id, x0, y0, x1, y1, normal: dict(id=id, world="w-a", surface="wall", center=at([x0, y0, 1]).tolist(), normal=normal, boundary=at([[x0, y0, 1], [x1, y1, 1], [x1, y1, 9], [x0, y0, 9]]).tolist())
+    return [flat("floor", 1, 10, 28, 24, 42), flat("lower", -2, 10, 60, 24, 70), wall("ahead", 10, 28, 10, 42, [0, 0, 1]), wall("right", 10, 42, 24, 42, [-1, 0, 0])]
+
+
+def room(*photos, **more):
+    return capture(*(photos or [in_the_room()]), planes_json=planes(), **more)
