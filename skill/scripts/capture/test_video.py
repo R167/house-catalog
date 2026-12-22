@@ -20,13 +20,18 @@ def test_near_pictures_go_together_and_a_gap_or_a_full_piece_begins_another():
     assert video.pieces(FILM, [], 2) == []
 
 
-def test_the_filter_counts_from_the_first_picture_of_the_piece():
-    assert video.chosen([7, 8, 9, 12]) == r"select=between(n\,0\,2)+between(n\,5\,5)"
+def test_the_filter_goes_by_the_time_from_where_ffmpeg_begins():
+    # It begins at 0.65 s, half way between pictures 6 and 7.
+    assert video.chosen(FILM, [7, 8, 9, 12]) == r"select=between(t\,0.000000\,0.300000)+between(t\,0.500000\,0.600000)"
+    assert video.chosen(FILM, [0, 29]) == r"select=between(t\,0.000000\,0.050000)+between(t\,2.850000\,3.900000)"
 
 
 def test_patience_grows_with_the_work_and_ends():
     assert 30 < video.patience(FILM, [0, 1]) < video.patience(FILM, [0, 29]) < 60
     assert video.patience(FILM, [0, 400_000]) == 300
+
+
+DRAWN = ["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=black:s=64x48:r=10:d=3,format=yuv444p,geq=lum=20+7*N:cb=128:cr=128,format=yuv420p", "-color_range", "tv"]
 
 
 @pytest.fixture(scope="module")
@@ -35,8 +40,7 @@ def film(tmp_path_factory):
     if not shutil.which("ffmpeg"):
         pytest.skip("no ffmpeg")
     path = tmp_path_factory.mktemp("film") / "a.mov"
-    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=black:s=64x48:r=10:d=3,format=yuv444p,geq=lum=20+7*N:cb=128:cr=128,format=yuv420p",
-                    "-g", "10", "-color_range", "tv", "-movflags", "+faststart", str(path)], check=True, timeout=20)
+    subprocess.run([*DRAWN, "-g", "10", "-movflags", "+faststart", str(path)], check=True, timeout=20)
     return path
 
 
@@ -54,6 +58,34 @@ def test_each_picture_is_the_one_that_was_asked_for(film):
     rated = list(video.pictures(f"file:{film}", FILM, wanted, 64, 48, problems, rated=True))
     assert [r[0] for r in rated] == wanted and all(r[2] < .1 for r in rated)
     assert problems == []
+
+
+def test_a_broken_picture_moves_none_of_those_after_it(tmp_path):
+    """Every picture is a key picture here, so that each shows its own number whatever is broken before it."""
+    if not shutil.which("ffmpeg"):
+        pytest.skip("no ffmpeg")
+    path, problems = tmp_path / "a.mov", []
+    subprocess.run([*DRAWN, "-g", "1", str(path)], check=True, timeout=20)
+    places = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "packet=size,pos", "-of", "csv=p=0", str(path)], check=True, capture_output=True, text=True, timeout=20).stdout.split()
+    film = bytearray(path.read_bytes())
+    size, at = map(int, places[4].split(","))
+    film[at:at + size] = bytes(size)
+    path.write_bytes(film)
+    assert numbers(path, [3, 4, 5, 12, 29], problems) == [(i, i) for i in (3, 5, 12, 29)]
+    assert len(problems) == 1 and problems[0].startswith("1 pictures of the video, the first at 0.4 s, cannot be read")
+    # Nobody asked for the broken one: ffmpeg still says that there is one, and so do we.
+    assert numbers(path, [3, 5], problems) == [(3, 3), (5, 5)]
+    assert len(problems) == 2 and "damaged between 0.3 and 0.5 s" in problems[1]
+
+
+def test_a_video_that_does_not_begin_at_0(tmp_path):
+    if not shutil.which("ffmpeg"):
+        pytest.skip("no ffmpeg")
+    path, problems = tmp_path / "a.mov", []
+    subprocess.run([*DRAWN, "-g", "10", "-output_ts_offset", "0.5", str(path)], check=True, timeout=20)
+    at = video.times(f"file:{path}")
+    assert at[0] == SECOND // 2
+    assert numbers(path, [2, 25], problems, at) == [(2, 2), (25, 25)] and problems == []
 
 
 def test_what_is_listed_and_not_there_is_told_and_the_rest_comes(film, tmp_path):
@@ -105,8 +137,9 @@ def test_one_that_dies_is_noticed_at_once(started):
 
 
 def test_nothing_goes_on_when_nobody_asks_for_the_rest(started, monkeypatch):
-    # The first piece is there at once, the second never comes.
-    processes = started('for file; do :; done; case "$*" in *"-ss 0.0"*) head -c 9216 /dev/zero > /dev/fd/${file#pipe:};; *) exec tail -f /dev/null;; esac')
+    # The first piece is there at once, with its time; the second never comes.
+    processes = started('''for a; do case "$last" in rgb24) into=${a#pipe:};; framecrc) times=${a#pipe:};; esac; last=$a; done
+case "$*" in *"-ss 0.0"*) head -c 9216 /dev/zero > /dev/fd/$into; echo "0, 0, 0, 1, 768, 0x0" > /dev/fd/$times;; *) exec tail -f /dev/null;; esac''')
     monkeypatch.setattr(video.needs, "cores", lambda: 2)
     reader = video.pictures("x", FILM, [0, 25], 64, 48, [])
     assert next(reader)[0] == 0
