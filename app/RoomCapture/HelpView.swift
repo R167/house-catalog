@@ -8,12 +8,13 @@ struct HelpView: View {
         NavigationStack {
             List {
                 Section("Walks") {
-                    step("1.circle.fill", "Aim and tap Capture", "Stand a few feet away and put the circle on the item. Hold still until the second vibration.")
+                    step("1.circle.fill", "Aim and tap Capture", "Stand a few feet away and put the circle on the item. For a label with small print, go close, about a foot. Hold still until the second vibration.")
                     step("2.circle.fill", "Say what it is", "For example, \u{201C}Outlet behind the nightstand, the lamp is plugged in here.\u{201D} Finish talking before the next capture.")
                     step("checklist", "Capture everything you mention", "Include windows and doors. Items you only talk about have no exact location.")
                     step("arrow.uturn.backward", "Undo a capture", "Say \u{201C}ignore that one.\u{201D}")
                     step("text.bubble", "Comments about the room", "Say them at any time. They don\u{2019}t need a capture.")
                     step("lightbulb", "Turn on the lights and walk slowly")
+                    step("door.left.hand.open", "Open closets and look behind open doors", "What a door hides isn\u{2019}t recorded.")
                 }
                 Section("Photos") {
                     step("camera.viewfinder", "Fit the whole item in the photo", "Include some floor and wall around it, so it can be measured.")

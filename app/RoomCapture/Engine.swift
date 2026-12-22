@@ -257,6 +257,8 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
                                os: UIDevice.current.systemVersion, lidar: true, locale: locale?.identifier)
         t0 = CACurrentMediaTime()
         info.clock.started_uptime = t0
+        if let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+           let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String { info.app = .init(version: v, build: b) }
         info.video_format = session.configuration.map { "\(Int($0.videoFormat.imageResolution.width))x\(Int($0.videoFormat.imageResolution.height))@\($0.videoFormat.framesPerSecond)" }
         do {
             let w = try SessionWriter(root: Self.root, info: info)

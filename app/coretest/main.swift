@@ -123,6 +123,14 @@ do {
     check("a row with one is not written, the others are", Finalizer.rows(PathRow.self, w.dir.appendingPathComponent("poses.jsonl")).map(\.t) == [1, 4] && !text.contains("nan") && !text.contains("inf") && said == 0, text.count.description)
 }
 
+print("the session's row")
+do {
+    var info = SessionInfo(id: "x-walk", mode: "walk", started_utc: "2030-01-01T10:00:00.000Z", device: "synthetic", os: "0", lidar: true)
+    info.app = .init(version: "1.0", build: "7")
+    let row = try JSONSerialization.jsonObject(with: SessionWriter.encoder().encode(info)) as? [String: Any]
+    check("says which app wrote it", row?["app"] as? [String: String] == ["version": "1.0", "build": "7"])
+}
+
 print("deleting, with a way back")
 do {
     let fm = FileManager.default, base = fm.temporaryDirectory.appendingPathComponent("trash-\(UUID().uuidString)")
