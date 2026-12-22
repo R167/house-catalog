@@ -1,4 +1,5 @@
 """Single functions of the scripts beside this file, each on a few numbers. python -B test_parts.py"""
+import concurrent.futures
 import contextlib
 import faulthandler
 import os
@@ -8,6 +9,7 @@ import tempfile
 import time
 import types
 import unittest
+import zipfile
 import zlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -79,6 +81,14 @@ class Limited(Case):
         self.assertEqual(self.run_("import time; time.sleep(60)", 30, types.SimpleNamespace(is_set=lambda: True)), (None, ""))
 
 
+class Order(Case):
+    def test_what_runs_at_the_same_time(self):
+        for free, minutes, want in ((6e9, 8, [3]), (4e9, 8, [2, 1]), (2e9, 8, [1, 1, 1]), (2.5e9, 1, [3]), (0, 0, [1, 1, 1])):
+            stages, _ = rc.order(free, minutes)
+            self.assertEqual([len(s) for s in stages], want, (free, minutes))
+            self.assertEqual(sum(stages, []), ["views", "walls", "depth"])
+
+
 class Pieces(Case):
     """What ffmpeg writes. The program in its place is a real process here, as its code and its silence are what it is about."""
 
@@ -147,6 +157,21 @@ def by_numpy():
         yield
     finally:
         fusion.house_capture = was
+
+
+class Opened(Case):
+    def test_each_thread_has_its_own(self):
+        """It takes a zip on the disk and a second thread to see that."""
+        with tempfile.TemporaryDirectory() as folder, concurrent.futures.ThreadPoolExecutor(1) as other:
+            path = pathlib.Path(folder) / "a.zip"
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("a", "one")
+            mine = rc.opened(path)
+            here, there = mine(), other.submit(mine).result(5)
+            self.assertIs(mine(), here)
+            self.assertIsNot(there.fp, here.fp)
+            self.assertEqual((here.read("a"), there.read("a")), (b"one", b"one"))
+            here.close(), there.close()
 
 
 class Maps(Case):

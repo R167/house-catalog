@@ -81,6 +81,17 @@ def unpack(z, member):
     return b"".join(parts)
 
 
+def opened(path):
+    """Gives each thread that asks the zip, opened for that thread alone: two that read through one open file can move each other's place in it."""
+    own = threading.local()
+
+    def mine():
+        if not hasattr(own, "zip"):
+            own.zip = zipfile.ZipFile(path)
+        return own.zip
+    return mine
+
+
 def unit(v):
     return v / np.linalg.norm(v)
 
@@ -586,7 +597,8 @@ class Session:
                 there = sorted(n for n in os.listdir(folder) if n.endswith(".zip")) if os.path.isdir(folder) else []
                 raise SystemExit(f"no capture at {self.path!r}" + (f"; the zips there are {some(there)}" if there else ""))
             try:
-                z = zipfile.ZipFile(self.path)
+                mine = opened(self.path)
+                z = mine()
             except zipfile.BadZipFile as e:
                 raise Broken(f"{self.path} is no zip, or was cut off: {e}")
             root = next((n for n in z.namelist() if n.endswith("/session.json") and n.count("/") == 1), None)
@@ -601,7 +613,7 @@ class Session:
                 elif n and not n.endswith("/") and self._own(n, stat.S_ISLNK(i.external_attr >> 16)):
                     self._start[n] = i
             self._size = {n: i.file_size for n, i in self._start.items()}
-            self._read = lambda n: unpack(z, self._start[n])
+            self._read = lambda n: unpack(mine(), self._start[n])
         self.names = set(self._size)
         self.info = self.json("session.json", checked.SESSION)
         for f in self.info.get("files") or []:
@@ -1339,6 +1351,16 @@ def limited(call, limit, told, stop=None):
             told(rest.decode(errors="replace") + "\n")
 
 
+def order(free, minutes):
+    """The slow parts of start, those together that may run at the same time, by the bytes of memory that are free (0 where there is one processor alone) and the minutes
+    of depth. Measured: 3 GB in all for 5 minutes, 4.5 GB for 14 (depth 2.2, walls 1.7, views 0.5). depth reads a cloud of its own first and only then asks for that of walls, which is made by then."""
+    if free > 2e9 + .3e9 * minutes:
+        return [["views", "walls", "depth"]], "all at the same time"
+    if free > 3e9:
+        return [["views", "walls"], ["depth"]], "the photos and the walls at the same time, then the depth"
+    return [["views"], ["walls"], ["depth"]], "one after the other, as this computer has little memory or one processor"
+
+
 def start(s, out):
     """All that one has to know of a capture before working on it: what takes no time first, then the slow parts, each in a process of its own."""
     at = lambda name: os.path.join(out, name)
@@ -1353,11 +1375,9 @@ def start(s, out):
     depth = ("depth", "what the depth shows, in feet", ["depth", at("depth")], at("depth/overview.png"))
     walls = ("walls", "the walls, in feet", ["walls", at("walls")], at("walls/walls.png"))
     long = min(60, s._size.get("depth.bin", 0) / 11e6)                    # minutes, by the depth there is and not by what the capture says of itself
-    # walls makes the cloud, which depth takes its axes from: depth comes after it. The photos need little and go beside it.
-    together = needs.memory() > 3e9 and needs.cores() > 1
-    stages = [[views, walls], [depth]] if together else [[views], [walls], [depth]]
-    print(f"\n== being made now, {'the photos and the walls at the same time, then the depth' if together else 'one after the other, as this computer has little memory or one processor'}."
-          " Go on with what is above meanwhile")
+    stages, how = order(needs.memory() if needs.cores() > 1 else 0, long)
+    stages = [[dict(views=views, walls=walls, depth=depth)[name] for name in stage] for stage in stages]
+    print(f"\n== being made now, {how}. Go on with what is above meanwhile")
     for _, title, _, file in (views, walls, depth):
         print(f"  {file}: {title}")
     sys.stdout.flush()
