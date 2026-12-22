@@ -18,6 +18,7 @@ def test_near_pictures_go_together_and_a_gap_or_a_full_piece_begins_another():
     assert video.pieces(FILM, [0, 1, 5, 25, 26, 27], 9) == [[0, 1, 5], [25, 26, 27]]
     assert video.pieces(FILM, [0, 1, 2, 3, 4], 2) == [[0, 1], [2, 3], [4]]
     assert video.pieces(FILM, [], 2) == []
+    assert video.pieces(FILM, [0, 10, 20, 29], 9) == [[0, 10, 20, 29]]     # 2.9 s in all, but never more than 1 s without a picture
 
 
 def test_the_filter_goes_by_the_time_from_where_ffmpeg_begins():
@@ -155,6 +156,62 @@ def test_ffmpeg_begins_between_two_pictures(monkeypatch):
     for wanted, start in ((7, "0.650000"), (0, "0.000000")):
         with pytest.raises(RuntimeError, match=f"^{start}$"):
             list(video.pictures("x", FILM, [wanted], 64, 48, []))
+
+
+@pytest.fixture
+def asked(monkeypatch):
+    """Stand-ins for ffmpeg that write nothing and are done at once. Gives what each was called with, how many ran beside each other at most, and how long each was waited for, on a clock that each start moves on by 10 s"""
+    seen = dict(calls=[], most=0, waits=[], now=0, running=0)
+
+    class Done:
+        returncode = 0
+
+        def __init__(self, call, **_):
+            seen["calls"].append(call)
+            seen["now"] += 10
+            seen["running"] += 1
+            seen["most"] = max(seen["most"], seen["running"])
+
+        def wait(self, limit):
+            seen["waits"].append(limit)
+            seen["running"] -= 1
+
+    monkeypatch.setattr(video.subprocess, "Popen", Done)
+    monkeypatch.setattr(video.time, "monotonic", lambda: seen["now"])
+    monkeypatch.setattr(video.needs, "cores", lambda: 3)
+    monkeypatch.setattr(video.needs, "memory", lambda: 1.2e9)
+    return seen
+
+
+def test_no_ffmpeg_writes_more_than_a_piece(asked, monkeypatch):
+    """A picture of 64 x 48 has 9216 bytes: two go into 20,000, and four pictures take two calls"""
+    monkeypatch.setattr(video, "PIECE", 20_000)
+    list(video.pictures("x", FILM, [0, 1, 2, 3], 64, 48, []))
+    assert [c[c.index("-frames:v") + 1] for c in asked["calls"]] == ["2", "2"]
+    assert [(c[c.index("-ss") + 1], c[c.index("-t") + 1]) for c in asked["calls"]] == [("0.000000", "0.150000"), ("0.150000", "0.200000")]
+
+
+@pytest.mark.parametrize("cores, memory, most", [(3, 1.2e9, 2), (3, 9e9, 3), (2, 9e9, 2), (3, 1e8, 1)])
+def test_as_many_side_by_side_as_there_are_cores_and_half_gigabytes(asked, monkeypatch, cores, memory, most):
+    monkeypatch.setattr(video.needs, "cores", lambda: cores)
+    monkeypatch.setattr(video.needs, "memory", lambda: memory)
+    list(video.pictures("x", FILM * 20, [0, 5, 10, 15, 20], 64, 48, []))
+    assert len(asked["calls"]) == 5 and asked["most"] == most
+
+
+def test_each_is_waited_for_from_when_it_began(asked, monkeypatch):
+    """Starts at 0 and at 10 s, and it is 20 s when the first is waited for: 80 and 90 of their 100 s are left"""
+    monkeypatch.setattr(video, "patience", lambda at, piece: 100)
+    list(video.pictures("x", FILM, [0, 25], 64, 48, []))
+    assert asked["waits"] == [80, 90]
+
+
+def test_a_video_from_a_stranger_opens_nothing_else_and_has_a_largest_picture(asked):
+    list(video.pictures("x", FILM, [0], 64, 48, []))
+    call = asked["calls"][0]
+    before = call[:call.index("-i")]
+    for name, value in (("-protocol_whitelist", "file,subfile"), ("-codec_whitelist", "hevc,h264"), ("-f", "mov"), ("-max_pixels", "12582912")):
+        assert before[before.index(name) + 1] == value
 
 
 def test_detail_by_hand():
