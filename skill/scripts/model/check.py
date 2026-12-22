@@ -3,7 +3,8 @@
 usage: check.py HOUSE.glb HOUSE.json
 
 Fails: a part that is open or inside out, a cut 4 ft over a floor that does not close, a part outside of level_*, roof and site or in the wrong one,
-a door, window or opening with a wall, roof, ceiling or ground across it. Lists: parts of different color in one plane (they would flicker)."""
+a door, window or opening with a wall, roof, ceiling or ground across it. A place is x,y,z of its middle in feet, as in house.toml, and its size along x, y and z. Look there for two solids that cross at a very flat angle, or all but share a face.
+Lists: parts of different color in one plane (they would flicker)."""
 import argparse
 import collections
 import json
@@ -28,6 +29,27 @@ def faces(tris):
     return n, size
 
 
+def places(spots, most=3):
+    """where some small things are, those that touch as one: the largest first, each with its middle and its size. spots: the corners of each"""
+    low, high, out = np.array([s.min(0) for s in spots]), np.array([s.max(0) for s in spots]), []
+    while len(low):
+        a, b = low[0], high[0]
+        while True:
+            here = ((low <= b + .02) & (high >= a - .02)).all(1)
+            c, d = low[here].min(0), high[here].max(0)
+            if (c == a).all() and (d == b).all():
+                break
+            a, b = c, d
+        out.append((a, b))
+        low, high = low[~here], high[~here]
+    out.sort(key=lambda ab: -np.linalg.norm(ab[1] - ab[0]))
+    said = []
+    for a, b in out[:most]:
+        x, y, z = (a + b) / 2 + 0.
+        said.append(f"at {x:.2f},{y:.2f},{z:.2f}, " + " x ".join(f"{v:.2f}" if v >= .01 or v == 0 else f"{v:.1g}" for v in (b - a)) + " ft")
+    return "; ".join(said) + (f"; and in {len(out) - most} more places" if len(out) > most else "")
+
+
 def unsound(parts):
     for p in parts:
         edges = collections.Counter()
@@ -35,14 +57,17 @@ def unsound(parts):
             v = [tuple(c) for c in tri]
             if len(set(v)) == 3:
                 edges.update([(v[0], v[1]), (v[1], v[2]), (v[2], v[0])])
-        open_ = sum(edges[b, a] != n for (a, b), n in list(edges.items()))
+        open_ = [np.array(e) * 5e-4 for e, n in list(edges.items()) if edges[e[::-1]] != n]
         volume = np.einsum("ij,ij->", p["tris"][:, 0], np.cross(p["tris"][:, 1], p["tris"][:, 2])) / 6
-        if open_ or volume <= 0:
-            yield f"{p['name']}: {open_} open edges, volume {volume:.3f}"
+        if open_:
+            yield f"{p['name']}: not closed, {len(open_)} open edges {places(open_)}"
+        elif volume <= 0:
+            yield f"{p['name']}: inside out, or without any inside: its volume is {volume:.3f} cubic ft"
         n, size = faces(p["tris"])
         ok = size > 1e-7
-        if (((n[ok] / size[ok][:, None]) * p["normals"][ok].mean(1)).sum(1) < .999).any():
-            yield f"{p['name']}: its normals do not agree with its faces"
+        wrong = p["tris"][ok][((n[ok] / size[ok][:, None]) * p["normals"][ok].mean(1)).sum(1) < .999]
+        if len(wrong):
+            yield f"{p['name']}: the normals of {len(wrong)} faces do not agree with them {places(wrong)}"
 
 
 def section(tris, z):

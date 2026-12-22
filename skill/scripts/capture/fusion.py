@@ -633,7 +633,7 @@ def kept(s, world=None, stills=False, rate=None, say=print):
 
     def read():
         try:
-            with np.load(path) as z:
+            with np.load(path, allow_pickle=False) as z:
                 c = {k: z[k] for k in ("p", "n", "c", "maps")}
         except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
             return None
@@ -642,7 +642,9 @@ def kept(s, world=None, stills=False, rate=None, say=print):
         return c
     try:
         os.makedirs(folder, exist_ok=True)
-        lock = open(path + ".lock", "w")
+        if os.path.islink(folder):
+            raise OSError(0, "it is a link to somewhere else")
+        lock = os.fdopen(os.open(path + ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600), "r+")
     except OSError as e:
         say(f"the cloud is not kept: {e.strerror}: {folder}")
         with turn(say):
@@ -655,14 +657,16 @@ def kept(s, world=None, stills=False, rate=None, say=print):
                 with turn(say):
                     c = fuse(s, world, stills=stills, rate=rate, say=say)
                 c = {"p": c["p"].astype("f4"), "n": c["n"].astype("f4"), "c": c["c"], "maps": c["maps"].astype("<u2")}
-                new = f"{path}.{os.getpid()}"
+                new = None
                 try:
-                    with open(new, "wb") as f:
+                    f, new = tempfile.mkstemp(prefix="cloud-", dir=folder)
+                    with os.fdopen(f, "wb") as f:
                         np.savez(f, **c)
                     os.replace(new, path)                                  # never half a file under its name
                 except OSError as e:
                     say(f"the cloud is not kept: {e.strerror}: {path}")
-                    pathlib.Path(new).unlink(missing_ok=True)
+                    if new:
+                        pathlib.Path(new).unlink(missing_ok=True)
     return c
 
 

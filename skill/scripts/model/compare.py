@@ -42,7 +42,7 @@ def apart(points, tris):
 
 def report(old, new, within=.001):
     """prints what differs between two files; gives whether anything does"""
-    old, new = ({p["name"]: p for p in glb.read(f)} for f in (old, new))
+    old, new = (glb.by_name(glb.read(f)) for f in (old, new))
     rng, rows = np.random.default_rng(0), []
     for n in sorted(old.keys() & new.keys()):
         p, q = old[n]["tris"], new[n]["tris"]

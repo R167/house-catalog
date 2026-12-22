@@ -30,7 +30,7 @@ import glb
 import outside
 import solids as S
 import stairs
-from describe import KINDS, SLAB, Description
+from describe import KINDS, SLAB, Description, whole
 from limits import Mistake, within
 
 MATERIALS = dict(
@@ -38,6 +38,7 @@ MATERIALS = dict(
     door=(.78, .74, .66), glass=(.55, .72, .85), white=(.97, .97, .96), stair=(.66, .42, .24), wood=(.72, .52, .33), tile=(.80, .82, .82), carpet=(.66, .62, .60),
     deck=(.58, .38, .25), paving=(.56, .48, .42), ground=(.42, .36, .28), dark=(.12, .11, .10), metal=(.45, .42, .40))
 LEAF = .14  # feet: how thick a door is
+HIGH = 200  # feet: over every roof
 OUTSIDE_DEEP = .62  # feet: what of a wall is this near the outline counts as its outside part
 
 
@@ -72,30 +73,31 @@ class House(Description):
         self.nodes[name]["solid"] = how(self.made(name), solid)
 
     # ---- walls: the outline of a level less its rooms. Outside they run from under their own floor to under the next one.
-    def walls(self):
-        for name, v in self.levels.items():
-            n, outline = self.number, self.region(v["outline"])
-            floor, top = n(v["floor"]), n(v["top"])
-            under = n(v.get("under", floor - SLAB))
-            left = outline.difference(self.region(f"rooms {name}"))
-            edge = S.ring(outline, OUTSIDE_DEEP)
-            outside = S.prism(left.intersection(edge), floor - SLAB, n(v.get("outside_top", top)))
-            if under < floor - SLAB - 1e-6:
-                outside += S.prism(S.ring(outline, self.wall), under, floor - SLAB)
-                inner = S.grow(outline, -self.wall).difference(self.holes(name, "structure"))
-                self.add(f"structure_{name}-floor", f"level_{name}", S.prism(inner, under, floor - SLAB), "structure")
-            inside = S.prism(left.difference(edge), floor - SLAB, n(v.get("inside_top", top)))
-            for part, solid, material in (("exterior", outside, "outside"), ("interior", inside, "wall")):
-                self.add(f"walls_{name}_{part}", f"level_{name}", self.roofed(solid, v.get("roofs")), material)
-            if "foundation" in v:
-                deep = S.prism(outline, n(v["foundation"]), floor - SLAB)
-                for r in self.rooms.values():  # a room whose floor is higher stands on concrete
-                    if r["level"] == name and r.get("kind") != "crawl" and r.get("floor", True) and self.floor_of(r) > floor + 1e-6:
-                        deep += S.prism(self.floor_region(r), floor - SLAB - .01, self.floor_of(r) - SLAB)
-                self.add(f"foundation_{name}", f"level_{name}", deep, "concrete")
-        for w in self.rows("wing"):
-            rooms = self.region(f"rooms {w['level']}")
-            self.add(f"walls_{w['level']}_{w['name']}", f"level_{w['level']}", S.prism(self.region(w["outline"]).difference(rooms), self.number(w["under"]), self.number(w["top"])), "outside")
+    def make_level(self, v):
+        name = v["name"]
+        n, outline = self.number, self.region(v["outline"])
+        floor, top = n(v["floor"]), n(v["top"])
+        under = n(v.get("under", floor - SLAB))
+        left = outline.difference(self.region(f"rooms {name}"))
+        edge = S.ring(outline, OUTSIDE_DEEP)
+        outside = S.prism(left.intersection(edge), floor - SLAB, n(v.get("outside_top", top)))
+        if under < floor - SLAB - 1e-6:
+            outside += S.prism(S.ring(outline, self.wall), under, floor - SLAB)
+            inner = S.grow(outline, -self.wall).difference(self.holes(name, "structure"))
+            self.add(f"structure_{name}-floor", f"level_{name}", S.prism(inner, under, floor - SLAB), "structure")
+        inside = S.prism(left.difference(edge), floor - SLAB, n(v.get("inside_top", top)))
+        for part, solid, material in (("exterior", outside, "outside"), ("interior", inside, "wall")):
+            self.add(f"walls_{name}_{part}", f"level_{name}", self.roofed(solid, v.get("roofs")), material)
+        if "foundation" in v:
+            deep = S.prism(outline, n(v["foundation"]), floor - SLAB)
+            for r in self.rooms.values():  # a room whose floor is higher stands on concrete
+                if r["level"] == name and r.get("kind") != "crawl" and r.get("floor", True) and self.floor_of(r) > floor + 1e-6:
+                    deep += S.prism(self.floor_region(r), floor - SLAB - .01, self.floor_of(r) - SLAB)
+            self.add(f"foundation_{name}", f"level_{name}", deep, "concrete")
+
+    def make_wing(self, w):
+        rooms = self.region(f"rooms {w['level']}")
+        self.add(f"walls_{w['level']}_{w['name']}", f"level_{w['level']}", S.prism(self.region(w["outline"]).difference(rooms), self.number(w["under"]), self.number(w["top"])), "outside")
 
     def roofed(self, solid, roofs):
         return S.below(solid, map(self.plane, roofs), self.roof_thick) if roofs else solid
@@ -135,40 +137,33 @@ class House(Description):
         height = lambda x, y: z + float(np.interp(y if axis == "y" else x, at, high))
         return S.union(S.prism(p, height, lambda x, y: height(x, y) + SLAB) for p in pieces)
 
-    def make_rooms(self):
-        strips, order = self.doorways(), list(self.levels)
-        for slug, r in self.rooms.items():
-            level, node, outline = r["level"], f"room_{slug}", self.region(r["outline"])
-            self.add(node, f"level_{level}", slug=slug, kind=r.get("kind", "room"), level=level, conf=r["conf"])
-            z = self.floor_of(r)
-            if r.get("floor", True):
-                floor = self.floor_region(r).difference(self.holes(level, "floor"))
-                if slug in strips:
-                    others = self.region(f"rooms {level}").difference(outline.buffer(.001))
-                    floor = unary_union([floor, *(S.grow(q, .002) for q in strips[slug])]).difference(others).difference(self.holes(level, "floor"))
-                floor = unary_union([floor, *(S.grow(self.region(q), .0001) for q in r.get("floor_also", []))])
-                self.add(f"floor_{slug}", node, S.prism(floor, z - self.number(r.get("thick", SLAB)), z + self.number(r.get("raised", 0))), r.get("material", "wood"))
-            if r.get("ceiling", 0) and r.get("ceiling_drawn", True):
-                region = self.region(r.get("ceiling_outline", r["outline"]))
-                if order.index(level) + 1 < len(order):
-                    region = region.difference(self.holes(order[order.index(level) + 1], "ceiling"))
-                self.add(f"ceil_{slug}", node, self.ceiling(r, region), r.get("ceiling_material", "ceiling"))
-        for o in self.rows("outdoor"):
-            self.add(f"room_{o['slug']}", "site", slug=o["slug"], kind="outdoor", level=o["level"], conf=o["conf"])
-            z = self.number(o["z"])
-            solid = self._solid(dict(sheet=o["sheet"])) if "sheet" in o else S.prism(self.region(o["outline"]), z - self.number(o.get("thick", .15)), z)
-            if o.get("trim"):
-                solid ^= S.prism(self.region(o["outline"]), -1e3, 1e3)
-            self.add(f"floor_{o['slug']}", f"room_{o['slug']}", solid, o.get("material", "paving"))
-            if "edge" in o:
-                outside.edge(self, o)
+    def make_room(self, r, strips):
+        slug, order = r["slug"], list(self.levels)
+        level, node, outline = r["level"], f"room_{slug}", self.region(r["outline"])
+        self.add(node, f"level_{level}", slug=slug, kind=r.get("kind", "room"), level=level, conf=r["conf"])
+        z = self.floor_of(r)
+        if r.get("floor", True):
+            floor = self.floor_region(r).difference(self.holes(level, "floor"))
+            if slug in strips:
+                others = self.region(f"rooms {level}").difference(outline.buffer(.001))
+                floor = unary_union([floor, *(S.grow(q, .002) for q in strips[slug])]).difference(others).difference(self.holes(level, "floor"))
+            floor = unary_union([floor, *(S.grow(self.region(q), .0001) for q in r.get("floor_also", []))])
+            self.add(f"floor_{slug}", node, S.prism(floor, z - self.number(r.get("thick", SLAB)), z + self.number(r.get("raised", 0))), r.get("material", "wood"))
+        if r.get("ceiling", 0) and r.get("ceiling_drawn", True):
+            region = self.region(r.get("ceiling_outline", r["outline"]))
+            if order.index(level) + 1 < len(order):
+                region = region.difference(self.holes(order[order.index(level) + 1], "ceiling"))
+            self.add(f"ceil_{slug}", node, self.ceiling(r, region), r.get("ceiling_material", "ceiling"))
 
-        for d in self.rows("deck"):
-            outside.deck(self, d)
-        for g in self.rows("ground"):
-            outside.ground(self, g)
-        for f in self.rows("fence"):
-            fence.build(self, f)
+    def make_outdoor(self, o):
+        self.add(f"room_{o['slug']}", "site", slug=o["slug"], kind="outdoor", level=o["level"], conf=o["conf"])
+        z = self.number(o["z"])
+        solid = self._solid(dict(sheet=o["sheet"])) if "sheet" in o else S.prism(self.region(o["outline"]), z - self.number(o.get("thick", .15)), z)
+        if o.get("trim"):
+            solid ^= S.prism(self.region(o["outline"]), -1e3, 1e3)
+        self.add(f"floor_{o['slug']}", f"room_{o['slug']}", solid, o.get("material", "paving"))
+        if "edge" in o:
+            outside.edge(self, o)
 
     # ---- doors and windows
     def leaf_out(self, o, p, q):
@@ -190,129 +185,127 @@ class House(Description):
         far, side = min(walls)
         return side * (far - LEAF / 2 - .02)  # a hair behind the wall's face, so that the two do not flicker
 
-    def make_openings(self):
-        for o in self.rows("opening"):
-            if o["kind"] not in KINDS:
-                raise Mistake(f"[[opening]] {o['slug']}: kind is one of {', '.join(KINDS)}")
-            p, q, z0, z1, _ = self.opening(o)
-            slug, node, lap = o["slug"], KINDS[o["kind"]] + o["slug"], .02  # it goes into the wall around it by this much
-            self.add(node, f"level_{o['level']}", slug=slug, kind=o["kind"], level=o["level"], rooms=o["rooms"], conf=o["conf"])
-            long = float(np.linalg.norm(q - p))
-            u = (q - p) / long
-            if o["kind"] == "window":
-                edge = .14
-                frame = S.bar(p - u * lap, q + u * lap, .2, z0 - lap, z1 + lap) - S.bar(p + u * edge, q - u * edge, 1.2, z0 + edge, z1 - edge)
-                panes = o.get("panes", 1 if long < 4 else 2 if long < 7 else 4)
-                for k in range(1, panes):
-                    c = p + (q - p) * k / panes
-                    frame += S.bar(c - u * .1, c + u * .1, .2, z0, z1)
-                self.add(f"frame_{slug}", node, frame, "white")
-                self.add(f"glass_{slug}", node, S.bar(p + u * edge, q - u * edge, .05, z0 + edge, z1 - edge), "glass")
-            elif o["kind"] != "opening":
-                owner = self.rooms.get(o["rooms"][0], {})
-                p, q = (c + np.array([-u[1], u[0]]) * self.leaf_out(o, p, q) for c in (p, q))
-                up = self.number(owner.get("raised", 0))  # over the floor whose strip it stands in
-                self.add(f"leaf_{slug}", node, S.bar(p - u * lap, q + u * lap, LEAF if o["kind"] == "door" else .2, z0 + up, z1 + lap), o.get("material", "door" if o["kind"] == "door" else "white"))
+    def make_opening(self, o):
+        if o["kind"] not in KINDS:
+            raise Mistake(f"[[opening]] {o['slug']}: kind is one of {', '.join(KINDS)}")
+        p, q, z0, z1, _ = self.opening(o)
+        slug, node, lap = o["slug"], KINDS[o["kind"]] + o["slug"], .02  # it goes into the wall around it by this much
+        self.add(node, f"level_{o['level']}", slug=slug, kind=o["kind"], level=o["level"], rooms=o["rooms"], conf=o["conf"])
+        long = float(np.linalg.norm(q - p))
+        u = (q - p) / long
+        if o["kind"] == "window":
+            edge = .14
+            frame = S.bar(p - u * lap, q + u * lap, .2, z0 - lap, self.top(o, lap)) - S.bar(p + u * edge, q - u * edge, 1.2, z0 + edge, self.top(o, -edge))
+            panes = o.get("panes", 1 if long < 4 else 2 if long < 7 else 4)
+            for k in range(1, panes):
+                c = p + (q - p) * k / panes
+                frame += S.bar(c - u * .1, c + u * .1, .2, z0, self.top(o))
+            self.add(f"frame_{slug}", node, frame, o.get("frame", "white"))
+            self.add(f"glass_{slug}", node, S.bar(p + u * edge, q - u * edge, .05, z0 + edge, self.top(o, -edge)), "glass")
+        elif o["kind"] != "opening":
+            owner = self.rooms.get(o["rooms"][0], {})
+            p, q = (c + np.array([-u[1], u[0]]) * self.leaf_out(o, p, q) for c in (p, q))
+            up = self.number(owner.get("raised", 0))  # over the floor whose strip it stands in
+            self.add(f"leaf_{slug}", node, S.bar(p - u * lap, q + u * lap, LEAF if o["kind"] == "door" else .2, z0 + up, z1 + lap), o.get("material", "door" if o["kind"] == "door" else "white"))
 
     # ---- stairs: each tread is what of its flight lies between its own front edge and the next one's; without an outline, it is the four corners of the two
-    def make_stairs(self):
-        for s in self.rows("stair"):
-            z0, z1 = self.number(s.get("from", self.levels[s["level"]]["floor"])), self.number(s["to"])
-            rise, k, steps = (z1 - z0) / s["risers"], 0, []
-            known = self.steps[s["slug"]] = {"from": z0, "edges": [], "treads": []}
-            outlines, free = [], []
-            for f in s["flight"]:
-                edges = self.edges(f["edges"])
-                known["edges"] += edges
-                if "outline" in f:
-                    outline = self.region(f["outline"])
-                    treads = [outline.intersection(S.beyond(*e)) for e in edges]
-                    treads = [a.difference(S.beyond(*e)) for a, e in zip(treads, edges[1:])] + treads[-1:]
-                    outlines += [outline] * len(edges)
-                    free += [(self.points(f["free"]), self.number(f["over"]) if "over" in f else None) if "free" in f else None] * len(edges)
-                else:
-                    treads = [S.grow(Polygon([*a, *b[::-1]]), .004) for a, b in zip(edges, edges[1:])]
-                for tread in treads:
-                    k += 1
-                    low = z0 + rise * k - self.number(s["deep"]) if "deep" in s else max(z0, z0 + rise * (k - 2))  # two risers deep, so that the steps are one solid
-                    steps.append(S.prism(tread, low, z0 + rise * k))
-                    known["treads"].append((tread, z0 + rise * k))
-            if k != s["risers"] - 1:
-                raise Mistake(f"[[stair]] {s['slug']}: {s['risers']} risers have {s['risers'] - 1} treads, but its flights have {k}")
-            node = s.get("node", s["slug"].replace("stairs-", "stairs_", 1))
-            built = "tread" in s  # with all its parts; if not, it is one solid
-            self.add(node, s.get("parent", f"level_{s['level']}"), None if built else S.union(steps), s.get("material", "stair"), risers=s["risers"], rise_in=round(rise * 12, 2), conf=s["conf"], slug=s["slug"])
-            if built:
-                if len(outlines) != k:
-                    raise Mistake(f"[[stair]] {s['slug']}: with tread, each flight needs an outline")
-                try:
-                    stairs.build(self, s, stairs.Climb(known["edges"], outlines, z0, rise, free), node)
-                except ValueError as e:
-                    raise Mistake(f"[[stair]] {s['slug']}: {e}")
-            if "boards" in s:
-                if len(outlines) != k and not all(isinstance(line, dict) for line in s["boards"]["lines"]):
-                    raise Mistake(f"[[stair]] {s['slug']}: with boards, each flight needs an outline, or each line its points")
-                try:
-                    stairs.build_boards(self, s, stairs.Climb(known["edges"], outlines, z0, rise, free), node)
-                except (KeyError, ValueError) as e:
-                    raise Mistake(f"[[stair]] {s['slug']}: boards: {type(e).__name__} {e}")
+    def make_stair(self, s):
+        z0, z1 = self.number(s.get("from", self.levels[s["level"]]["floor"])), self.number(s["to"])
+        rise, k, steps = (z1 - z0) / whole(s["risers"], "risers"), 0, []
+        known = self.steps[s["slug"]] = {"from": z0, "edges": [], "treads": []}
+        outlines, free = [], []
+        for f in s["flight"]:
+            edges = self.edges(f["edges"])
+            known["edges"] += edges
+            if "outline" in f:
+                outline = self.region(f["outline"])
+                treads = [outline.intersection(S.beyond(*e)) for e in edges]
+                treads = [a.difference(S.beyond(*e)) for a, e in zip(treads, edges[1:])] + treads[-1:]
+                outlines += [outline] * len(edges)
+                free += [(self.points(f["free"]), self.number(f["over"]) if "over" in f else None) if "free" in f else None] * len(edges)
+            else:
+                treads = [S.grow(Polygon([*a, *b[::-1]]), .004) for a, b in zip(edges, edges[1:])]
+            for tread in treads:
+                k += 1
+                low = z0 + rise * k - self.number(s["deep"]) if "deep" in s else max(z0, z0 + rise * (k - 2))  # two risers deep, so that the steps are one solid
+                steps.append(S.prism(tread, low, z0 + rise * k))
+                known["treads"].append((tread, z0 + rise * k))
+        if k != s["risers"] - 1:
+            raise Mistake(f"[[stair]] {s['slug']}: {s['risers']} risers have {s['risers'] - 1} treads, but its flights have {k}")
+        node = s.get("node", s["slug"].replace("stairs-", "stairs_", 1))
+        built = "tread" in s  # with all its parts; if not, it is one solid
+        self.add(node, s.get("parent", f"level_{s['level']}"), None if built else S.union(steps), s.get("material", "stair"), risers=s["risers"], rise_in=round(rise * 12, 2), conf=s["conf"], slug=s["slug"])
+        if built:
+            if len(outlines) != k:
+                raise Mistake(f"[[stair]] {s['slug']}: with tread, each flight needs an outline")
+            try:
+                stairs.build(self, s, stairs.Climb(known["edges"], outlines, z0, rise, free), node)
+            except ValueError as e:
+                raise Mistake(f"[[stair]] {s['slug']}: {e}")
+        if "boards" in s:
+            if len(outlines) != k and not all(isinstance(line, dict) for line in s["boards"]["lines"]):
+                raise Mistake(f"[[stair]] {s['slug']}: with boards, each flight needs an outline, or each line its points")
+            try:
+                stairs.build_boards(self, s, stairs.Climb(known["edges"], outlines, z0, rise, free), node)
+            except (KeyError, ValueError) as e:
+                raise Mistake(f"[[stair]] {s['slug']}: boards: {type(e).__name__} {e}")
 
     def edges(self, rows):
         out = []
         for e in rows:
             first, step, count = (e["first"], e["step"], e["count"]) if isinstance(e, dict) else (e, [0, 0], 1)
-            within("copies", count, f"edges {e}")
+            within("copies", whole(count, "count of its edges"), f"edges {e}")
             p, q = self.points(first)
             dx, dy = map(self.number, step)
             out += [((p[0] + dx * k, p[1] + dy * k), (q[0] + dx * k, q[1] + dy * k)) for k in range(count)]
         return out
 
     # ---- roofs, and the walls between a flat ceiling and the roof over it
-    def make_roofs(self):
-        for slug, r in self.roofs.items():
-            a, bx, by = self.plane(slug)
-            top = lambda x, y: a + bx * x + by * y
-            solid = self.solid(r["solid"]) if "solid" in r else S.prism(self.region(r["outline"]), lambda x, y: top(x, y) - self.roof_thick, top)
-            self.add(slug, "roof", solid, "roof", conf=r["conf"], slope=round(abs(bx + by) * 12, 1))
-        high = 200
-        space = {f"level {n}": self.roofed(S.prism(self.region(v["outline"]), self.number(v.get("under", v["floor"])), high), v["roofs"]) for n, v in self.levels.items() if v.get("roofs")}
-        space |= {a["name"]: self.roofed(S.prism(self.region(a["outline"]), self.number(a["base"]), high), a["roofs"]) for a in self.rows("attic")}
-        fill = []
-        for a in self.rows("attic"):
-            outline = self.region(a["outline"])
-            strips = unary_union([self.region(w) for w in a["walls"]]).intersection(outline) if "walls" in a else S.ring(outline, self.wall)
-            solid = self.roofed(S.prism(strips, self.number(a["base"]), high), a["roofs"])
-            solid -= S.union(v for k, v in space.items() if k != a["name"])
-            solid -= self.solid([dict(openings=n) for n in self.levels] + a.get("less", []))
-            for g in a.get("gables", []):
-                piece = self._solid(dict(box=[*g["x"], *g.get("y", [-1e3, 1e3]), -1e3, 1e3]))
-                self.add(g["name"], "roof", solid ^ piece, "outside", conf=a.get("conf", "assumed"))
-                solid -= piece
-            fill.append(solid)
-        if fill:
-            self.add("walls_eave-fill", "roof", S.union(fill), "outside", conf=self.rows("attic")[0].get("conf", "assumed"))
+    def make_roof(self, r):
+        slug = r["slug"]
+        a, bx, by = self.plane(slug)
+        top = lambda x, y: a + bx * x + by * y
+        solid = self.solid(r["solid"]) if "solid" in r else S.prism(self.region(r["outline"]), lambda x, y: top(x, y) - self.roof_thick, top)
+        self.add(slug, "roof", solid, "roof", conf=r["conf"], slope=round(abs(bx + by) * 12, 1))
+
+    def under_roofs(self):
+        """what is under the roofs of each level and attic, by name"""
+        space = {f"level {n}": self.roofed(S.prism(self.region(v["outline"]), self.number(v.get("under", v["floor"])), HIGH), v["roofs"]) for n, v in self.levels.items() if v.get("roofs")}
+        return space | {a["name"]: self.roofed(S.prism(self.region(a["outline"]), self.number(a["base"]), HIGH), a["roofs"]) for a in self.rows("attic")}
+
+    def make_attic(self, a, space):
+        """gives its walls, but for the gables, which are parts of their own"""
+        outline = self.region(a["outline"])
+        strips = unary_union([self.region(w) for w in a["walls"]]).intersection(outline) if "walls" in a else S.ring(outline, self.wall)
+        solid = self.roofed(S.prism(strips, self.number(a["base"]), HIGH), a["roofs"])
+        solid -= S.union(v for k, v in space.items() if k != a["name"])
+        solid -= self.solid([dict(openings=n) for n in self.levels]) + self.solid(a.get("less", []), "less")
+        for g in a.get("gables", []):
+            piece = self._solid(dict(box=[*g["x"], *g.get("y", [-1e3, 1e3]), -1e3, 1e3]))
+            self.add(g["name"], "roof", solid ^ piece, "outside", conf=a.get("conf", "assumed"))
+            solid -= piece
+        return solid
 
     # ---- whatever else the description says, then the openings through every wall
-    def make_parts(self):
-        for a in self.rows("add"):
-            for n in a["to"]:
-                self.change(n, self.solid(a["solid"]), lambda was, m: was + m)
+    def make_add(self, a):
+        for n in a["to"]:
+            self.change(n, self.solid(a["solid"]), lambda was, m: was + m)
+
+    def cut_openings(self):
         for level in self.levels:
             cut = self.solid([dict(openings=level)])
             for n in [n for n in self.nodes if n.startswith(f"walls_{level}_")]:
                 self.change(n, cut, lambda was, m: was - m)
-        for o in self.rows("opening"):
-            if "corner" in o:
-                self.corner_post(o)
-        for p in self.rows("part"):
-            solid = self.solid(p["solid"]) - self.solid(p.get("less", [])) if "solid" in p else None
-            more = (dict(conf=p["conf"]) if "conf" in p else {}) | p.get("extras", {})
-            self.add(p["name"], p.get("parent", "site"), solid, p.get("material", "wall"), **more)
-        for f in self.rows("fireplace"):  # after the parts: a firebox may go into one, and a mantel belongs to its fireplace
-            fireplace.build(self, f)
+
+    def make_part(self, p):
+        solid = self.solid(p["solid"]) - self.solid(p.get("less", []), "less") if "solid" in p else None
+        more = (dict(conf=p["conf"]) if "conf" in p else {}) | p.get("extras", {})
+        self.add(p["name"], p.get("parent", "site"), solid, p.get("material", "wall"), **more)
 
     def corner_post(self, o):
         """two windows that meet at a corner: what they leave of the walls between them, from sill to head, is wood"""
+        if "corner" not in o:
+            return
         other = next((w for w in self.rows("opening") if w["slug"] == o["corner"] and w["level"] == o["level"]), None)
         if other is None:
             raise Mistake(f"[[opening]] {o['slug']}: corner is the slug of the window round the corner, on the same level")
@@ -329,19 +322,37 @@ class House(Description):
             self.change(n, near, lambda was, m: was - m)
         self.add(f"feature_{o['slug']}-post", f"level_{o['level']}", post, "white", conf=o["conf"])
 
-    def make_cuts(self):
-        for c in self.rows("cut"):
-            for n in c["from"]:
-                self.change(n, self.solid(c["solid"]), lambda was, m: was - m)
+    def make_cut(self, c):
+        for n in c["from"]:
+            self.change(n, self.solid(c["solid"]), lambda was, m: was - m)
 
     def build(self):
-        self.walls()
-        self.make_stairs()
-        self.make_rooms()
-        self.make_openings()
-        self.make_roofs()
-        self.make_parts()
-        self.make_cuts()
+        # What everything else refers to first, so that a slip in it is told where it is.
+        for table in ("level", "wing", "room", "outdoor", "roof", "attic", "hole"):
+            self.each(table, lambda v: self.region(v["outline"]))
+        self.each("roof", lambda r: self.plane(r["slug"]))
+        self.each("opening", self.opening)
+        self.each("level", self.make_level)
+        self.each("wing", self.make_wing)
+        self.each("stair", self.make_stair)
+        strips = self.doorways()
+        self.each("room", lambda r: self.make_room(r, strips))
+        self.each("outdoor", self.make_outdoor)
+        self.each("deck", lambda d: outside.deck(self, d))
+        self.each("ground", lambda g: outside.ground(self, g))
+        self.each("fence", lambda f: fence.build(self, f))
+        self.each("opening", self.make_opening)
+        self.each("roof", self.make_roof)
+        space, fill = self.under_roofs(), []
+        self.each("attic", lambda a: fill.append(self.make_attic(a, space)))
+        if fill:
+            self.add("walls_eave-fill", "roof", S.union(fill), "outside", conf=self.rows("attic")[0].get("conf", "assumed"))
+        self.each("add", self.make_add)
+        self.cut_openings()
+        self.each("opening", self.corner_post)
+        self.each("part", self.make_part)
+        self.each("fireplace", lambda f: fireplace.build(self, f))  # after the parts: a firebox may go into one, and a mantel belongs to its fireplace
+        self.each("cut", self.make_cut)
         for name, v in self.nodes.items():
             if v["parent"] and v["parent"] not in self.nodes:
                 raise Mistake(f"{name}: there is no {v['parent']} to put it in")
@@ -389,7 +400,7 @@ class House(Description):
             p, q, z0, z1, _ = self.opening(o)
             base = n(o.get("base", self.levels[o["level"]]["floor"]))
             openings.append(dict(slug=o["slug"], kind=o["kind"], level=o["level"], p0_ft=list(map(r3, p)), p1_ft=list(map(r3, q)), width_ft=round(float(np.linalg.norm(q - p)), 2), sill_ft=r3(z0 - base), head_ft=r3(z1 - base), z_base_ft=base,
-                                 connects=o["rooms"], confidence=o["conf"], height_confidence=o.get("height_conf", "assumed"), basis=o.get("why", ""), glb_node=KINDS[o["kind"]] + o["slug"]))
+                                 **({} if len(set(heads := self.heads(o))) == 1 else dict(heads_ft=list(map(r3, heads)))), connects=o["rooms"], confidence=o["conf"], height_confidence=o.get("height_conf", "assumed"), basis=o.get("why", ""), glb_node=KINDS[o["kind"]] + o["slug"]))
         nodes = {p["glb_node"]: p["slug"] for p in [*places, *openings]}
         stairs = [dict(slug=s["slug"], glb_node=s.get("node", s["slug"].replace("stairs-", "stairs_", 1)), risers=s["risers"], rise_in=round((n(s["to"]) - n(s.get("from", self.levels[s["level"]]["floor"]))) / s["risers"] * 12, 2), confidence=s["conf"], basis=s.get("why", "")) for s in self.rows("stair")]
         roofs = []

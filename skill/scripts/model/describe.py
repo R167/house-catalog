@@ -5,6 +5,7 @@ import operator
 import pathlib
 import re
 import tomllib
+import traceback
 
 import numpy as np
 from shapely.geometry import Polygon
@@ -23,7 +24,7 @@ KEYS = {  # what each table may hold; the second set is what it must
     "deck": ({"of", "name", "wide", "joists", "boards", "beam", "posts", "rail", "material", "conf", "why"}, {"of", "joists", "conf"}),
     "ground": ({"name", "at", "bottom", "follow", "beside", "less", "outline", "pieces", "material", "conf", "why"}, {"name", "at", "bottom", "conf"}),
     "fence": ({"name", "from", "bays", "side", "posts", "boards", "rail", "cap", "stringers", "material", "gate_material", "conf", "why"}, {"name", "from", "bays", "conf"}),
-    "opening": ({"slug", "kind", "level", "line", "z", "thick", "rooms", "conf", "height_conf", "why", "base", "panes", "material", "leaf_out", "opens", "corner"}, {"slug", "kind", "level", "line", "z", "rooms", "conf"}),
+    "opening": ({"slug", "kind", "level", "line", "z", "thick", "rooms", "conf", "height_conf", "why", "base", "panes", "material", "frame", "leaf_out", "opens", "corner"}, {"slug", "kind", "level", "line", "z", "rooms", "conf"}),
     "hole": ({"level", "outline", "in", "why"}, {"level", "outline"}),
     "stair": ({"slug", "node", "level", "from", "to", "risers", "flight", "deep", "tread", "under", "boards", "parent", "material", "conf", "why"}, {"slug", "level", "to", "risers", "flight", "conf"}),
     "roof": ({"slug", "outline", "axis", "slope", "solid", "conf", "note"}, {"slug", "outline", "slope", "conf"}),
@@ -39,6 +40,16 @@ MATH = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, as
 CALLS = {"mid": lambda a, b: (a + b) / 2, "min": min, "max": max}
 
 
+NAMES = {("cut", "from"), ("add", "to"), ("level", "roofs"), ("attic", "roofs"), ("opening", "rooms"), ("hole", "in")}  # what is a list of names
+
+
+def whole(v, what):
+    """a count, which has no decimals"""
+    if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+        raise Mistake(f"{what} is a whole number from 1, not {v!r}")
+    return v
+
+
 
 
 class Description:
@@ -47,7 +58,8 @@ class Description:
         self.folder = pathlib.Path(folder)
         self.asked = self.deep = 0
         try:
-            self.doc = tomllib.loads(self.text("house.toml"))
+            self.said = self.text("house.toml")
+            self.doc = tomllib.loads(self.said)
         except (tomllib.TOMLDecodeError, UnicodeDecodeError, RecursionError) as e:
             raise Mistake(f"house.toml: {e}")
         if "plugin" in self.doc.get("house", {}):
@@ -57,17 +69,21 @@ class Description:
         if odd := set(self.doc) - known:
             raise Mistake(f"house.toml: no such table: {', '.join(sorted(odd))}; there are {', '.join(sorted(known))}")
         for table, (may, must) in KEYS.items():
-            for row in [self.doc.get(table, {})] if table == "house" else self.doc.get(table, []):
-                name = row.get("slug") or row.get("name") or row
+            rows = [self.doc.get(table, {})] if table == "house" else self.doc.get(table, [])
+            if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+                raise Mistake(f"house.toml: {table} is written [{table}]" if table == "house" else f"house.toml: each {table} begins with [[{table}]], in two brackets")
+            for n, row in enumerate(rows):
                 if odd := set(row) - may:
-                    raise Mistake(f"[[{table}]] {name}: does not take {', '.join(sorted(odd))}")
+                    raise Mistake(f"{self.where(table, n)}: does not take {', '.join(sorted(odd))}")
                 if lack := must - set(row):
-                    raise Mistake(f"[[{table}]] {name}: lacks {', '.join(sorted(lack))}")
+                    raise Mistake(f"{self.where(table, n)}: lacks {', '.join(sorted(lack))}")
+                for key in may:
+                    if (table, key) in NAMES and key in row and not (isinstance(row[key], list) and all(isinstance(v, str) for v in row[key])):
+                        raise Mistake(f"{self.where(table, n)}: {key} is a list of names, such as {[row[key]] if isinstance(row[key], str) else ['walls_main_interior']}, not {row[key]!r}")
                 if "conf" in row and row["conf"] not in CONF:
-                    raise Mistake(f"[[{table}]] {name}: conf is one of {', '.join(sorted(CONF))}, not {row['conf']}")
+                    raise Mistake(f"{self.where(table, n)}: conf is one of {', '.join(sorted(CONF))}, not {row['conf']}")
         within("rows in all tables", sum(len(v) for v in self.doc.values() if isinstance(v, list)), "house.toml")
-        for o in self.rows("opening"):
-            within("copies", o.get("panes", 1), f"the panes of {o['slug']}")
+        self.each("opening", lambda o: within("copies", whole(o.get("panes", 1), "panes"), f"the panes of {o['slug']}"))
         self.house = self.doc["house"]
         self.faces, self.raw = {}, dict(self.doc.get("numbers", {}))
         for level, axes in self.doc.get("faces", {}).items():
@@ -108,6 +124,25 @@ class Description:
 
     def rows(self, table):
         return self.doc.get(table, [])
+
+    def where(self, table, n):
+        """the place of a row in house.toml, to say what is wrong there"""
+        row = self.rows(table)[n] if table != "house" else {}
+        at = [m.start() for m in re.finditer(rf"^[ \t]*\[\[?[ \t]*{table}[ \t]*\]", self.said, re.M)]
+        line = f" line {self.said.count(chr(10), 0, at[n]) + 1}" if n < len(at) else ""
+        return " ".join([f"house.toml{line}, {'[house]' if table == 'house' else f'[[{table}]]'}", *[str(row[k]) for k in ("slug", "name") if k in row][:1]])
+
+    def each(self, table, do):
+        """does something with every row of a table. What goes wrong with one is told with its place in the file."""
+        for n, row in enumerate(self.rows(table)):
+            try:
+                do(row)
+            except Mistake as e:
+                raise e if str(e).startswith("house.toml") else Mistake(f"{self.where(table, n)}: {str(e).removeprefix(f'[[{table}]] ' + str(row.get('slug') or row.get('name')) + ': ')}")
+            except (TypeError, KeyError, ValueError, IndexError, AttributeError, ArithmeticError) as e:
+                at = [f for f in traceback.extract_tb(e.__traceback__) if pathlib.Path(f.filename).parent == pathlib.Path(__file__).parent][-1]
+                what = f"{e.args[0]!r} is missing" if isinstance(e, KeyError) and e.args else " ".join(str(e).split())[:300]
+                raise Mistake(f"{self.where(table, n)}: {what} ({type(e).__name__}, {pathlib.Path(at.filename).name} line {at.lineno})") from e
 
     def outdoor(self, slug):
         for o in self.rows("outdoor"):
@@ -179,12 +214,18 @@ class Description:
         if isinstance(spec, dict):
             if odd := set(spec) - {"of", "grow", "also", "minus", "only"}:
                 raise Mistake(f"a region does not take {', '.join(sorted(odd))}")
+            if "of" not in spec:
+                raise Mistake(f"this outline lacks of: {spec}")
+            if odd := [k for k in ("also", "minus", "only") if not isinstance(spec.get(k, []), list)]:
+                raise Mistake(f"{odd[0]} of an outline is a list of outlines, not {spec[odd[0]]!r}")
             g = self.region(spec["of"])
             g = unary_union([g, *map(self.region, spec.get("also", []))])
             g = S.grow(g, self.number(spec["grow"])) if "grow" in spec else g
             for o in spec.get("only", []):
                 g = g.intersection(self.region(o))
             return g.difference(unary_union([*map(self.region, spec.get("minus", []))]))
+        if not isinstance(spec, str):
+            raise Mistake(f"an outline is a list of points, the name of one, or {{of = ...}}, not {spec!r}")
         kind, _, name = spec.partition(" ")
         if kind == "room" and name in self.rooms:
             return self.region(self.rooms[name]["outline"])
@@ -210,28 +251,58 @@ class Description:
         return self.number(self.house.get("roof_thick", .2))
 
     def height(self, v):
-        """a number, or {roof = slug, up = feet}: a function of x and y"""
+        """a number, or a function of x and y: {roof = slug, up = feet}, or {line = [[x, y], [x, y]], z = [height at its start, at its end]}"""
         if not isinstance(v, dict):
             return self.number(v)
+        if "line" in v:
+            if set(v) != {"line", "z"}:
+                raise Mistake(f"a height along a line is {{line = [[x, y], [x, y]], z = [at its start, at its end]}}, not {v}")
+            return self.along(*self.points(v["line"]), *map(self.number, v["z"]))
         a, bx, by = self.plane(v["roof"])
         up = self.number(v.get("up", 0))
         return lambda x, y: a + bx * x + by * y + up
 
+    def along(self, p, q, z0, z1):
+        """a height that changes evenly from z0 at p to z1 at q, and goes on so past both"""
+        p, d = np.array(p), np.subtract(q, p)
+        if not d @ d > 1e-9:
+            raise Mistake(f"the line from {tuple(p)} to {tuple(q)} has no length")
+        return lambda x, y: z0 + (z1 - z0) * float((x - p[0]) * d[0] + (y - p[1]) * d[1]) / float(d @ d)
+
     # solids
-    def solid(self, rows):
-        return S.union(map(self._solid, rows))
+    def solid(self, rows, field="solid"):
+        """field: where the rows stand, to say it when one is wrong"""
+        if not isinstance(rows, list):
+            raise Mistake(f"{field} is a list of solids, such as [{{box = [0, 1, 0, 1, 0, 1]}}], not {str(rows)[:120]}")
+
+        def one(n, spec):
+            try:
+                return self._solid(spec)
+            except Mistake as e:
+                raise Mistake(f"{field}{f' {n}' * (len(rows) > 1)}: {e}")
+        return S.union(one(n, spec) for n, spec in enumerate(rows, 1))
 
     def _solid(self, spec):
-        spec = dict(spec)
+        if not isinstance(spec, dict):
+            raise Mistake(f"a solid is {{box = [0, 1, 0, 1, 0, 1]}} or another shape in braces, not {spec!r}")
+        whole_spec, spec = str(spec), dict(spec)
         under, only, repeat = spec.pop("under", []), spec.pop("only", None), spec.pop("repeat", None)
         n = self.number
         try:
             if "box" in spec:
                 m = S.block(*map(n, spec.pop("box")))
             elif "prism" in spec:
-                m = S.prism(self.region(spec.pop("prism")), *map(self.height, spec.pop("z")))
+                region, (low, high) = self.region(spec.pop("prism")), map(self.height, spec["z"])
+                if any(isinstance(z, dict) and "line" in z for z in spec.pop("z")):
+                    at = lambda z, c: z(*c) if callable(z) else z
+                    if under_it := [c for g in S.polygons(region) for c in g.exterior.coords if at(high, c) < at(low, c) + 1e-4]:
+                        raise Mistake(f"its top comes down to its underside at {under_it[0][0]:.2f},{under_it[0][1]:.2f}: end it before, or take a lower underside")
+                m = S.prism(region, low, high)
             elif "across" in spec:
-                m = S.across(spec.pop("across"), self.side_view(spec.pop("outline")), *map(n, spec.pop("span")))
+                view = self.side_view(spec.pop("outline"))
+                if holes := spec.pop("holes", []):
+                    view = view.difference(unary_union([*map(self.side_view, holes)]))
+                m = S.across(spec.pop("across"), view, *map(n, spec.pop("span")))
             elif "bar" in spec:
                 m = S.bar(*self.points(spec.pop("bar")), n(spec.pop("wide")), *map(n, spec.pop("z")))
             elif "hull" in spec:
@@ -249,19 +320,19 @@ class Description:
             else:
                 raise Mistake(f"not a solid: {spec}; it is one of box, prism, across, bar, hull, sheet, edging, openings, part")
             if repeat:
-                within("copies", repeat["count"], f"repeat {repeat}")
+                within("copies", whole(repeat["count"], "count of repeat"), f"repeat {repeat}")
                 within("triangles", repeat["count"] * m.num_tri(), f"repeat {repeat}")
                 m = S.union(m.translate([n(a) * k for a in repeat["step"]]) for k in range(repeat["count"]))
         except (KeyError, TypeError, ValueError) as e:
-            raise Mistake(f"cannot make the solid {spec}: {type(e).__name__} {e}")
+            raise Mistake(f"cannot make the solid {whole_spec[:200]}: {f'{e} is missing' if isinstance(e, KeyError) else f'{type(e).__name__} {e}'}")
         if spec:
             raise Mistake(f"a solid does not take {', '.join(spec)}")
         m = S.below(m, map(self.plane, under), self.roof_thick) if under else m
-        return m if only is None else m ^ self.solid(only)
+        return m if only is None else m ^ self.solid(only, "only")
 
     def side_view(self, outline):
-        """points of (feet along, height), or the name of such an outline"""
-        return list(self.region(outline).exterior.coords)[:-1] if isinstance(outline, str) else self.points(outline)
+        """what points of (feet along, height) go round, or an outline as region takes it, with its holes"""
+        return Polygon(self.points(outline)).buffer(0) if isinstance(outline, list) else self.region(outline)
 
     def made(self, name):
         """the solid of a part that is there already; only a build has any"""
@@ -269,16 +340,31 @@ class Description:
 
     # openings
     def opening(self, o):
-        """p, q, its bottom, its top and how thick the wall is that it goes through"""
+        """p, q, its bottom, its top (of a slanted head the lower end) and how thick the wall is that it goes through"""
         p, q = map(np.array, self.points(o["line"]))
         base = self.number(o.get("base", self.levels[o["level"]]["floor"]))
-        z0, z1 = map(self.number, o["z"])
-        return p, q, base + z0, base + z1, self.number(o.get("thick", .6))
+        z0 = self.number(o["z"][0])
+        return p, q, base + z0, base + min(self.heads(o)), self.number(o.get("thick", .6))
+
+    def heads(self, o):
+        """how high its top is over the floor at both ends of its line; they differ under a slope"""
+        head = o["z"][1]
+        if not isinstance(head, list):
+            return [self.number(head)] * 2
+        if len(head) != 2 or o["kind"] not in ("window", "opening"):
+            raise Mistake("a slanted head is z = [bottom, [top at the start of its line, top at its end]], of a window or an opening")
+        return [self.number(v) for v in head]
+
+    def top(self, o, up=0.):
+        """the height of its top, or a function of x and y where its head is slanted"""
+        p, q, _, z1, _ = self.opening(o)
+        a, b = self.heads(o)
+        return z1 + up if a == b else self.along(p, q, z1 - min(a, b) + a + up, z1 - min(a, b) + b + up)
 
     def cutter(self, o):
         """what an opening takes out of the walls"""
-        p, q, z0, z1, thick = self.opening(o)
-        return S.bar(p, q, thick + .12, z0 - (SLAB if self.number(o["z"][0]) <= 0 else 0), z1)
+        p, q, z0, _, thick = self.opening(o)
+        return S.bar(p, q, thick + .12, z0 - (SLAB if self.number(o["z"][0]) <= 0 else 0), self.top(o))
 
 
 SLAB = .02  # floors and ceilings are closed slabs this thick; what carries them stops this far short

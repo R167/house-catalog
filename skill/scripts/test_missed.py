@@ -137,6 +137,28 @@ class Missed(unittest.TestCase):
             roomcapture.Session.mesh = was
         self.assertFalse((self.at / "big.npz").exists())
 
+    def test_find_outside_without_rooms(self):
+        """without the rooms nobody can say what is outside: then all is looked at, and never nothing"""
+        said = run("find", self.glb, self.at / "left.json", self.walk, "--outside")
+        self.assertIn("No rooms: --items gives them", said)
+        self.assertGreater(int(re.search(r"(\d+) left to look through", said)[1]), 1000)
+        self.assertNotIn("nothing", said)
+        far = self.at / "far.npz"
+        with np.load(self.walk) as z:
+            np.savez(far, **{**z, "P": z["P"] + 500})
+        self.assertIn("NOTHING WAS COMPARED", run("find", self.glb, self.at / "left.json", far))
+
+    def test_no_placement(self):
+        """one wall and a floor fit in many places of the model: that is said, and nothing is written"""
+        r, m = np.random.default_rng(2), 20000
+        wall = np.c_[r.uniform(0, 3, m), r.uniform(0, 2.2, m), r.normal(0, .003, m)]
+        floor = np.c_[r.uniform(0, 3, m), r.normal(0, .003, m), r.uniform(0, 2, m)]
+        n = np.r_[np.tile([0, 0, 1.], (m, 1)), np.tile([0, 1., 0], (m, 1))]
+        fusion.write_cloud(self.at / "wall.ply", dict(p=np.r_[wall, floor], n=n, c=np.full((2 * m, 3), 90, "u1"), maps=np.ones(2 * m, "u2")))
+        said = run("align", self.glb, self.at / "wall.ply", self.at / "no.npz", "--floor", 0, "--at", 12, 24, 5, 18)
+        self.assertRegex(said, "NO PLACEMENT: .*nothing holds [xy]")
+        self.assertFalse((self.at / "no.npz").exists())
+
     def surfaces(self, box, *want, within=.03, sources=("photo", "mesh")):
         said = run("face", self.walk, box)
         for source in sources:

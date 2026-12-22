@@ -269,6 +269,36 @@ Give each find with its place, its size, the still or second, how sure, and what
 Use `dry_run` first and read the answer. Small changesets, each with a reason in
 plain words, so that each can be undone alone.
 
+## The fields that a walk needs
+
+`catalog_types` has all fields of a type, with what each means. Most records of a walk need only these:
+
+| Field | What goes in |
+|---|---|
+| `type` | `outlet`, `switch`, `fixture` (a light or fan), `opening` (a door or window), `appliance`, `furniture`, `built_in` |
+| `place_id` | code of the room |
+| `geom.level` | number of the floor: 0 main, 1 above it, -1 below |
+| `geom.pos` | `[x, y, z]` in feet of the house, as `point --place` prints it. Of a thing on a wall the middle of its plate, of what stands on the floor the middle of what it covers |
+| `geom.height` | feet over the floor of its room |
+| `attrs.width`, `depth`, `height` | inches |
+| `attrs.rotation` | of what stands free: the way its front looks, 0 up the plan, 90 right, 180 down, 270 left |
+| `facts` | how sure: `{"geom.pos": {"status": "likely"}}`. A field without one is a guess. `checked` needs `by` and `date`, or a `file` |
+
+`mark` ties the record to its mark, and `photo` in it adds the mark's photo under that name. One call for each thing:
+
+```json
+{"reason": "outlet shown on the walk", "dry_run": true,
+ "ops": [{"op": "create", "tmp": "new", "type": "outlet", "set": {"name": "Desk outlet", "place_id": "AR-4",
+          "geom": {"level": 0, "pos": [12.0, 20.0, 1.2], "height": 1.2}, "attrs": {"receptacles": 2, "grounded": true},
+          "facts": {"geom.pos": {"status": "likely"}, "attrs.grounded": {"status": "checked", "by": "the owner", "date": "2026-01-31"}}}}],
+ "mark": {"capture": "CP-90", "mark": "0004", "entity": "tmp:new", "photo": "Desk outlet"}}
+```
+
+For a thing that is recorded already leave `ops` out, or give an `update` with its `id` and only what is new. A
+mark with nothing to record: `"mark": {"capture": "CP-90", "mark": "0005", "state": "nothing"}`. The capture itself
+takes `update` too: its `name`, its four `frame_` numbers in `attrs`, and `tags` without `new-capture`. `tags` is
+replaced whole, so send the others again.
+
 ## Which room a door belongs to
 
 A door belongs to the room it closes off, as people say it: "the linen closet

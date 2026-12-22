@@ -200,6 +200,20 @@ def walls_of(zip_, tmp):
         f.write_bytes(b"half")
     fusion.kept(s, say=len)
     yes("a broken file is made again", len(made) == 5)
+    mine = pathlib.Path(tmp) / "mine"
+    mine.write_text("mine")
+    for f in kept.glob("*.lock"):
+        f.unlink()
+        f.symlink_to(mine)
+    fusion.kept(s, say=len)
+    yes("a lock that is a link is not opened", len(made) == 6 and mine.read_text() == "mine")
+    there = kept.rename(pathlib.Path(tmp) / "elsewhere")
+    shutil.rmtree(there)
+    there.mkdir()
+    kept.symlink_to(there)
+    fusion.kept(s, say=len)
+    yes("and nothing is kept in a folder that is a link", len(made) == 7 and not list(there.iterdir()))
+    kept.unlink()
     fusion.fuse = was
     if run.returncode:
         return

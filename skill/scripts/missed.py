@@ -302,10 +302,11 @@ def align(opt):
     good,th,*t,fit=R[0]; t=np.array(t); H,HN=rot(P,th)+t,rot(N,th)
     init=lambda r: f"--init {np.degrees(r[1])%360:.2f} {r[2]:.2f} {r[3]:.2f}"
     print(f"{out}: turned {np.degrees(th)%360:.2f} degrees, moved by x {t[0]:.2f}, y {t[1]:.2f}, z {t[2]:.2f} ({init(R[0])}). It spans {spans(H)}")
-    held=''
+    held=''; lost=''
     if fit:
         rms,cov,share=fit; print(f"model: {100*cov:.0f}% of the cloud lies on it, typically {12*rms:.1f} in off; held by surfaces across "+', '.join(f"{a} {100*v:.0f}%" for a,v in zip('xyz',share)))
         held=''.join(a for a,v in zip('xyz',share) if v>.02)
+        if cov<.08: lost=f'only {100*cov:.0f}% of the cloud lies on the model'
     elif there: held=there.held; print(f'as {opt.place} says')
     elif not known: print('no model and no --face: the walls run along x and y, z is over the floor')
     off=[]
@@ -317,13 +318,16 @@ def align(opt):
         if said and 'xyz'[a] not in held: held+='xyz'[a]
         print(f"known face {'xyz'[a]}{'+-'[sg<0]}={v:g}: "+('; '.join(said) or 'WARNING: nothing of the cloud lies there'))
     if 'z' not in held and fl!=opt.floor: held+='z'
+    if model and (loose:=[a for a in 'xy' if a not in held]): lost=', and '.join(filter(None,[lost,f"nothing holds {' and '.join(loose)}"]))
+    if lost and not opt.init: stop(f'NO PLACEMENT: {lost}. Nothing is written. Is it the right model, and its right floor? Then name walls that you know with --face, or try a place yourself with --init')
     for a in 'xyz' if not there else '':
         if a not in held: print(f"WARNING: nothing held {a}: "+('the walk may lie anywhere along it. Name a face that looks along it with --face' if model or a=='z' else f'its 0 is where the phone began. Distances along {a} are good, places are not'))
     apart=lambda r: abs((np.degrees(r[1]-th)+180)%360-180)>5 or max(abs(r[2+i]-t[i]) for i in (0,1))>(.3 if model else .12)
     if second:=next((r for r in R[1:] if apart(r) and r[0]>.8*good),None):
         print(f"WARNING: a second placement fits nearly as well ({100*second[0]/good:.0f}% of the first): {init(second)}. Compare both in a cut, and choose with --init, or give a smaller --at or one more --face")
+    if lost: print(f'NO PLACEMENT YET: {lost}. The file is written for a look at --init in a cut')
     pl=places.Place(th,t,''.join(sorted(held)),of.get('world'))
-    if not there: print('\n'.join(places.record(pl,', '.join(([f'{100*fit[1]:.0f}% of the cloud lies on the model, typically {12*fit[0]:.1f} in off'] if fit else [])+([f'known faces at most {max(off):.1f} in off'] if off else [])+['NOT CERTAIN, so do not record it yet: settle the second placement']*bool(second)),others)))
+    if not there and not lost: print('\n'.join(places.record(pl,', '.join(([f'{100*fit[1]:.0f}% of the cloud lies on the model, typically {12*fit[0]:.1f} in off'] if fit else [])+([f'known faces at most {max(off):.1f} in off'] if off else [])+['NOT CERTAIN, so do not record it yet: settle the second placement']*bool(second)),others)))
     np.savez(out,th=th,t=t,P=H.astype('f4'),N=HN.astype('f4'),C=C.astype('u1'),src=src,held=''.join(sorted(held)),**of)
 
 def sides(room,openings):
@@ -461,8 +465,8 @@ def find(opt):
             if its.get(k,{}).get('type')=='opening': b=b+[[-.35]*3,[.35]*3]
             x|=((P>b[0]-.15)&(P<b[1]+.15)).all(1)
         # only what is near the house: within 3 ft of a surface of the model
-        dm,_=cKDTree(MS[::4]).query(P,distance_upper_bound=3,workers=-1); keep=~x&np.isfinite(dm)&((~inside(P,.7)) if opt.outside else inside(P)); Q,M,K,sr=P[keep],N[keep],C[keep],src[keep]
-        print(os.path.basename(cp),'points',len(P),'explained %.2f'%x.mean(),'left',len(Q))
+        dm,_=cKDTree(MS[::4]).query(P,distance_upper_bound=3,workers=-1); near=np.isfinite(dm); here=(~inside(P,.7)) if opt.outside and rooms else inside(P); keep=~x&near&here; Q,M,K,sr=P[keep],N[keep],C[keep],src[keep]
+        tally.append((len(Q),(~x&~keep).sum())); print(f"{os.path.basename(cp)}: {len(P)} points; {100*x.mean():.0f}% explained; not looked at: {(~x&~near).sum()} over 3 ft from the model, {(~x&near&~here).sum()} {'inside the rooms' if opt.outside else 'outside of the rooms'}; {len(Q)} left to look through")
         T=cKDTree(np.c_[Q/.17,M/.3]); pr=T.query_pairs(1.,output_type='ndarray'); n,lab=connected_components(coo_matrix((np.ones(len(pr)),(pr[:,0],pr[:,1])),(len(Q),len(Q))),False)
         cnt=np.bincount(lab); out=[]
         o=np.argsort(lab,kind='stable'); st=np.r_[0,np.cumsum(cnt)]
@@ -492,8 +496,12 @@ def find(opt):
             dr=et.query(c); f['near']=f"{EC[dr[1]]} {its.get(EC[dr[1]],{}).get('name','?')[:28]} {dr[0]:.1f}" if opt.drawn else '-'
             f['room']=room(c+n*.25); f['cap']=os.path.basename(cp).rsplit('.',1)[0]
         return out
-    L=[f for c in opt.walks for f in run(c)]
-    if not L: print('nothing left'); return
+    if not rooms: print(f"No rooms: --items gives them. So what is inside the house and what is outside is looked at alike{', also with --outside' if opt.outside else ''}, within 3 ft of the model.")
+    tally=[]; L=[f for c in opt.walks for f in run(c)]
+    if not L:
+        left,away=sum(b for b,_ in tally),sum(c for _,c in tally)
+        if away and not left: stop(f'NOTHING WAS COMPARED: all {away} points that the model does not explain lie outside of what was looked at. Is this the model of the place that was walked, and is the walk placed in it?')
+        json.dump([],open(opt.out,'w')); return print(f'nothing found: {left} points are left, and no flat piece of 6 in or more among them')
     lo=np.array([f['lo'] for f in L]); hi=np.array([f['hi'] for f in L]); n=len(L); p=list(range(n))
     def r(i):
         while p[i]!=i: p[i]=p[p[i]]; i=p[i]

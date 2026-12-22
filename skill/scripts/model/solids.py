@@ -67,10 +67,10 @@ def prism(region, z0, z1):
 
 
 def across(axis, outline, a, b):
-    """an outline of (y, height) swept along x from a to b, or of (x, height) along y"""
+    """a region of (y, height) swept along x from a to b, or of (x, height) along y"""
     def put(v):
         return lambda p: np.insert(p, 0 if axis == "x" else 1, v, axis=1)
-    return union(sweep(rings_of(p), put(a), put(b)) for p in polygons(Polygon(outline).buffer(0)))
+    return union(sweep(rings_of(p), put(a), put(b)) for p in polygons(outline))
 
 
 def block(x0, x1, y0, y1, z0, z1):

@@ -5,7 +5,7 @@ each with how sure it is and why. Change the data and rebuild. Never edit the
 mesh. The description and the commands are in [building.md](building.md); the
 check of a save and the versions are in the descriptions of `house_build` and `house_model`.
 
-Only one agent changes the model at a time.
+Only one agent changes the model at a time. For several at once, see "Several agents on one model".
 
 ## With the connector
 
@@ -31,6 +31,8 @@ $PY -I $M/compare.py HOUSE/house.glb OUT/house.glb                     # only wh
 $PY -I $M/look.py OUT/house.glb OUT/pictures
 ```
 
+`look.py`, `--list` and `compare.py` also take the layers of equipment and furniture that the catalog keeps beside the model.
+
 To see what the model has in a place, as text and in house feet. The options go together:
 
 ```bash
@@ -47,6 +49,37 @@ $PY -I $M/build.py HOUSE --edits edits.json --out OUT                  # OUT is 
 
 `old` has to be in exactly one place of the file, or nothing is written. `OUT` then
 holds the changed files and their model. To keep the change, copy the edited file to `HOUSE`.
+
+## The layers of equipment and furniture
+
+They are models of their own, with `attrs.layer` `built_ins` or `furnishings`, and no `house.toml` describes them.
+`layer.py` changes one: it drops, moves or adds parts, and takes loose pieces out of a part.
+
+```bash
+$PY -I $M/layer.py furniture.glb edits.toml --out NEW.glb              # the top of layer.py says what edits.toml holds
+$PY -I $M/look.py OUT/house.glb room.png --with NEW.glb --from 1,2,5 --to 9,9,3   # the house and the layer in one picture
+```
+
+It ends with the parts that are gone and new. A record that names a gone one in `geom.model_node`
+has to point at another.
+
+## Several agents on one model
+
+Give each agent a part of the house, a folder of its own, and the same `HOUSE`, which nobody changes.
+Agree first on who has which corners of an outline that they share. Each writes into its folder
+`parts.toml`, `edits.json`, `runs.json` and `layers.toml`, those that it needs; the top of
+`join.py` says what they hold. An agent can join its own folder alone, to look at its work.
+
+```bash
+$PY -I $M/join.py HOUSE west/ east/ --layer furniture=furniture.glb --out OUT
+```
+
+If two of them changed the same thing, it names both and writes nothing. At the end it lists the
+parts that are gone, new, or in another layer. A part goes from a layer into the house in one
+join: drop it in `layers.toml`, and describe it under the same name in `parts.toml`. To keep the
+result, copy `OUT/house.toml` to `HOUSE`.
+
+## What is live
 
 `HOUSE/house.glb` and `house.json` are always what is live: copy the two from
 `OUT` when the upload is done, and not before.
@@ -67,6 +100,11 @@ holds the changed files and their model. To keep the change, copy the edited fil
   measured.
 - An opening keeps its measured width and moves with its wall. Its middle comes
   from a scan, unless a reading gives it.
+- What sits on a door's leaf (a handle, a push plate, a kick plate, a sign, the
+  bars of a glass door) may be a part of its own: the 3D view finds it by its
+  shape, on the shut leaf and within its outline, moves it with the door, and
+  draws no second handle from the record. Model it on the leaf, as a closed solid
+  that nothing welds to the wall or the casing, and it needs no record.
 - A scan, its point cloud and the phone's own mesh are for measuring where
   things are and how big. They never go into a model as geometry: a raw scan
   mesh is torn, see-through and full of loose scraps. Draw each thing as a
@@ -75,7 +113,8 @@ holds the changed files and their model. To keep the change, copy the edited fil
   the same name. `house_build` lists the records that would lose theirs as
   `lost_parts`, and refuses the save. Put the part back, or point the record at
   the part that now stands for it. `drop_parts` is only for a part that is gone
-  from the house.
+  from the house. A part that moves to another layer's file counts as kept when
+  that layer is saved first.
 - An upload (`house_upload`) is refused the same way, and also for a part that is
   an open mesh, as a scan's is; `attrs.drop_parts` and `attrs.open_meshes` are
   only for what is meant.

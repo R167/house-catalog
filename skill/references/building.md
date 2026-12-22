@@ -23,8 +23,10 @@ $PY -I $M/fit.py HOUSE READINGS...              # moves the walls to the laser r
 The folder of a real house stays out of git. Try the tools with
 `$PY -I $M/build.py $SKILL/example --out SOME_FOLDER`.
 
-A build that stops names the table and what is wrong in it. After each build,
-`check.py` must say `ok` four times. What it lists as "look at this" is for you
+A build that stops says in which line of `house.toml`, which table and which field the mistake is. After each build,
+`check.py` must say `ok` four times. A part that is open or has wrong normals is listed
+with the place: x, y, z in feet, and how large it is. The usual cause there is two solids
+that cross at a very flat angle, or a sliver that a cut left. What it lists as "look at this" is for you
 to judge, and the pictures are there to be opened. Magenta is the back of a face,
 so a part is open or inside out. Red is two parts in one plane, which flicker in
 the viewer.
@@ -62,7 +64,7 @@ sure something is: `laser`, `scan`, `printed` (on a plan), `derived`, `photo`,
 | `[[wing]]` | a part of a level whose walls have other heights, such as a garage: `name`, `level`, `outline`, `under`, `top` |
 | `[[room]]` | `slug`, `name`, `level`, `outline` (inside faces), `ceiling`: its height over the floor, none if left out, `slope = {axis, at = [[place, height], ...]}`, `kind` (room, hall, closet, stair), `z` where its floor is not the level's, `raised`: tile over the level's floor, `material`, `floor = false`, `floor_outline`, `ceiling_outline`, `ceiling_drawn = false` where the ceiling is another part, such as joists |
 | `[[hole]]` | a stairwell: `level` whose floor it is in, `outline`, `in` (structure, floor, ceiling: all three if left out; the ceiling is that of the level below) |
-| `[[opening]]` | `slug`, `kind` (door, window, opening, garage-door), `level`, `line` along the middle of the wall, `z` from and to over the floor, `thick`: how deep it cuts (.6), `rooms`: first the one whose floor runs through it, `panes`, `material`, `corner`: the slug of the window round the corner from this one, where only a wooden post stands between the two (it is all that they leave of the wall, from sill to head, so each ends where the post begins), `leaf_out`: how far to the left of `line` a door leaf sits, for one that is not in the middle of its wall, `opens`: the one of its `rooms` into which a door opens. The closed leaf is then flush with the wall on that side, as where its hinges are; `leaf_out` goes before it. Without either the leaf is in the middle |
+| `[[opening]]` | `slug`, `kind` (door, window, opening, garage-door), `level`, `line` along the middle of the wall, `z` from and to over the floor, or for a slanted head `z = [bottom, [top at the start of the line, top at its end]]` (window, opening), `thick`: how deep it cuts (.6), `rooms`: first the one whose floor runs through it, `panes` side by side in a window, `frame`: the material of a window's frame (white), `material` of a door's leaf, `corner`: the slug of the window round the corner from this one, where only a wooden post stands between the two (it is all that they leave of the wall, from sill to head, so each ends where the post begins), `leaf_out`: how far to the left of `line` a door leaf sits, for one that is not in the middle of its wall, `opens`: the one of its `rooms` into which a door opens. The closed leaf is then flush with the wall on that side, as where its hinges are; `leaf_out` goes before it. Without either the leaf is in the middle |
 | `[[stair]]` | `slug`, `level`, `to`, `risers`, and for each `[[stair.flight]]` its `outline` and the front `edges` of its treads, lowest first. Up is to the right of an edge, from its first point to its second. `{first, step, count}` is a straight run. There is one tread fewer than risers. Steps outdoors, or any of uneven width, have a flight without `outline`: each tread is the four corners of its edge and the next, and the last edge is where the upper level begins. They also take `parent = "site"`, `from`, `node`, and `deep`: how far each block goes down from its tread. |
 | `[[roof]]` | `slug` (`roof_...`), `outline` with its overhang, `slope`: two places with the height of its top, along `axis` y or x |
 | `[[attic]]` | the walls between a flat ceiling and the roof over it: `outline`, `base`, `roofs`, `gables`: pieces with a name of their own. A level with `roofs` needs none. |
@@ -74,15 +76,15 @@ sure something is: `laser`, `scan`, `printed` (on a plan), `derived`, `photo`,
 | `[[part]]` | anything else that stands in the house for good: `name`, `parent`, `material`, `solid`, `less`. Without `solid` it only holds other parts. |
 | `[[add]]`, `[[cut]]` | a `solid` joined `to`, or cut `from`, parts by name, such as `walls_main_interior`: a header, a low wall, a niche |
 | `[outlines]` | outlines with a name |
-| `[materials]` | colors, `name = [red, green, blue]` from 0 to 1. `build.py` has the usual ones. |
+| `[materials]` | colors, `name = [red, green, blue]` from 0 to 1, as a screen shows them (sRGB): a color picker's 128 of 255 is .5. Do not turn them into linear ones; `build.py` does. `build.py` has the usual ones. |
 
 A **solid** is a list of these, joined:
 
 | | |
 |---|---|
 | `{box = [x0, x1, y0, y1, z0, z1]}` | |
-| `{prism = OUTLINE, z = [z0, z1]}` | either z may be `{roof = "roof_front", up = -.1}` |
-| `{across = "x", outline = [[y, z], ...], span = [x0, x1]}` | a side view pushed along x, or `"y"` with `[x, z]` |
+| `{prism = OUTLINE, z = [z0, z1]}` | either z may be `{roof = "roof_front", up = -.1}`, or `{line = [[x, y], [x, y]], z = [.0, .5]}`: a height that changes evenly along a line and goes on so past its ends, for a ramp |
+| `{across = "x", outline = [[y, z], ...], span = [x0, x1]}` | a side view pushed along x, or `"y"` with `[x, z]`; `holes = [OUTLINE, ...]` in the same view |
 | `{bar = [[x, y], [x, y]], wide = .4, z = [z0, z1]}` | a slanted wall, a rail |
 | `{hull = [[x, y, z], ...]}` | a hood, a hipped roof |
 | `{sheet = {x, y, z, thick}}` | heights over a grid, `z[row of y][column of x]`; with `bottom` in place of `thick` it is ground, and with a negative `thick` a ceiling: the heights are then those of its underside |
@@ -228,7 +230,18 @@ In the catalog each floor, room, door and window has the name of its node in
 `geom.model_node`, and a floor has its `geom.level`.
 
 Not in the model, as the catalog draws them from records: furniture, cabinets,
-appliances, railings indoors, outlets and lights, door knobs and casings.
+appliances, railings indoors, outlets and lights, and what is on a door or a window. The
+model has one closed leaf for each door, also for a pair or a glass one, and the viewer opens
+it. A leaf drawn open, or a second one, would be there twice. Say it in the record of the
+opening instead:
+
+| | |
+|---|---|
+| a pair | `doors`: 2, `knob_leaf` |
+| glass | `pane_rows`: the panes of each row, over `panel_rows`; `frame_width` where it is all glass in a frame |
+| the way it opens | `opens_into`, `hinges` (left or right as seen from there) |
+| trim | `casing_color`, `casing_width`; `casing_outside` around a door to the outside |
+| a window | `color`, `color_inside`, `pane_rows`, `sashes`, `sill` |
 
 ## Rules that avoid faults
 

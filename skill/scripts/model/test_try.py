@@ -98,7 +98,7 @@ class Try(unittest.TestCase):
     def test_edits_refused(self):
         good = dict(file="house.toml", old="KN = 12.5 ", new="KN = 13.0 ")
         for words, edit in {"edit 2: house.toml does not have this text: 'KN = 99'": dict(file="house.toml", old="KN = 99", new=""), "edit 2: house.toml has this text ": dict(file="house.toml", old='conf = "plan"', new=""),
-                            "edit 2: there is no file 'x.toml'": dict(file="x.toml", old="a", new=""), "edit 2: give file, old and new": dict(old="a", new=""), "cannot be built": dict(file="house.toml", old='outline = [["KW", "S"], ["KE", "S"], ["KE", "KN"], ["KW", "KN"]]', new="outline = 5")}.items():
+                            "edit 2: there is no file 'x.toml'": dict(file="x.toml", old="a", new=""), "edit 2: give file, old and new": dict(old="a", new=""), "main-kitchen: an outline is": dict(file="house.toml", old='outline = [["KW", "S"], ["KE", "S"], ["KE", "KN"], ["KW", "KN"]]', new="outline = 5")}.items():
             with self.subTest(words):
                 r = self.edited("refused", good, edit)
                 self.assertEqual((r.returncode, len(r.stderr.splitlines())), (1, 1), r.stderr)

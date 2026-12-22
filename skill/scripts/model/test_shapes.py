@@ -55,6 +55,50 @@ less = [{part = "feature_stud"}]
         with self.assertRaisesRegex(SystemExit, "feature_nowhere"):
             house('[[part]]\nname = "feature_x"\nsolid = [{part = "feature_nowhere"}]')
 
+    def test_slanted_head(self):
+        """a window under a slope, and its dark frame: the wall, the frame and the glass go along with the head"""
+        plain = ('line = [[22.0, "mid(0, S)"], [26.5, "mid(0, S)"]]\nz = [2.8, 6.8]', 'line = [[22.0, "mid(0, S)"], [26.5, "mid(0, S)"]]\nframe = "dark"\nz = [2.8, [5.8, 6.8]]')
+        was, h = house(), house("", plain)
+        self.assertEqual(h.nodes["frame_main-dining-window"]["material"], "dark")
+        wall = lambda x: (h.made("walls_main_exterior") - was.made("walls_main_exterior")) ^ build.S.block(x, x + .01, -1, 1, 0, 9)
+        self.assertAlmostEqual(wall(24.25).bounding_box()[2], 6.3, places=2)
+        glass = lambda x: (h.made("glass_main-dining-window") ^ build.S.block(x, x + .01, -1, 1, 0, 9)).bounding_box()[5]
+        self.assertAlmostEqual(glass(26) - glass(23), 3 / 4.5, places=3)
+        said = next(o for o in h.said["openings"] if o["slug"] == "main-dining-window")
+        self.assertEqual((said["head_ft"], said["heads_ft"]), (5.8, [5.8, 6.8]))
+        self.assertNotIn("heads_ft", h.said["openings"][0])
+        with self.assertRaisesRegex(SystemExit, "main-front-door: a slanted head"):
+            house("", ('z = [0, 6.7]\nrooms = ["ext-porch", "main-hall"]', 'z = [0, [6, 6.7]]\nrooms = ["ext-porch", "main-hall"]'))
+
+    def test_ramp_and_holes(self):
+        """a ramp up to a threshold, askew on the plan, and a board with a hole"""
+        ramp = '[[part]]\nname = "feature_ramp"\nsolid = [{prism = [[50, 0], [54, 3], [52.2, 5.4], [48.2, 2.4]], z = [-0.2, {line = [[50, 0], [54, 3]], z = [%s, 0.5]}]}]\n'
+        h = house(ramp % "0" + '[[part]]\nname = "feature_board"\nsolid = [{across = "y", outline = [[60, 0], [64, 0], [64, 2], [60, 2]], holes = [[[61, 0.5], [62, 0.5], [62, 1.5], [61, 1.5]]], span = [0, 0.1]}]')
+        self.box(h, "feature_ramp", 48.2, 0, -.2, 54, 5.4, .5)
+        self.assertAlmostEqual(h.made("feature_ramp").volume(), 5 * 3 * .45, places=3)
+        self.assertAlmostEqual(h.made("feature_board").volume(), 7 * .1, places=4)
+        with self.assertRaisesRegex(SystemExit, "feature_ramp: solid: its top comes down to its underside at 50.00,0.00"):
+            house(ramp % "-0.2")
+
+    def test_mistakes(self):
+        """a slip in the description is told with its line, its table, its name and the field"""
+        part, box, line = '[[part]]\nname = "feature_x"\nsolid = ', "{box = [0, 1, 0, 1, 0, 1]", EXAMPLE.count("\n") + 2
+        for more, want in {
+            part + f"[{box}}}, {box}, repeat = {{step = [2, 0, 0], count = 2.5}}}}]": f"house.toml line {line}, [[part]] feature_x: solid 2: count of repeat is a whole number from 1, not 2.5",
+            part + f"[{box}, repeat = {{count = 2}}}}]": "feature_x: solid: cannot make the solid {'box': [0, 1, 0, 1, 0, 1], 'repeat': {'count': 2}}: 'step' is missing",
+            part + f"{box}}}": "feature_x: solid is a list of solids",
+            part + f"[{box}}}]\nless = [{box}, only = [{{box = [0, 1]}}]}}]": "feature_x: less: only: cannot make the solid {'box': [0, 1]}: TypeError",
+            f'[[cut]]\nfrom = "walls_main_interior"\nsolid = [{box}}}]': f"house.toml line {line}, [[cut]]: from is a list of names, such as ['walls_main_interior'], not 'walls_main_interior'",
+            f'[[cut]]\nfrom = ["walls_nowhere"]\nsolid = [{box}}}]': f"line {line}, [[cut]]: there is no solid called walls_nowhere",
+            '[[opening]]\nslug = "w"\nkind = "window"\nlevel = "main"\nline = [[0, 5]]\nz = [3, 6]\nrooms = []\nconf = "plan"': f"line {line}, [[opening]] w: not enough values to unpack",
+            '[[opening]]\nslug = "w"\nkind = "window"\nlevel = "main"\nline = [[0, 5], [0, 9]]\nz = [3, 6]\nrooms = []\npanes = 1.5\nconf = "plan"': "[[opening]] w: panes is a whole number from 1, not 1.5",
+            '[[hole]]\nlevel = "main"\noutline = {of = "level main", minus = "room main-hall"}': "minus of an outline is a list of outlines, not 'room main-hall'",
+            '[wing]\nname = "shed"': "each wing begins with [[wing]], in two brackets",
+        }.items():
+            with self.subTest(want), self.assertRaises(SystemExit) as told:
+                house(more)
+            self.assertIn(want, str(told.exception))
+
     FIRE = dict(face='face = [["W + 1.1", 18.5], ["W + 1.1", 13.5]]', deep="deep = 1.1\ntop = 4.4")
 
     def test_fireplace(self):

@@ -23,6 +23,7 @@ The toolkit is this skill as a folder: its pages, its scripts and an example hou
 | Build, check, compare and draw a model, fit its walls | `model/build.py`, `check.py`, `compare.py`, `look.py`, `fit.py` | `house_build`, `house_model` and `house_draw` |
 | List what the model has in a room or a box | `model/look.py --list` | `house_model`: a room's walls |
 | Try edits of `house.toml`: build, check and compare at once | `model/build.py --edits` | `house_build` |
+| Change the layer of equipment or furniture; join the work of several agents on one model | `model/layer.py`, `join.py` | |
 | Draw a draft of `house_draw` with nobody there | `draw.py` | The user opens the link of the draft |
 
 Records, the marks of a walk, a changed model and answers to remarks go through the

@@ -193,7 +193,8 @@ Output shows the inside of a house, so write it to a folder outside git.
 
 - `scripts/model/`: `build.py` makes the house model from its description,
   `fit.py` moves its walls to the laser readings, `check.py` checks it, `look.py`
-  draws it, `compare.py` lists what a change changed, `source.py` packs the files a model was
+  draws it, `compare.py` lists what a change changed, `layer.py` changes the layers of equipment and
+  furniture, `join.py` joins the work of several agents, `source.py` packs the files a model was
   made from for the catalog, and unpacks them (`references/model.md`). `references/building.md` and
   `references/new-house.md` have the commands; `example/` is a house to
   try them on.
