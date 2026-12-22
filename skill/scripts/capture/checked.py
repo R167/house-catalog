@@ -149,7 +149,7 @@ surface = maybe(word)
 state = {"state": word}
 HIT = {"position": maybe(point), "distance": maybe(number(0, FAR_AWAY)), "surface": surface}
 
-SESSION = {"format": whole(1, 1), "id": match(r"[A-Za-z0-9_-]{1,80}"), "mode": word, "device": word, "os": word, "ended_t": maybe(time), "ended_cleanly": maybe(yes_or_no),
+SESSION = {"format": whole(1, 1), "id": match(r"[A-Za-z0-9_-]{1,80}"), "mode": word, "device": word, "os": word, "app": maybe({"version": word, "build": word}), "ended_t": maybe(time), "ended_cleanly": maybe(yes_or_no),
            "worlds": maybe(many({"id": world, "index": whole(0, 255), "t": time, "reason": word}, 256)), "files": maybe(many({"name": path}, FILES))}
 EVENT = {"t": time, "type": word, "detail": maybe(text(500)), "world": maybe(world), "still": maybe(match(r"[A-Za-z0-9_-]{1,40}")), "hit": lost(maybe(HIT))}
 POSE = {"t": time}

@@ -1,4 +1,4 @@
-# What a capture zip holds (format 1.2)
+# What a capture zip holds (format 1.3)
 
 The Room Capture app writes it. The scripts named here are in the toolkit
 ([local.md](local.md)). `scripts/capture/synth.py` writes one of two rooms
@@ -7,11 +7,11 @@ the reader makes of that with what is true.
 
 One session is one folder, exported as one `.zip` of the same name that unpacks to that folder: `2030-01-01_100000-walk`, or `-photo` for a single picture. `scripts/capture/roomcapture.py` reads the zip or the folder.
 
-`session.json` says `format: 1` and `format_minor`, absent before 1.1. 1.2 adds `pins.json`, and a walk with video has hardly any automatic photos. 1.1 adds `frames.jsonl`, `depth.bin` and `video/` to walks and changes nothing else, so a reader of format 1 works as before.
+`session.json` says `format: 1` and `format_minor`, absent before 1.1. 1.3 adds `app` to `session.json`: the `version` and `build` of the app that recorded it, absent if unknown. 1.2 adds `pins.json`, and a walk with video has hardly any automatic photos. 1.1 adds `frames.jsonl`, `depth.bin` and `video/` to walks and changes nothing else, so a reader of format 1 works as before.
 
 | File | Content |
 |---|---|
-| `session.json` | device, iOS, start and end, clock, conventions, worlds, audio segments, every file with its size |
+| `session.json` | device, iOS, app version and build, start and end, clock, conventions, worlds, audio segments, every file with its size |
 | `events.jsonl` | one line per event, see below |
 | `poses.jsonl` | camera path, 10 per second: `t`, `world`, `T`, `tracking` |
 | `frames.jsonl` | walks: one line for every frame of the camera, 60 per second, see "Every frame" |
