@@ -260,6 +260,55 @@ class Memory(Case):
             fusion.put_together([fusion.Map(0., rc.Camera(np.array([[40., 0, 16], [0, 40, 12], [0, 0, 1]]), np.eye(4), 32, 24), np.full((24, 32), 2000, "<u2"), lambda: None)], .01, True)
 
 
+class Kept(Case):
+    """These are about files and who may write to them, so they need a folder."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = pathlib.Path(folder.name)
+
+    def test_a_folder_for_its_user_alone(self):
+        mine = self.folder / "walk.cache"
+        self.addCleanup(os.umask, os.umask(0))
+        fusion.private(mine)
+        fusion.private(mine)                                                    # as the next command does
+        self.assertEqual(mine.stat().st_mode & 0o777, 0o700)
+        link = self.folder / "link"
+        link.symlink_to(mine)
+        with self.assertRaisesRegex(OSError, "a link .* Delete it, or move"):
+            fusion.private(link)
+        for mode in (0o720, 0o702):
+            mine.chmod(mode)
+            with self.assertRaisesRegex(OSError, "others may write to it. Delete it, or move"):
+                fusion.private(mine)
+        mine.chmod(0o755)
+        fusion.private(mine)
+        self.addCleanup(setattr, os, "geteuid", os.geteuid)
+        os.geteuid = lambda: mine.stat().st_uid + 1
+        with self.assertRaisesRegex(OSError, "somebody else. Delete it, or move"):
+            fusion.private(mine)
+
+    def test_a_file_that_was_there_first_is_not_written_to(self):
+        """under the name that a cloud has while it is written; the cloud is kept all the same"""
+        made = []
+        cloud = lambda *_, **__: made.append(1) or {"p": np.zeros((2, 3)), "n": np.zeros((2, 3)), "maps": np.ones(2, int)}
+        for name, stand_in in (("fuse", cloud), ("turn", lambda say: contextlib.nullcontext())):
+            self.addCleanup(setattr, fusion, name, getattr(fusion, name))
+            setattr(fusion, name, stand_in)
+        s = types.SimpleNamespace(path=str(self.folder / "walk.zip"), contents=lambda: [], drift=None)
+        fusion.kept(s, "a", say=len)
+        file, other = next((self.folder / "walk.cache").glob("*.npz")), self.folder / "other"
+        file.unlink()
+        other.write_text("other")
+        os.link(other, f"{file}.new")
+        fusion.kept(s, "a", say=len)
+        self.assertEqual((other.read_text(), file.stat().st_mode & 0o777, len(made)), ("other", 0o600, 2))
+        fusion.kept(s, "a", say=len)
+        self.assertEqual(len(made), 2)
+        self.assertEqual([f.name for f in file.parent.iterdir() if not f.name.endswith(".lock")], [file.name])
+
+
 class Path(Case):
     def test_without_a_recording(self):
         """the ten poses a second of poses.jsonl say where the camera was; a row without one is left out"""

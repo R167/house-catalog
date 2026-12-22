@@ -5,7 +5,7 @@ How a cloud is made:
   2. Points are averaged in small cells, a near and square view counting for more than a far and slanted one.
   3. What later or earlier maps look straight through was not really there, or moved: it goes. So does what stands alone.
 """
-import collections, contextlib, fcntl, hashlib, os, sys, tempfile, time, zipfile, zlib
+import collections, contextlib, fcntl, hashlib, os, stat, sys, tempfile, time, zipfile, zlib
 import numpy as np
 from PIL import Image
 
@@ -827,6 +827,15 @@ def turn(say):
             os.close(f)
 
 
+def private(folder):
+    """Makes the folder, for its user alone. One that somebody else can write to is refused: the names in it are known, so they could put a file or a link there first."""
+    os.makedirs(folder, 0o700, exist_ok=True)
+    at = os.lstat(folder)
+    why = "it is a link to somewhere else" if stat.S_ISLNK(at.st_mode) else "it belongs to somebody else" if at.st_uid != os.geteuid() else "others may write to it" if at.st_mode & 0o022 else None
+    if why:
+        raise OSError(0, f"{why}. Delete it, or move the capture to a folder that only you can write to")
+
+
 def kept(s, world=None, stills=False, rate=None, say=print, colours=False):
     """What fuse gives, without its cameras. It is made once and kept beside the capture, for every command and every process that asks for the same one.
     Its colours, c, are half of the work, and next to nobody looks at them: they are there only when somebody has asked for them."""
@@ -848,12 +857,10 @@ def kept(s, world=None, stills=False, rate=None, say=print, colours=False):
         say(f"{len(c['p'])} points, from {path}")
         return c
     try:
-        os.makedirs(folder, exist_ok=True)
-        if os.path.islink(folder):
-            raise OSError(0, "it is a link to somewhere else")
+        private(folder)
         lock = os.fdopen(os.open(path + ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600), "r+")
     except OSError as e:
-        say(f"the cloud is not kept: {e.strerror}: {folder}")
+        say(f"the cloud is not kept in {folder}: {e.strerror}")
         with turn(say):
             return fuse(s, world, stills=stills, rate=rate, say=say, colours=colours)
     with lock:                                                              # closing it, also by a crash, lets the next one in
@@ -861,13 +868,15 @@ def kept(s, world=None, stills=False, rate=None, say=print, colours=False):
             new = f"{path}.{os.getpid()}.new"
             with contextlib.suppress(OSError):                             # a disk on the network may have no locks
                 taken([lock], say, "another command that puts the same walk together")
-                new = path + ".new"                                        # one name under the lock: this writes over what a killed command left
+                new = path + ".new"                                        # one name under the lock: what is there was left by a killed command
             if (c := read()) is None:
                 with turn(say):
                     c = fuse(s, world, stills=stills, rate=rate, say=say, where=folder, colours=colours)
                 c = {"p": c["p"].astype("f4"), "n": c["n"].astype("f4"), "maps": c["maps"].astype("<u2"), **{k: c[k] for k in c if k == "c"}}
                 try:
-                    with os.fdopen(os.open(new, os.O_CREAT | os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600), "wb") as f:
+                    with contextlib.suppress(FileNotFoundError):
+                        os.remove(new)
+                    with os.fdopen(os.open(new, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600), "wb") as f:
                         np.savez(f, **c)
                     os.replace(new, path)                                  # never half a file under its name
                 except OSError as e:
