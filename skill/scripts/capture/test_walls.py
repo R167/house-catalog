@@ -130,6 +130,10 @@ def test_a_face_that_leans_says_by_how_much():
     assert abs(f["lean"] - 2) < .1 and f["rough"] < .003
 
 
+def test_what_else_is_said_of_a_wall():
+    assert walls.besides({}) == "" and walls.besides(dict(second_layer_in=-2.07)) == "  second layer -2.1 in" and "BEFORE x3 AND" in walls.besides(dict(before="x3"))
+
+
 def test_a_second_layer_of_a_wall_is_none_of_its_own():
     wall = dict(way="+x", at=1., lo=0., hi=4., area=9.)
     kept = walls.merge([dict(wall, at=1.05, lo=1., hi=2., area=1.), dict(wall), dict(wall, at=1.1, area=2.)])
@@ -596,10 +600,11 @@ def test_what_walls_writes(house, monkeypatch, tmp_path, capsys):
     s, p, n = walked(90)
     monkeypatch.setattr(fusion, "kept", lambda s, world: dict(p=p, n=n, c=np.zeros((len(p), 3), "u1")))
     (tmp_path / "house.toml").write_text("")                                # it is only looked for: `sides` is a stand-in
+    monkeypatch.setattr(walls, "besides", lambda r: "  and more of " + r["name"])
     walls.run(s, asked(out=tmp_path / "out", house=tmp_path, level="main", scale=1.5))
     rows = tomllib.loads((tmp_path / "out" / "distances.toml").read_text())["distance"]
     assert {(r["from"], r["to"]): r["feet"] for r in rows} == {("W", "E"): pytest.approx(18, abs=.03), ("S", "N"): pytest.approx(24, abs=.03)}
     with np.load(tmp_path / "out" / "walk.npz") as z:
         assert np.allclose([z["P"].min(0), z["P"].max(0)], [[10, 30, 1], [22, 46, 9]], atol=.07)
     said = capsys.readouterr().out
-    assert '"frame_rotation": 270.0' in said and "NOT CERTAIN" not in said and "x1   W+0.0 in" in said and "ceiling at 8.00, 19" in said and "s1   askew: from 16.0" in said
+    assert '"frame_rotation": 270.0' in said and "NOT CERTAIN" not in said and "x1   W+0.0 in" in said and "ceiling at 8.00, 19" in said and "s1   askew: from 16.0" in said and "and more of x1" in said and "and more of s1" in said
