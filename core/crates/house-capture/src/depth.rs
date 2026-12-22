@@ -9,6 +9,8 @@ pub const MAX_PIXELS: usize = 640 * 480;
 const GRAZING: f64 = 0.26;
 /// Pixels to each side over which the direction of a surface is taken.
 const STEP: usize = 2;
+/// Millimetres that count as depth: beyond [`NEAR`] and short of 60 m.
+const MEASURED: std::ops::Range<u16> = 201..60_000;
 
 /// A block of `depth.bin`: width, height, millimetres (0 where there is none) and confidence.
 ///
@@ -47,6 +49,18 @@ pub fn unpack_depth(block: &[u8]) -> Result<(usize, usize, Vec<u16>, Vec<u8>), E
     Ok((w, h, mm, confidence))
 }
 
+/// A block of `depth.bin` as width, height and millimetres: 0 where the phone was not sure (confidence below 2), and where it is
+/// nearer than [`NEAR`] or beyond 60 m.
+pub fn sure_depth(block: &[u8]) -> Result<(usize, usize, Vec<u16>), Error> {
+    let (w, h, mut mm, confidence) = unpack_depth(block)?;
+    for (v, c) in mm.iter_mut().zip(confidence) {
+        if c < 2 || !MEASURED.contains(v) {
+            *v = 0;
+        }
+    }
+    Ok((w, h, mm))
+}
+
 /// One depth map with its camera: the sure depth in millimetres, 0 for the rest.
 #[derive(Debug, Clone)]
 pub struct DepthMap {
@@ -73,7 +87,7 @@ impl DepthMap {
             return Err(Error::Invalid("a depth map of an impossible weight"));
         }
         for v in &mut mm {
-            if *v <= 200 || *v >= 60_000 {
+            if !MEASURED.contains(v) {
                 *v = 0;
             }
         }

@@ -40,6 +40,16 @@ pub fn each<T: Send, R: Send>(items: impl IntoIterator<Item = T>, work: impl Fn(
     }
 }
 
+/// How many pieces are worked on at a time, for work that needs memory for each.
+pub fn number() -> usize {
+    rayon::current_num_threads()
+}
+
+/// Sorts by what `key` gives, on all threads.
+pub(crate) fn sort<T: Send, K: Ord>(items: &mut [T], key: impl Fn(&T) -> K + Sync) {
+    items.par_sort_unstable_by_key(key);
+}
+
 fn said(panic: &(dyn Any + Send)) -> String {
     let text = panic.downcast_ref::<String>().map(String::as_str).or_else(|| panic.downcast_ref::<&str>().copied());
     text.unwrap_or("it did not say why").to_owned()

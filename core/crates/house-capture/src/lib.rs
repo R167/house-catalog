@@ -14,7 +14,7 @@ pub mod threads;
 mod tools;
 
 pub use camera::{Camera, Lens, Pose};
-pub use depth::{DepthMap, FAR, MAX_PIXELS, NEAR, unpack_depth};
+pub use depth::{DepthMap, FAR, MAX_PIXELS, NEAR, sure_depth, unpack_depth};
 pub use fusion::{Cloud, Fusion, Settings, View};
 pub use picture::{Picture, sharpness};
 pub use tools::{Cells, Face, Looks, Means, crowd, look_through, seen_through, splat};

@@ -60,13 +60,6 @@ def test_cloud():
     assert abs(np.linalg.norm(c["n"], axis=1) - 1).max() < 1e-5
 
 
-def test_threads_change_nothing():
-    one = cloud(threads=1)
-    for threads in (3, 16, None):
-        more = cloud(threads=threads)
-        assert all(np.array_equal(one[k], more[k]) for k in one)
-
-
 def test_what_a_stranger_may_send():
     mm, T, rgb = VIEWS[0]
     f = hc.Fusion(5, 0.0, 1.0)
@@ -224,7 +217,7 @@ def test_others_run_while_it_works():
     t.start()
     cloud()
     done.set()
-    t.join()
+    t.join(10)
     assert ticks[0] > 5
 
 

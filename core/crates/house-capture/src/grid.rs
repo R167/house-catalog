@@ -1,9 +1,8 @@
 //! A grid of cells in space, kept as hash tables. It is split into [`SHARDS`] parts by where a cell lies, never by thread:
 //! each part is filled by one thread at a time and in the order of the input, so the sums are the same for any number of threads.
 
-use rayon::prelude::*;
-
-use crate::V3;
+use crate::threads::each;
+use crate::{Error, V3};
 
 pub(crate) const SHARDS: usize = 64;
 const HALF: i64 = 1 << 18;
@@ -166,10 +165,10 @@ impl<T: Cell + Send + Sync> Grid<T> {
         key: impl Fn(&I) -> Key + Sync,
         new: impl Fn(Key, &I) -> T + Sync,
         add: impl Fn(&mut T, &I) + Sync,
-    ) -> Self {
+    ) -> Result<Self, Error> {
         let mut grid = Self::new();
-        grid.add(lists, key, new, add);
-        grid
+        grid.add(lists, key, new, add)?;
+        Ok(grid)
     }
 
     /// Adds every item of all lists, in their order, to the cell of its key.
@@ -179,18 +178,15 @@ impl<T: Cell + Send + Sync> Grid<T> {
         key: impl Fn(&I) -> Key + Sync,
         new: impl Fn(Key, &I) -> T + Sync,
         add: impl Fn(&mut T, &I) + Sync,
-    ) {
-        let routes: Vec<Vec<Vec<u32>>> = lists
-            .par_iter()
-            .map(|items| {
-                let mut to = vec![Vec::new(); SHARDS];
-                for (i, item) in items.iter().enumerate() {
-                    to[key(item).shard()].push(i as u32);
-                }
-                to
-            })
-            .collect();
-        self.shards.par_iter_mut().enumerate().for_each(|(s, table)| {
+    ) -> Result<(), Error> {
+        let routes = each(lists, |items, _| {
+            let mut to = vec![Vec::new(); SHARDS];
+            for (i, item) in items.iter().enumerate() {
+                to[key(item).shard()].push(i as u32);
+            }
+            Ok(to)
+        })?;
+        each(self.shards.iter_mut().enumerate(), |(s, table), _| {
             for (items, route) in lists.iter().zip(&routes) {
                 for &i in &route[s] {
                     let item = &items[i as usize];
@@ -198,7 +194,9 @@ impl<T: Cell + Send + Sync> Grid<T> {
                     add(table.entry(k, || new(k, item)), item);
                 }
             }
-        });
+            Ok(())
+        })?;
+        Ok(())
     }
 }
 

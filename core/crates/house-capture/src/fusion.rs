@@ -6,12 +6,11 @@
 
 use std::sync::Arc;
 
-use rayon::prelude::*;
-
 use crate::camera::{FAR_AWAY, ball};
 use crate::depth::{DepthMap, FAR, NEAR};
 use crate::grid::{Cell, Grid, Key, SHARDS, Table};
 use crate::picture::Picture;
+use crate::threads::{each, sort};
 use crate::{Error, V3, dot, narrow, norm, sub};
 
 /// Maps that are worked on at once. The result does not depend on it.
@@ -262,9 +261,9 @@ impl Fusion {
         let views = std::mem::take(&mut self.waiting);
         self.waiting_bytes = 0;
         let voxel = self.settings.voxel;
-        let made: Vec<_> = views.par_iter().map(|v| (samples(v, voxel), v.picture.as_ref().map(Picture::sharpness))).collect();
+        let made = each(&views, |v, _| Ok((samples(v, voxel), v.picture.as_ref().map(Picture::sharpness))))?;
         let first = self.taken as u32;
-        self.grid.shards.par_iter_mut().enumerate().for_each(|(s, table)| {
+        each(self.grid.shards.iter_mut().enumerate(), |(s, table), _| {
             for (i, ((samples, ends), _)) in made.iter().enumerate() {
                 for a in &samples[ends[s]..ends[s + 1]] {
                     let cell = table.entry(a.key, || Sums::new(a.key));
@@ -272,7 +271,8 @@ impl Fusion {
                     cell.seen_by(first + i as u32);
                 }
             }
-        });
+            Ok(())
+        })?;
         if self.grid.len() > self.settings.most_cells {
             return Err(Error::TooMuch);
         }
@@ -305,13 +305,10 @@ impl Fusion {
         let Settings { voxel, streamed, .. } = self.settings;
         let mut cloud = Cloud { cells: self.grid.len(), ..Cloud::default() };
 
-        let mut lists: Vec<Vec<Point>> = std::mem::replace(&mut self.grid, Grid::new())
-            .shards
-            .into_par_iter()
-            .map(|t| t.cells.into_iter().map(|c| c.mean(voxel)).collect())
-            .collect();
+        let grid = std::mem::replace(&mut self.grid, Grid::new());
+        let mut lists: Vec<Vec<Point>> = each(grid.shards, |t, _| Ok(t.cells.into_iter().map(|c| c.mean(voxel)).collect()))?;
         in_a_house(&lists)?;
-        draw_together(&mut lists);
+        draw_together(&mut lists)?;
 
         // Once more one point per cell: layers that now lie on each other become one.
         let again = Grid::gather(
@@ -323,26 +320,23 @@ impl Fusion {
                 cell.add(sub(a.p, corner), a.n, a.weight, a.colour, a.weight);
                 cell.maps = cell.maps.saturating_add(a.maps);
             },
-        );
+        )?;
         drop(lists);
-        let mut lists: Vec<Vec<(Key, Point)>> = again
-            .shards
-            .into_par_iter()
-            .map(|t| {
-                let mut points: Vec<_> = t.cells.into_iter().map(|c| (c.key, c.mean(voxel))).collect();
-                points.sort_unstable_by_key(|(k, _)| (k.block(), *k));
-                points
-            })
-            .collect();
+        let mut lists = each(again.shards, |t, _| {
+            let mut points: Vec<_> = t.cells.into_iter().map(|c| (c.key, c.mean(voxel))).collect();
+            points.sort_unstable_by_key(|(k, _)| (k.block(), *k));
+            Ok(points)
+        })?;
         cloud.drawn = lists.iter().map(Vec::len).sum();
 
-        let pieces = judge(&lists, &self.witnesses, streamed);
-        lists.par_iter_mut().for_each(|list| {
+        let pieces = judge(&lists, &self.witnesses, streamed)?;
+        each(&mut lists, |list, _| {
             list.retain_mut(|(_, a)| {
                 let verdict = piece_of(&pieces, a).map(|p| p.verdict);
                 verdict == Some(Verdict::Keep)
             });
-        });
+            Ok(())
+        })?;
         for p in pieces.shards.iter().flat_map(|t| &t.cells) {
             match p.verdict {
                 Verdict::Keep => {}
@@ -354,19 +348,28 @@ impl Fusion {
         drop(pieces);
         self.witnesses.clear();
 
-        lists.par_iter_mut().flat_map(|l| l.par_chunks_mut(LUMP)).for_each(|lump| recolour(lump, &self.best));
+        each(lists.iter_mut().flat_map(|l| l.chunks_mut(LUMP)), |lump, _| {
+            recolour(lump, &self.best);
+            Ok(())
+        })?;
         self.best.clear();
 
         let mut order: Vec<(Key, u32, u32)> =
             lists.iter().enumerate().flat_map(|(s, l)| l.iter().enumerate().map(move |(i, (k, _))| (*k, s as u32, i as u32))).collect();
-        order.par_sort_unstable();
+        sort(&mut order, |o| *o);
         let at = |&(_, s, i): &(Key, u32, u32)| &lists[s as usize][i as usize].1;
-        cloud.points = order.par_iter().map(|o| at(o).p).collect();
-        cloud.normals = order.par_iter().map(|o| narrow(at(o).n)).collect();
-        cloud.colours = order.par_iter().map(|o| at(o).colour.map(|v| v.round_ties_even().clamp(0.0, 255.0) as u8)).collect();
-        cloud.maps = order.par_iter().map(|o| at(o).maps.min(65535) as u16).collect();
+        cloud.points = column(&order, |o| at(o).p)?;
+        cloud.normals = column(&order, |o| narrow(at(o).n))?;
+        cloud.colours = column(&order, |o| at(o).colour.map(|v| v.round_ties_even().clamp(0.0, 255.0) as u8))?;
+        cloud.maps = column(&order, |o| at(o).maps.min(65535) as u16)?;
         Ok(cloud)
     }
+}
+
+/// One value of every item, in their order.
+pub(crate) fn column<I: Sync, T: Send>(items: &[I], value: impl Fn(&I) -> T + Sync) -> Result<Vec<T>, Error> {
+    let parts = each(items.chunks(1 << 16), |part, _| Ok(part.iter().map(&value).collect::<Vec<T>>()))?;
+    Ok(parts.into_iter().flatten().collect())
 }
 
 /// What a map shows, sorted by the part of the grid it goes to, and where each part begins.
@@ -395,12 +398,12 @@ fn samples(view: &View, voxel: f64) -> (Vec<Sample>, [usize; SHARDS + 1]) {
 fn in_a_house(lists: &[Vec<Point>]) -> Result<(), Error> {
     let none = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
     let join = |a: (V3, V3), b: (V3, V3)| ([0, 1, 2].map(|i| a.0[i].min(b.0[i])), [0, 1, 2].map(|i| a.1[i].max(b.1[i])));
-    let (low, high) = lists.par_iter().map(|l| l.iter().fold(none, |a, q| join(a, (q.p, q.p)))).reduce(|| none, join);
+    let (low, high) = each(lists, |l, _| Ok(l.iter().fold(none, |a, q| join(a, (q.p, q.p)))))?.into_iter().fold(none, join);
     if (0..3).all(|i| high[i] - low[i] < EXTENT || low[i] > high[i]) { Ok(()) } else { Err(Error::TooFar) }
 }
 
 /// The sensor's noise and what is left of the drift: draws each point along its direction onto the surface around it.
-fn draw_together(lists: &mut [Vec<Point>]) {
+fn draw_together(lists: &mut [Vec<Point>]) -> Result<(), Error> {
     let surface = Grid::gather(
         lists,
         |a| Key::facing(a.p, SURFACE, a.n),
@@ -413,7 +416,7 @@ fn draw_together(lists: &mut [Vec<Point>]) {
                 flat.n[i] += a.n[i] * w;
             }
         },
-    );
+    )?;
     // Centre and direction of what all the cells around say. Half a cell each way: eight cells that together reach at least
     // half a cell in every direction.
     let near = |p: V3, n: V3| {
@@ -435,7 +438,7 @@ fn draw_together(lists: &mut [Vec<Point>]) {
         let long = norm(m).max(1e-12);
         (c.map(|v| v / f64::max(w, 1e-12)), m.map(|v| v / long), w)
     };
-    lists.par_iter_mut().flat_map(|l| l.par_chunks_mut(LUMP)).for_each(|lump| {
+    each(lists.iter_mut().flat_map(|l| l.chunks_mut(LUMP)), |lump, _| {
         for a in lump {
             let n = a.n;
             for round in 0..2 {
@@ -451,7 +454,9 @@ fn draw_together(lists: &mut [Vec<Point>]) {
                 }
             }
         }
-    });
+        Ok(())
+    })?;
+    Ok(())
 }
 
 fn piece_of<'a>(pieces: &'a Grid<Piece>, a: &Point) -> Option<&'a Piece> {
@@ -459,7 +464,7 @@ fn piece_of<'a>(pieces: &'a Grid<Piece>, a: &Point) -> Option<&'a Piece> {
 }
 
 /// Puts the points together to pieces and says which of them were not really there.
-fn judge(lists: &[Vec<(Key, Point)>], witnesses: &[Arc<DepthMap>], streamed: bool) -> Grid<Piece> {
+fn judge(lists: &[Vec<(Key, Point)>], witnesses: &[Arc<DepthMap>], streamed: bool) -> Result<Grid<Piece>, Error> {
     let mut pieces = Grid::gather(
         lists,
         |(_, a)| Key::facing(a.p, PIECE, a.n),
@@ -471,10 +476,10 @@ fn judge(lists: &[Vec<(Key, Point)>], witnesses: &[Arc<DepthMap>], streamed: boo
             piece.points += 1;
             piece.maps += u64::from(a.maps);
         },
-    );
-    let middles: Vec<Vec<(V3, u32)>> = pieces.shards.par_iter().map(|t| t.cells.iter().map(|p| (p.middle(), p.points)).collect()).collect();
-    let company = company(&middles, CROWD);
-    pieces.shards.par_iter_mut().zip(&middles).for_each(|(Table { cells, .. }, middles)| {
+    )?;
+    let middles: Vec<Vec<(V3, u32)>> = each(&pieces.shards, |t, _| Ok(t.cells.iter().map(|p| (p.middle(), p.points)).collect()))?;
+    let company = company(&middles, CROWD)?;
+    each(pieces.shards.iter_mut().zip(&middles), |(Table { cells, .. }, middles), _| {
         // Lumps of what lies together, whatever the order in the table.
         let mut order: Vec<u32> = (0..cells.len() as u32).collect();
         order.sort_unstable_by_key(|&i| (cells[i as usize].key.block(), cells[i as usize].key));
@@ -499,8 +504,9 @@ fn judge(lists: &[Vec<(Key, Point)>], witnesses: &[Arc<DepthMap>], streamed: boo
                 };
             }
         }
-    });
-    pieces
+        Ok(())
+    })?;
+    Ok(pieces)
 }
 
 /// Whether a map shows a point, or something well behind it.
@@ -525,7 +531,7 @@ pub(crate) fn look_through(m: &DepthMap, p: V3, yes: &mut u32, no: &mut u32) {
 }
 
 /// Places, each with how many points it stands for, by cell.
-pub(crate) fn company(places: &[Vec<(V3, u32)>], size: f64) -> Grid<Company> {
+pub(crate) fn company(places: &[Vec<(V3, u32)>], size: f64) -> Result<Grid<Company>, Error> {
     // A key without a direction goes to some part of the grid like one with: which part it is has no meaning.
     Grid::gather(places, |(p, _)| Key::new(*p, size), |key, _| Company { key, points: 0 }, |c, (_, n)| c.points += u64::from(*n))
 }

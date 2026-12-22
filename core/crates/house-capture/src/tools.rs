@@ -1,11 +1,10 @@
 //! Parts of the work on their own, for scripts that draw a walk or look for its walls.
 
-use rayon::prelude::*;
-
 use crate::camera::{Pose, ball};
 use crate::depth::{DepthMap, NEAR};
-use crate::fusion::{Company, LUMP, Sums, around, company, look_through as judge};
+use crate::fusion::{LUMP, Sums, around, column, company, look_through as judge};
 use crate::grid::{Grid, Key};
+use crate::threads::{each, number, sort};
 use crate::{Error, V3, narrow, sub};
 
 /// A coordinate that a cell's number has room for.
@@ -17,7 +16,7 @@ fn check(points: &[V3], size: f64) -> Result<(), Error> {
     if !(size > 0.0 && size.is_finite()) {
         return Err(Error::Invalid("a cell of an impossible size"));
     }
-    if points.par_iter().all(|p| within(p, size)) { Ok(()) } else { Err(Error::Invalid("a point beyond the grid, or one that is no number")) }
+    if points.iter().all(|p| within(p, size)) { Ok(()) } else { Err(Error::Invalid("a point beyond the grid, or one that is no number")) }
 }
 
 /// Weighted means of points in small cells. Memory follows the size of the place and not the number of points.
@@ -50,7 +49,7 @@ impl Cells {
             return Err(Error::Invalid("points, directions and weights are not as many"));
         }
         check(points, self.size)?;
-        let good = weights.par_iter().all(|w| *w > 0.0 && w.is_finite()) && normals.par_iter().flatten().all(|v| v.is_finite());
+        let good = weights.iter().all(|w| *w > 0.0 && w.is_finite()) && normals.iter().flatten().all(|v| v.is_finite());
         if !good {
             return Err(Error::Invalid("a weight or a direction that is none"));
         }
@@ -65,21 +64,21 @@ impl Cells {
                 cell.add(p, normals[i], weights[i], [0.0; 3], 0.0);
                 cell.seen_by(time);
             },
-        );
+        )?;
         self.times += 1;
         if self.grid.len() > self.most { Err(Error::TooMuch) } else { Ok(()) }
     }
 
-    pub fn means(&self) -> Means {
+    pub fn means(&self) -> Result<Means, Error> {
         let mut cells: Vec<&Sums> = self.grid.shards.iter().flat_map(|t| &t.cells).collect();
-        cells.par_sort_unstable_by_key(|c| c.key);
-        let means: Vec<_> = cells.par_iter().map(|c| c.mean(self.size)).collect();
-        Means {
+        sort(&mut cells, |c| c.key);
+        let means = column(&cells, |c| c.mean(self.size))?;
+        Ok(Means {
             points: means.iter().map(|m| m.p).collect(),
             normals: means.iter().map(|m| narrow(m.n)).collect(),
             weights: means.iter().map(|m| m.weight as f32).collect(),
             times: means.iter().map(|m| m.maps).collect(),
-        }
+        })
     }
 }
 
@@ -90,8 +89,8 @@ pub fn crowd(points: &[V3], counts: &[u32], size: f64) -> Result<Vec<u64>, Error
         return Err(Error::Invalid("points and counts are not as many"));
     }
     let items: Vec<(V3, u32)> = points.iter().copied().zip(counts.iter().copied()).collect();
-    let company: Grid<Company> = company(&[items], size);
-    Ok(points.par_iter().map(|p| around(&company, *p, size)).collect())
+    let company = company(&[items], size)?;
+    column(points, |p| around(&company, *p, size))
 }
 
 /// For each place how many maps show it, and how many show something well behind it.
@@ -99,22 +98,19 @@ pub fn seen_through(points: &[V3], maps: &[DepthMap]) -> Result<Vec<(u32, u32)>,
     const SIZE: f64 = 0.03;
     check(points, SIZE)?;
     // Lumps of what lies together: most maps see nothing of most of them.
-    let mut order: Vec<(i64, u32)> = points.par_iter().enumerate().map(|(i, p)| (Key::facing(*p, SIZE, [1.0, 0.0, 0.0]).block(), i as u32)).collect();
-    order.par_sort_unstable();
-    let votes: Vec<Vec<(u32, u32)>> = order
-        .par_chunks(LUMP)
-        .map(|lump| {
-            let mut votes = vec![(0, 0); lump.len()];
-            let at = |i: u32| points[i as usize];
-            let (middle, radius) = ball(lump.iter().map(|&(_, i)| at(i)));
-            for m in maps.iter().filter(|m| m.camera.may_see(middle, radius, NEAR)) {
-                for (&(_, i), (yes, no)) in lump.iter().zip(&mut votes) {
-                    judge(m, at(i), yes, no);
-                }
+    let mut order: Vec<(i64, u32)> = points.iter().enumerate().map(|(i, p)| (Key::facing(*p, SIZE, [1.0, 0.0, 0.0]).block(), i as u32)).collect();
+    sort(&mut order, |o| *o);
+    let votes = each(order.chunks(LUMP), |lump, _| {
+        let mut votes = vec![(0, 0); lump.len()];
+        let at = |i: u32| points[i as usize];
+        let (middle, radius) = ball(lump.iter().map(|&(_, i)| at(i)));
+        for m in maps.iter().filter(|m| m.camera.may_see(middle, radius, NEAR)) {
+            for (&(_, i), (yes, no)) in lump.iter().zip(&mut votes) {
+                judge(m, at(i), yes, no);
             }
-            votes
-        })
-        .collect();
+        }
+        Ok(votes)
+    })?;
     let mut out = vec![(0, 0); points.len()];
     for ((_, i), v) in order.iter().zip(votes.into_iter().flatten()) {
         out[*i as usize] = v;
@@ -162,18 +158,14 @@ pub fn look_through(maps: &[DepthMap], faces: &[Face], cell: f64) -> Result<Vec<
     let none = || -> Vec<Looks> {
         faces.iter().map(|f| f.cells.0 * f.cells.1).map(|n| Looks { through: vec![0; n], blind: vec![0; n], seen: vec![0; n] }).collect()
     };
-    // As many lumps as threads at most, since each has counts of its own.
-    let lump = maps.len().div_ceil(rayon::current_num_threads()).max(1);
-    let parts: Vec<Vec<Looks>> = maps
-        .par_chunks(lump)
-        .map(|maps| {
-            let mut looks = none();
-            for m in maps {
-                look(m, faces, cell, &mut looks);
-            }
-            looks
-        })
-        .collect();
+    // No more pieces than are worked on at a time, since each has counts of its own.
+    let parts = each(maps.chunks(maps.len().div_ceil(number()).max(1)), |maps, _| {
+        let mut looks = none();
+        for m in maps {
+            look(m, faces, cell, &mut looks);
+        }
+        Ok(looks)
+    })?;
     Ok(parts.into_iter().fold(none(), |mut all, part| {
         for (a, b) in all.iter_mut().zip(part) {
             for (a, b) in [(&mut a.through, b.through), (&mut a.blind, b.blind), (&mut a.seen, b.seen)] {
@@ -197,9 +189,13 @@ fn look(m: &DepthMap, faces: &[Face], cell: f64, looks: &mut [Looks]) {
             rays.push((ray, crate::norm(ray), m.metres(x, y)));
         }
     }
+    // No ray is followed farther than this, so most faces of a house need no look at the rays.
+    let far = 4.0 * rays.iter().map(|r| r.1).fold(0.0, f64::max);
     for (f, looks) in faces.iter().zip(looks) {
         let (k, o) = (f.axis, 1 - f.axis);
-        if (eye[k] - f.at) * if f.ahead { 1.0 } else { -1.0 } < 0.25 {
+        let front = (eye[k] - f.at) * if f.ahead { 1.0 } else { -1.0 };
+        let along = eye[o] - f.low;
+        if front < 0.25 || front > far || along < -far || along > f.cells.0 as f64 * cell + far {
             continue;
         }
         for &(ray, long, depth) in &rays {
