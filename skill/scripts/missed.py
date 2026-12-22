@@ -538,15 +538,15 @@ def find(opt):
                         if abs(r-m)>.15: parts.append((cp,s_,round(float(r-m)*12,1),P[b].mean(0).round(1).tolist(),np.percentile(P[b],[3,97],axis=0).round(1).tolist(),N[b].mean(0).round(1).tolist()))
         x=np.isfinite(e)&(abs(e-drift)<opt.off); return x,e-drift,info
     def run(cp):
-        h=np.load(cp); P,N,src=h['P'].astype(float),h['N'].astype(float),h['src']
-        v=firsts(np.c_[np.floor(P/.05),np.round(N)]); P,N,src=P[v],N[v],src[v]
+        h=np.load(cp); P,N,src=h['P'].astype(float),h['N'].astype(float),h['src']; C=h['C'] if 'C' in h else None
+        v=firsts(np.c_[np.floor(P/.05),np.round(N)]); P,N,src=P[v],N[v],src[v]; C=None if C is None else C[v]
         x,e,info=explained(P,N,src,cp)
         de,ie=et.query(P,distance_upper_bound=.3,workers=-1); x|=np.isfinite(de)
         for k,b in EB.items():
             if its.get(k,{}).get('type')=='opening': b=b+[[-.35]*3,[.35]*3]
             x|=((P>b[0]-.15)&(P<b[1]+.15)).all(1)
         # only what is near the house: within 3 ft of a surface of the model
-        dm,_=cKDTree(MS[::4]).query(P,distance_upper_bound=3,workers=-1); near=np.isfinite(dm); here=(~inside(P,.7)) if opt.outside and rooms else inside(P); keep=~x&near&here; Q,M,sr=P[keep],N[keep],src[keep]
+        dm,_=cKDTree(MS[::4]).query(P,distance_upper_bound=3,workers=-1); near=np.isfinite(dm); here=(~inside(P,.7)) if opt.outside and rooms else inside(P); keep=~x&near&here; Q,M,sr=P[keep],N[keep],src[keep]; K=None if C is None else C[keep]
         tally.append((len(Q),(~x&~keep).sum())); print(f"{os.path.basename(cp)}: {len(P)} points; {100*x.mean():.0f}% explained; not looked at: {(~x&~near).sum()} over 3 ft from the model, {(~x&near&~here).sum()} {'inside the rooms' if opt.outside else 'outside of the rooms'}; {len(Q)} left to look through")
         T=cKDTree(np.c_[Q/.17,M/.3]); pr=T.query_pairs(1.,output_type='ndarray'); n,lab=connected_components(coo_matrix((np.ones(len(pr)),(pr[:,0],pr[:,1])),(len(Q),len(Q))),False)
         cnt=np.bincount(lab); out=[]
@@ -568,7 +568,7 @@ def find(opt):
                     z=cell-cell.min(0)+1; im=np.zeros(z.max(0)+2,bool); im[z[:,0],z[:,1]]=1
                     im=binary_closing(im,np.ones((3,3))); thick=(2*distance_transform_cdt(im,'chessboard').max()-1)*.1
                     if ext.min()>=SIZE-.08 and thick>=.4 and ar>=.25 and (np.sort(abs(nn))[2]>.97 or ar>.8):
-                        out.append(dict(c=w.mean(0).round(2).tolist(),n=nn.round(2).tolist(),lo=np.percentile(w,2,axis=0).round(2).tolist(),hi=np.percentile(w,98,axis=0).round(2).tolist(),size=ext.round(2).tolist(),area=round(ar,2),fill=round(fill,2),pts=int(k.sum()),photo=round(float((sr[I[k]]==0).mean()),2),rgb=K[I[k]][sr[I[k]]==0].mean(0).round().tolist() if (sr[I[k]]==0).any() else None))
+                        out.append(dict(c=w.mean(0).round(2).tolist(),n=nn.round(2).tolist(),lo=np.percentile(w,2,axis=0).round(2).tolist(),hi=np.percentile(w,98,axis=0).round(2).tolist(),size=ext.round(2).tolist(),area=round(ar,2),fill=round(fill,2),pts=int(k.sum()),photo=round(float((sr[I[k]]==0).mean()),2),rgb=K[I[k]][sr[I[k]]==0].mean(0).round().tolist() if K is not None and (sr[I[k]]==0).any() else None))
                 I=I[~(k|best)]
         # nearest parallel model face, its offset (minus is behind), and the nearest record
         for f in out:
