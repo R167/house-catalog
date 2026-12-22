@@ -198,6 +198,34 @@ $PY -I $R crop CAPTURE.zip crop.jpg 0012 500 700 800 1100 --grid                
   the photo's depth has elsewhere: nearer means that something stands before the part, or that it is not there.
 - For a picture of the video give its file in place of the number: `frames` writes it, with its camera.
 
+### Several walks
+
+| What you have | Command |
+|---|---|
+| A model, or a wall or two that you know | `missed.py align` for each walk, with the model or `--face` |
+| Walks of rooms that open into each other, and no model yet | `missed.py join`, all of one storey at once |
+| One walk is placed, the others are beside it | `join` with `--place`; `align PLACED.npz` for a walk that it leaves out and of which you know roughly where it goes |
+
+```bash
+$PY -I $M join placed A.zip B.zip C.zip                        # beside each other, the largest along x and y
+$PY -I $M join placed A.zip B.zip C.zip --place a.npz          # in the house, as A was placed by align
+$PY -I $M align a.npz A.zip D.zip d.ply d.npz --floor 0 --at X0 X1 Y0 Y1
+```
+
+`join` places a walk only where it is certain, and lists the others as `NOT PLACED` with the reason. That is no fault
+of the walk. Each place says what speaks for it: how many points one walk saw where another has them, how much of what they
+say of each other is that a camera looks through a wall, and how much wall holds the walk in the weaker direction.
+Three things leave a walk out:
+
+- **It looks through walls.** The place is wrong, or a door was open in one walk and shut in the other.
+- **Too little wall holds it.** Both walks saw one long wall, and it could slide along that. Walk through the door between
+  the rooms, and look at two walls of the room you come from.
+- **It fits another place as well**, as a plain room does when it is turned round. Name a wall with `align --face`.
+
+Rooms above each other look alike, so give each storey its own run. Walks of one ARKit world keep their places to each other.
+With another walk in place of the model, `align` says the same of the place that it found, and `not seen by the placed walk` where
+the two have nothing in common. Give the capture of the placed walk too: then its cameras count as well.
+
 ### A long walk slides away
 
 In a room the phone knows where it is to an inch. Over some minutes, outdoors or along glass it can slide

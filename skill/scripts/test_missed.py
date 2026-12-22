@@ -525,3 +525,66 @@ def test_a_walk_in_another_place_was_not_compared(find):
     w = cloud(*room())
     with pytest.raises(SystemExit, match="NOTHING WAS COMPARED"):
         find(w.P + 500, w.N)
+
+
+# ---- several walks
+
+@pytest.fixture
+def two_walks(monkeypatch):
+    """Captures and clouds that are not there; together.join is asked, and says that b lies 7 ft along x and c nowhere"""
+    import fusion
+    import place
+    import roomcapture
+    import together
+    asked = {}
+
+    def join(walks, placed):
+        asked.update(names=[w.name for w in walks], placed=placed)
+        a, b, c = (together.alone(w) for w in walks)
+        return [together.Unit(a, fixed=True), together.Unit(b, 0, [7, 0, 0], "made-up fit")], [(c, "it looks through walls")]
+    monkeypatch.setattr(missed.os.path, "exists", lambda f: True)
+    monkeypatch.setattr(roomcapture, "Session", lambda f: SimpleNamespace(info=dict(id="id-" + f[:-4]), main_world=lambda: "w", stills={}))
+    monkeypatch.setattr(together, "walk", lambda s, name: SimpleNamespace(name=name, id=s.info["id"], world="w", p=np.zeros((9, 3)), n=np.zeros((9, 3)), air=np.zeros((0, 3))))
+    monkeypatch.setattr(together, "join", join)
+    monkeypatch.setattr(fusion, "kept", lambda s, world, say: dict(p=np.array([[1., 2, -3]]) * .3048, n=np.array([[0., 1, 0]])))
+    monkeypatch.setattr(missed, "capture_id", lambda f: "id-" + f[:-4])
+    monkeypatch.setattr(place, "load", lambda f, s, w: place.Place(0, [0, 0, 0]))
+    return asked
+
+
+def test_join_writes_what_is_placed_and_names_the_rest(two_walks, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(missed.sys, "argv", ["missed.py", "join", str(tmp_path), "a.zip", "b.zip", "c.zip", "--place", "a.npz"])
+    missed.main()
+    said = capsys.readouterr().out
+    assert two_walks["names"] == ["a", "b", "c"] and list(two_walks["placed"]) == ["a"]
+    assert sorted(f.name for f in tmp_path.iterdir()) == ["a.npz", "b.npz"] and "NOT PLACED c: it looks through walls" in said
+    w = next(missed.clouds([str(tmp_path / "b.npz")]))                     # 1 to the right, 2 up, 3 ahead, and 7 along x
+    assert np.allclose(w.P, [[8, 3, 2]], atol=1e-5) and np.allclose(w.N, [[0, 0, 1]]) and w.held == "xyz"
+
+
+def test_without_a_place_the_walks_are_not_in_the_house(two_walks, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(missed.sys, "argv", ["missed.py", "join", str(tmp_path), "a.zip", "b.zip", "c.zip"])
+    missed.main()
+    said = capsys.readouterr().out
+    assert next(missed.clouds([str(tmp_path / "b.npz")])).held == "z" and "not in the house" in said and "catalog_apply" not in said
+
+
+@pytest.mark.parametrize("words, why", [(["a.zip"], "two captures at least"), (["a.zip", "x/a.zip"], "one name"), (["a.zip", "b.zip", "--place", "d.npz"], "is of none of these")])
+def test_what_join_refuses(two_walks, monkeypatch, tmp_path, words, why):
+    monkeypatch.setattr(missed.sys, "argv", ["missed.py", "join", str(tmp_path), *words])
+    with pytest.raises(SystemExit, match=why):
+        missed.main()
+
+
+@pytest.mark.parametrize("against", [None, "a made-up reason"])
+def test_align_says_what_a_placed_walk_saw(files, align, monkeypatch, against):
+    """a place that the placed walk speaks against is not for the catalog"""
+    import drift
+    files["placed.npz"], asked = cloud(*room()), []
+    monkeypatch.setattr(missed, "seen_by", lambda placed, its, session, world, R: asked.append((placed, its, world, len(R))) or [("made-up words", against)] * len(R))
+    monkeypatch.setattr(drift, "say_heights", lambda *_: None)
+    monkeypatch.setattr(missed, "capture_of", lambda f: f[:-4])
+    monkeypatch.setattr(missed, "capture_id", lambda f: "its")
+    session = SimpleNamespace(floors=lambda w: [])
+    said, _ = align(cloud(*room(), surface(0, 1, 13., [10, 6, 0], [13, 9, 6])), "placed.npz", "its.zip", "walk.zip", init=[25, 12, 11], of=dict(capture="made-up", world="w-a", session=session))
+    assert asked == [("placed.npz", "its.zip", "w-a", 1)] and "both walks: made-up words" in said and ("NOT CERTAIN, so do not record it yet: a made-up reason" in said) == bool(against)
