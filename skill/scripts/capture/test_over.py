@@ -1,0 +1,67 @@
+"""over.py: what of the model is behind a pixel, and which layer of the house was not given. The models are made by hand; that glb.py reads files is tested in ../model."""
+import os
+
+import numpy as np
+import pytest
+
+import made
+import over
+from place import FT, Place
+
+HOME = Place(0, [0, 0, 0])
+
+
+def part(name, y, x0=-9, x1=9):
+    """an upright piece of the model at y feet up the plan"""
+    a, b, c, d = [x0, y, -9], [x1, y, -9], [x1, y, 9], [x0, y, 9]
+    return dict(name=name, chain=["house", "main", name], tris=np.array([[a, b, c], [a, c, d]], float))
+
+
+def test_what_is_behind_a_pixel_the_nearest_first():
+    model, t = [part("wall", 10), part("post", 6, 0, 9), part("behind me", -5)], made.capture(made.still()).stills["0001"]
+    right, left = (over.behind(model, over.sides(model), HOME, t, x, 149.5) for x in (229.5, 169.5))
+    assert [p["name"] for _, p, _ in right] == ["post", "wall"] and [p["name"] for _, p, _ in left] == ["wall"]
+    assert np.allclose(left[0][2], [-1, 10, 0]) and left[0][0] == pytest.approx(np.hypot(1, 10))
+
+    twice = [dict(part("box", 10), tris=np.concatenate([part("", 10)["tris"], part("", 7)["tris"]]))]
+    assert [round(far, 1) for far, _, _ in over.behind(twice, over.sides(twice), HOME, t, 199.5, 149.5)] == [7.0]      # its near side
+
+
+def test_it_says_whether_the_depth_agrees(monkeypatch, capsys):
+    s = made.capture(made.still(boxes=[([-9, -9, -9], [9, 9, -10 / FT])]))
+    for model, says in (([part("wall", 10)], "the depth agrees\n"), ([part("wall", 12)], "THE DEPTH IS 24 in NEARER than wall"), ([part("glass", 6), part("wall", 10)], "the depth agrees with wall"), ([part("wall", -3)], "the model has nothing there")):
+        monkeypatch.setattr(over, "parts", lambda files: model)
+        monkeypatch.setattr(over, "say_left_out", lambda *_: None)
+        over.say_behind(s, [("0001", 199.5, 149.5)], HOME, ["house.glb"])
+        assert says in capsys.readouterr().out
+
+
+def test_a_part_that_the_photo_has_elsewhere():
+    t = made.capture(made.still(boxes=[([-9, -9, -9], [9, 9, -3])])).stills["0001"]
+    here, away = np.zeros((300, 400), int), np.full((300, 400), 3 * FT + .05)
+    assert over.differs([part("wall", 0)], t, here, away) == []
+    here[:, 200:], away[:, 200:] = 1, 2 * FT
+    (share, by, p), = over.differs([part("wall", 0), part("post", 0)], t, here, away)
+    assert p["name"] == "post" and by == pytest.approx(FT, abs=.01) and share == pytest.approx(.5, abs=.02)
+
+
+@pytest.fixture
+def models(tmp_path, monkeypatch):
+    """Files whose words are the names of the parts, as those are all that counts here"""
+    def read(f):
+        with open(f) as text:
+            return [dict(name=n, tris=[0]) for n in text.read().split()]
+    monkeypatch.setattr(over.glb, "read", read)
+    for name, parts in (("house.glb", "walls floor roof"), ("older.glb", "walls floor"), ("furnishings.glb", "table chair floor_x")):
+        (tmp_path / name).write_text(parts)
+    return lambda *names: [os.path.join(tmp_path, n) for n in names]
+
+
+def test_a_layer_that_lies_beside_the_model_is_named(models):
+    one, two = models("house.glb"), models("house.glb", "furnishings.glb")
+    assert over.left_out(one, over.parts(one)) == models("furnishings.glb") and over.left_out(two, over.parts(two)) == []
+
+
+def test_a_model_that_is_not_there(models):
+    with pytest.raises(SystemExit, match="there is no file"):
+        over.parts(models("none.glb"))
