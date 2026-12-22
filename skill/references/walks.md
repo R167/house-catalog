@@ -167,6 +167,9 @@ $PY -I $R point CAPTURE.zip 0012 400 900 --model house.glb --place walk.npz     
 $PY -I $R crop CAPTURE.zip crop.jpg 0012 500 700 800 1100 --grid                  # lines with the pixels to give to the others
 ```
 
+- `path S --place walk.npz` lists, for each second, where the camera was, its heading and tilt, and the photo
+  taken then. It answers "what was in view when this was said" and "who looked at that wall" without opening
+  pictures. The parts of the model by name, with how far each reaches: `model/look.py house.glb --list`.
 - `--on` is better than the depth for a small thing on a wall: a plate, a switch, a trim. It also says
   what the depth finds there. `THE DEPTH IS 5 in NEARER` means that the thing is not on that plane, or
   that the walk lies off by so much there.
@@ -178,6 +181,11 @@ $PY -I $R crop CAPTURE.zip crop.jpg 0012 500 700 800 1100 --grid                
   It needs no depth, so it is the way to place a thin or hanging thing: write two pictures of the video from different sides
   with `frames`, and give the same point in both. It says how far the two sight lines pass each other.
 - `the depth around it SPREADS` means an edge or a thin thing, where the depth can be that of what is behind. Use `--on` or `--join` there.
+- **Give `over` and `point --model` every layer of the house**, not the building alone:
+  `over CAPTURE.zip over.jpg house.glb built_ins.glb furnishings.glb 0012 --place walk.npz`. Without the layer that holds them, railings
+  and furniture look missing. The layers are models of their own: `catalog_search` with `types` `["house_model"]` and `full` lists
+  them with `attrs.layer`; `house_download` the newest of each, into one folder with `house.glb`. `missed.py find --drawn` takes
+  one `.glb` with everything in it.
 - `over` is the quickest check of a changed model, and of the walk's place. Where all edges miss by the same, the
   place is off (or the walk slid, below); where one thing misses, the model is. It also lists the parts that
   the photo's depth has elsewhere: nearer means that something stands before the part, or that it is not there.
