@@ -14,8 +14,8 @@ The toolkit is this skill as a folder: its pages, its scripts and an example hou
 | Take frames out of a walk's video | `capture/roomcapture.py frames` | `house_look`: the photos |
 | Place a walk or one photo in the house, by the model, another walk or walls that are known; put a walk right that slid | `missed.py align`, with `--drift` | |
 | Place several walks of a storey beside each other, without a model | `missed.py join` | |
-| Measure in house feet: on a known wall, one point in several photos, a box | `capture/roomcapture.py point`, `box`, `quad` with `--place` | `house_measure`: in one photo |
-| See the model over a photo, and what of it is behind many pixels | `capture/roomcapture.py over`, `point --each --model` | `house_draw`: the model alone |
+| Measure in house feet: on a known wall, one point in several photos, a box | `capture/roomcapture.py ask` with `--place` | `house_measure`: in one photo |
+| See the model over a photo, and what of it is behind many pixels | `capture/roomcapture.py ask --model` | `house_draw`: the model alone |
 | Cut parts out of photos, find who shows a place | `capture/roomcapture.py crop`, `sees` | `house_look` with `crop` |
 | List where the camera was and which way it looked, second by second | `capture/roomcapture.py path` | |
 | Say where a wall, step, floor or ceiling is in a walk, in house feet | `missed.py face` | `house_measure`: one photo |

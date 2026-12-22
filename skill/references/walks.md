@@ -17,10 +17,9 @@ For the depth or the video also [local.md](local.md) and [capture-format.md](cap
 - `house_download` with the walk's code: the zip, for its depth and video. Compare
   its checksum.
 - Reader of the zip: `scripts/capture/roomcapture.py` of the toolkit. "Start here"
-  below is its first command; `--help` lists the rest. It
-  finds the 3D point behind a pixel (`point`), measures what is in a box (`box`), cuts parts out of
-  photos (`crop`), finds the photos and seconds that show a place (`sees`), takes
-  pictures out of the video (`frames`), and gives the walls (`walls`). Look there before you write code of
+  below is its first command; `--help` lists the rest. `ask` takes many questions in one call ("Its place in
+  the house"): the 3D point behind a pixel (`point`), what is in a box (`box`), parts of
+  photos (`crop`), who shows a place (`sees`), pictures of the video (`frames`). `walls` gives the walls. Look there before you write code of
   your own; if you do, see [capture-format.md](capture-format.md), "From Python". A height is over the floor under the thing.
   Where the walk saw several floors, `floor` says which one, counted from the
   lowest, and how much higher the others are. Less than 0 is lower than the
@@ -56,8 +55,8 @@ Run it in the background, read the first part of its output, and go on with the 
 2. **Work out the room from the photos.** A walk can be named after the wrong
    room or floor, and can pass through several. Then read what the catalog has
    there: outline, outlets, switches, lights, furniture, built-ins, devices.
-3. **Measure what you need, when you need it**, with `point`, `box`, `quad`, `crop`
-   and `sees` ("Its place in the house" below). They use the depth behind the photo,
+3. **Measure what you need, when you need it**, with `ask`
+   ("Its place in the house" below). They use the depth behind the photo,
    and are as good as working through all of the depth first. A size judged from a photo alone is
    off by nearly twice as much. Draw the depth, or look at large pictures, only for a place where these commands
    do not answer the question: see "The depth of one place".
@@ -160,20 +159,21 @@ With a place, the commands answer in feet of the house, z up:
 
 ```bash
 R=$SKILL/scripts/capture/roomcapture.py; M=$SKILL/scripts/missed.py
-$PY -I $R point CAPTURE.zip --each 0012 300 400 0012 500 400 0014 250 350 --place walk.npz     # where many points are, of several photos: a line each
-$PY -I $R point CAPTURE.zip --each points.txt --model house.glb --model furniture.glb --place walk.npz     # what of the model is behind each, and whether the depth agrees
-$PY -I $R point CAPTURE.zip 0012 400 900 420 860 --on y=20 --place walk.npz       # pixels on a known wall, and how far apart
-$PY -I $R point CAPTURE.zip 0012 400 900 420 860 --on 12.5,3,20.1,6.4 --place walk.npz     # the same on a wall askew, through two points of the plan
-$PY -I $R quad CAPTURE.zip 0012 500 400 900 420 890 1200 510 1220 --place walk.npz         # a panel or door by its corners, clockwise from top left
-$PY -I $R point CAPTURE.zip --join 0012 300 400 0014 250 350 --place walk.npz     # one point that several photos show
-$PY -I $R box CAPTURE.zip 0012 300 400 700 900 --place walk.npz
-$PY -I $R sees CAPTURE.zip OUT 12 18.5 4 --place walk.npz                         # who shows this point, best first
-$PY -I $R over CAPTURE.zip over.jpg house.glb 0012 0014 --place walk.npz          # the model's edges over the photos
-$PY -I $R crop CAPTURE.zip crop.jpg 0012 500 700 800 1100 --grid                  # lines with the pixels to give to the others
+$PY -I $R ask CAPTURE.zip - --place walk.npz --model house.glb --model furniture.glb <<'E'
+outlet: point 0012 300 400
+shelf ends: point 0012 400 900 420 860 --on y=20
+sign on a wall askew, through two points of the plan: point 0012 400 900 420 860 --on 12.5,3,20.1,6.4
+door, clockwise from top left: quad 0012 500 400 900 420 890 1200 510 1220
+lamp, one point in two photos: point --join 0012 300 400 0014 250 350
+chest: box 0012 300 400 700 900
+who shows this point: sees OUT 12 18.5 4
+the model's edges: over over.jpg 0012 0014
+labels, with the pixels at the edges: crop crop.jpg 0012 500 700 800 1100 0014 200 600 260 640 --grid
+E
 ```
 
-- **Collect the points first, then ask for all in one call.** Each call opens the walk and the model anew, and that is nearly all of its time.
-  `points.txt` has `ID X Y` on each line; `--each -` takes them from a pipe. Give all layers of the model in the same call: each answer names the part, and the level or group it is in.
+- **Collect the questions of all photos, then ask them in one call**, and open its pictures in the same turn. It opens the walk and the model once, and a line
+  that is wrong says so while the others are answered. Each line also works as a command of its own. With `--model`, a point says where it is, what of the model is behind it and whether the depth agrees.
 - `path S --place walk.npz` lists, for each second that has a record, where the camera was, its heading and tilt, and the photo
   taken then. It answers "what was in view when this was said" and "who looked at that wall" without opening
   pictures. The parts of the model by name, with how far each reaches: `model/look.py house.glb --list`.
@@ -188,8 +188,7 @@ $PY -I $R crop CAPTURE.zip crop.jpg 0012 500 700 800 1100 --grid                
   It needs no depth, so it is the way to place a thin or hanging thing: write two pictures of the video from different sides
   with `frames`, and give the same point in both. It says how far the two sight lines pass each other.
 - `the depth around it SPREADS` means an edge or a thin thing, where the depth can be that of what is behind. Use `--on` or `--join` there.
-- **Give `over` and `point --model` every layer of the house** (`over` takes the files with or without `--model`), not the building alone:
-  `over CAPTURE.zip over.jpg house.glb built_ins.glb furnishings.glb 0012 --place walk.npz`. Without the layer that holds them, railings
+- **Give `--model` for every layer of the house**, not the building alone. Without the layer that holds them, railings
   and furniture look missing. The layers are models of their own: `catalog_search` with `types` `["house_model"]` and `full` lists
   them with `attrs.layer`; `house_download` the newest of each, into one folder with `house.glb`. `missed.py find --drawn` takes
   one `.glb` with everything in it.
