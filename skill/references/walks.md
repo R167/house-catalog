@@ -169,7 +169,7 @@ $PY -I $R crop CAPTURE.zip crop.jpg 0012 500 700 800 1100 --grid                
 
 - **Collect the points first, then ask for all in one call.** Each call opens the walk and the model anew, and that is nearly all of its time.
   `points.txt` has `ID X Y` on each line; `--each -` takes them from a pipe. Give all layers of the model in the same call: each answer names the part, and the level or group it is in.
-- `path S --place walk.npz` lists, for each second, where the camera was, its heading and tilt, and the photo
+- `path S --place walk.npz` lists, for each second that has a record, where the camera was, its heading and tilt, and the photo
   taken then. It answers "what was in view when this was said" and "who looked at that wall" without opening
   pictures. The parts of the model by name, with how far each reaches: `model/look.py house.glb --list`.
 - `--on` is better than the depth for a small thing on a wall: a plate, a switch, a trim. It also says

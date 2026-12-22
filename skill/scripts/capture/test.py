@@ -588,6 +588,9 @@ def hostile(folder, tmp):
         yes(f"a sheet of one picture of {size[0]} x {size[1]} ends, and stays small", max(Image.open(f"{tmp}/sheet.jpg").size) <= 2030)
     refuses("a photo turned by 45", lambda: changed("stills/0001.json", lambda r: r.update(upright_cw_deg=45)))
 
+    far = changed("stills/0001.json", lambda r: r.update(t=999999.0))
+    yes("a photo a million seconds after the others: the path has a line for each second with a record, not for all between", len(list(rc.camera_path(far, [], None))) < 1000)
+
     # A photo whose camera is no number: the phone writes that. It is left out, and only it.
     eye, dark = np.eye(4).tolist(), np.zeros((4, 4)).tolist()
     rest = {p.stem for p in (folder / "stills").glob("*.json")} - {"0001"}
@@ -728,7 +731,7 @@ def commands(folder, tmp):
     lines = said.splitlines()
     yes("path: a line for each second, and which one has no pose", code == 0 and len(lines) == 5 and "metres" in lines[0] and "no pose" not in "".join(lines[1:4]) and "no pose" in lines[4])
     code, said, _ = call("path", zip_)
-    yes("path: without times, every second of the walk, with all its photos", code == 0 and len(said.splitlines()) > 50 and all(f"photo {i}" in said for i in s.stills))
+    yes("path: without times, every second that has a record, gaps in a line each, with all its photos", code == 0 and "no record" in said and "no pose" not in said and all(f"photo {i}" in said for i in s.stills))
     import over
     layers = tmp / "layers"
     layers.mkdir()

@@ -1254,13 +1254,19 @@ def camera_path(s, times, place):
     stills = [t for t in s.stills.values() if mine(t.world)]           # also where a second has a photo and no other record
     if not have and not stills:
         raise SystemExit("this capture has no record of where the camera was")
-    at = np.array([r["t"] for r in have])
-    if not times:
-        ends = [*at[:1], *at[-1:], *(t.t for t in stills)]
-        times = np.arange(np.floor(min(ends)), max(ends) + .5)
+    stills.sort(key=lambda t: t.t)
+    at, shot = np.array([r["t"] for r in have]), np.array([t.t for t in stills])
+    if not np.isfinite(times).all():
+        raise SystemExit("a second is no number")
+    if not times:                                                        # the seconds that have a record, not all between the first and the last
+        times = np.unique(np.round(np.r_[at, shot]))
+
+    def nearest(of, want):
+        i = int(np.searchsorted(of, want))
+        return min((j for j in (i - 1, i) if 0 <= j < len(of)), key=lambda j: abs(of[j] - want), default=None)
     for want in times:
-        i = int(np.argmin(abs(at - want))) if len(at) else None
-        photo = min(stills, key=lambda t: abs(t.t - want), default=None)
+        i, photo = nearest(at, want), nearest(shot, want)
+        photo = None if photo is None else stills[photo]
         if i is not None and abs(at[i] - want) <= .5:
             yield want, have[i]["world"], camera(have[i])
         elif photo is not None and abs(photo.t - want) <= .5:
@@ -1274,7 +1280,11 @@ def say_path(s, times, place):
     print("second      x       y       z   heading  tilt   " + ("feet of the house, z up; heading in degrees from +x toward +y" if place else
           "metres in the capture's axes, y up; heading in degrees from +x toward -z"))
     worlds = s.info.get("worlds") or []
+    before = None
     for want, world, cam in camera_path(s, times, place):
+        if not times and before is not None and want - before > 1:
+            print(f"{before + 1:6.1f}   to {want - 1:.1f}: no record")
+        before = want
         if cam is None:
             print(f"{want:6.1f}   no pose within half a second")
             continue
