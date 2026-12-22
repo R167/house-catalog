@@ -666,7 +666,7 @@ def hostile(folder, tmp):
         fusion.fuse = was
         refuses(f"a cloud {what}, fresh", lambda: checked.place(bad["p"]))
         shutil.rmtree(os.path.splitext(s.path)[0] + ".cache")
-    walls.picture([], [], np.array([[0, 0, 1.5], [190, 190, 1.5]]), cloud / "large.png", scale=1000)
+    walls.picture([], [], [], np.array([[0, 0, 1.5], [190, 190, 1.5]]), cloud / "large.png", scale=1000)
     yes("a picture of a large place stays small", np.prod(Image.open(cloud / "large.png").size) < 45e6)
     s = changed("stills/0001.json", lambda r: None)
     s.phrases[0]["words"] = checked.read(checked.PHRASE, dict(t0=0, t1=1, text="", words=[dict(t0=s.phrases[0]["t0"], t1=9, w="\x1b[2Jred\u202e\n")]), "words")["words"]
