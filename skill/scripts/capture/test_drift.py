@@ -118,6 +118,14 @@ def test_an_uneven_wall_does_not_hold_a_walk_along_itself():
     assert np.allclose(moves[:, 2], .3, atol=.1) and np.nanmean(after) > np.nanmean(before) and all("x" in drift.loose(h) for h in held)
 
 
+def test_the_last_rounds_run_once(monkeypatch):
+    """each round lets a walk creep on along an uneven wall: here .66 ft with them once, and about .9 ft with them twice. The bound lies between, as nothing says where it should stop"""
+    monkeypatch.setitem(globals(), "RNG", np.random.default_rng(4))
+    x = np.arange(-32, 33, 2)
+    moves = drift.find(*along_a_wall([[-32, 0], [32, 0]], np.c_[x, np.random.default_rng(5).uniform(-.25, .25, len(x))], np.array([0, .3, 0])))[0]
+    assert abs(moves[:, 1]).max() < .77
+
+
 def test_a_shallow_corner_holds_a_walk_along_the_wall():
     slid, wall = np.array([.6, .3, 0]), [[-32, 0], [22, 0], [22, -1]]
     moves, _, _, _, held = drift.find(*along_a_wall(wall, wall, slid))
