@@ -533,21 +533,37 @@ def main(argv):
     roomcapture.say_problems(s)
 
 
+class NoFloor(SystemExit):
+    """The walk shows no floor, so nothing in it has a height"""
+
+
+def told(s, world):
+    """The heights of what the phone itself calls a floor, the largest first: metres, in the capture's axes"""
+    return [float(np.median(f.points[:, 1])) for f in sorted((f for f in s.planes(world) if f.surface == "floor"), key=lambda f: -f.area())]
+
+
 def own(s, world, say=print):
     """The frame of a walk that nobody has placed: x and y along its walls, 0 at its lower ends, z from its lowest floor. walls and depth both draw in it. With the cloud in it, and its level floors"""
     cloud = fusion.kept(s, world, say=say)
     p, n = cloud["p"], cloud["n"]
     frame = Frame(heading(p, n), 0)
-    frame.low, floors = ground(frame, p, n)
+    frame.low, floors = ground(frame, p, n, told(s, world))
     return frame, cloud, floors
 
 
-def ground(frame, p, n):
-    """Sets the frame's floor, and gives where its x and y begin, and the floors: (z over the lowest, square metres)"""
+def ground(frame, p, n, told=()):
+    """Sets the frame's floor, and gives where its x and y begin, and the floors: (z over the lowest, square metres). Where the cloud holds less than a square metre
+    of floor, as when somebody looked at one thing, it goes by the piece there is at a height that the phone calls a floor: told"""
     q = frame.points(p)
     floors = [f for f in levels(q, frame.ways(n), 1) if f[1] > 1]
+    up = q[frame.ways(n)[:, 2] > .95]
+    for y in told if not floors else ():
+        here = up[abs(up[:, 2] - y) < .1]
+        if len(here) >= 400:
+            floors = [(float(np.median(here[:, 2])), len(np.unique(np.floor(here[:, :2] / CELL).astype(int), axis=0)) * CELL ** 2)]
+            break
     if not floors:
-        sys.exit("no floor was seen: a walk has to show it")
+        raise NoFloor("no floor was seen: a walk has to show it")
     frame.floor = min(f[0] for f in floors if f[1] > .3 * floors[0][1])
     return np.array([*np.percentile(q[:, :2], .5, axis=0), 0]), [(f[0] - frame.floor, f[1]) for f in floors]
 
@@ -635,7 +651,10 @@ def run(s, a):
     a.out.mkdir(parents=True, exist_ok=True)
     cloud = fusion.kept(s, world)
     p, n = cloud["p"], cloud["n"]
-    doc, q, names, known, certain = survey(s, world, p, n, known, a)
+    try:
+        doc, q, names, known, certain = survey(s, world, p, n, known, a)
+    except NoFloor:
+        return print("No depth map of this capture shows a floor, so there is no picture or list of its walls. Its photos can be measured all the same: point, box and quad go by what is in them.")
     rows, slanted, holes = doc["faces"], doc["slanted"], doc["openings"]
     (a.out / "walls.json").write_text(json.dumps(doc, indent=1))
     (a.out / "distances.toml").write_text(rows_of(rows, names, a.scale, s.info["id"]))
@@ -647,6 +666,8 @@ def run(s, a):
         print(f"{r['name']:4} askew: from {x0:.2f},{y0:.2f} to {x1:.2f},{y1:.2f}  looks {r['looks_deg']:.0f} degrees from +x, {r['length']:.2f} long  z {r['z'][0]:.2f} to {r['z'][1]:.2f}  {r['square_feet']:6.1f} sq ft  flat to {r['rough_in']:.2f} in" + besides(r))
     for o in holes:
         print(f"{o['kind']} in {o['face']}: from {o['along'][0]:.2f} to {o['along'][1]:.2f}, {o['width']:.2f} wide, sill {o['sill']:.2f}, head {'not seen' if o['head'] is None else format(o['head'], '.2f')}" + "  (a jamb was not seen: up to 2 in too wide)" * (not all(o["jambs_seen"])) + "  (not wall on all sides: look)" * (not o["bounded"]))
+    if not doc["floors"]:
+        print("Hardly any floor was seen: heights are over the small piece that the phone calls the floor")
     for name, many in (("floor", doc["floors"]), ("ceiling", doc["ceilings"])):
         for c in many:
             print(f"{name} at {c['z']:.2f}, {c['square_feet']:.0f} sq ft, x {c['x'][0]:.1f} to {c['x'][1]:.1f}, y {c['y'][0]:.1f} to {c['y'][1]:.1f}" + fallen(c.get("slope")))
@@ -661,7 +682,7 @@ def survey(s, world, p, n, known, a):
     """All that walls.json holds, in the frame of the house where the walk has a place in it, known or found by a.house. Also the cloud in that frame, the names that the faces have in the house, the place, and whether what was found is certain"""
     turn = -known.turn if known else heading(p, n)
     frame = Frame(turn, 0)
-    low, _ = ground(frame, p, n)
+    low, _ = ground(frame, p, n, told(s, world))
     w = frame.ways(n)
     if known:
         frame.low = np.array([*-known.move[:2] / FT, 0])

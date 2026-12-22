@@ -881,7 +881,10 @@ class Session:
             return floors
         import slope
         import walls
-        frame, cloud, _ = walls.own(self, world, say=lambda *_: None)
+        try:
+            frame, cloud, _ = walls.own(self, world, say=lambda *_: None)
+        except walls.NoFloor:
+            return floors
         for s in slope.slopes(frame.points(cloud["p"]), frame.ways(cloud["n"])):
             if not s.beyond or (slope.shown(slope.looks(self, world, frame.points, frame.ways), s) or 0) < slope.MAPS:
                 continue
@@ -1471,7 +1474,7 @@ def start(s, out):
                     for job in done:
                         (_, title, _, file), code, words = job.result()      # no limit: it is done
                         with say:
-                            print(f"\n== {title}: {file if code == 0 else 'NOT MADE'}")
+                            print(f"\n== {title}: {file if code == 0 and os.path.exists(file) else 'NOT MADE'}")
                             print("".join(l for l in words.splitlines(True) if l.strip().removeprefix("PROBLEM: ") not in s.problems), end="", flush=True)
                     if left and not done:
                         told(f"-- still at it, {time.monotonic() - began:.0f} s after the start")
