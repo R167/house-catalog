@@ -76,7 +76,7 @@ def test_a_broken_picture_moves_none_of_those_after_it(tmp_path):
     assert len(problems) == 1 and problems[0].startswith("1 pictures of the video, the first at 0.4 s, cannot be read")
     # Nobody asked for the broken one: ffmpeg still says that there is one, and so do we.
     assert numbers(path, [3, 5], problems) == [(3, 3), (5, 5)]
-    assert len(problems) == 2 and "damaged between 0.3 and 0.5 s" in problems[1]
+    assert len(problems) == 2 and "damaged between 0.3 and 0.5 s or soon after" in problems[1]
 
 
 def test_a_video_that_does_not_begin_at_0(tmp_path):
@@ -89,13 +89,15 @@ def test_a_video_that_does_not_begin_at_0(tmp_path):
     assert numbers(path, [2, 25], problems, at) == [(2, 2), (25, 25)] and problems == []
 
 
-def test_what_is_listed_and_not_there_is_told_and_the_rest_comes(film, tmp_path):
-    cut = tmp_path / "cut.mov"
-    cut.write_bytes(film.read_bytes()[:-200])
-    problems = []
-    came = numbers(cut, [0, 1, 29], problems)
-    assert came == [(0, 0), (1, 1)]
-    assert len(problems) == 1 and "2.9 s" in problems[0]
+def test_what_is_listed_and_not_there_is_told_and_the_rest_comes(tmp_path):
+    """Twelve seconds, as ffmpeg reads some 20 pictures past the last one that it is asked for: the end is out of reach of the first two. Picture 30 is as dark as picture 0 again"""
+    if not shutil.which("ffmpeg"):
+        pytest.skip("no ffmpeg")
+    path, problems = tmp_path / "cut.mov", []
+    subprocess.run([*(a.replace("d=3", "d=12").replace("7*N", "7*mod(N\\,30)") for a in DRAWN), "-g", "10", "-movflags", "+faststart", str(path)], check=True, timeout=20)
+    path.write_bytes(path.read_bytes()[:-200])
+    assert numbers(path, [0, 1, 31, 119], problems, np.arange(120) * SECOND // 10) == [(0, 0), (1, 1), (31, 1)]
+    assert len(problems) == 1 and problems[0].startswith("1 pictures of the video, the first at 11.9 s, cannot be read")
 
 
 def test_a_file_that_is_no_video_is_refused_with_the_reason(film):
