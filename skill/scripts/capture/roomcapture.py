@@ -10,6 +10,7 @@ Look closer, and measure:
   roomcapture.py frames S OUT T [T ...]      the sharpest video picture near each time (seconds, or FROM-TO/STEP), with its camera in OUT/frames.json; --sheet: also all on one picture
   roomcapture.py point  S ID X Y             3D point behind a pixel. Pixels are those of the upright photos that start and views write
                         ... --on y=20        several pixels on a plane that is known, how far apart, and what the depth says there. X0,Y0,X1,Y1: a wall askew; depth: the surface seen there
+                        --each ID X Y ID X Y many points of several photos in one call, which takes hardly longer than one point; or a file of them. With --model HOUSE.glb: what is behind each
                         --join ID X Y ID X Y one point that several photos show, and by how much each misses it
   roomcapture.py box    S ID X0 Y0 X1 Y1     size and place of the object in a box
   roomcapture.py quad   S ID X Y X Y X Y X Y the same for a flat thing, by its corners (clockwise from top left), on the surface that the depth shows around them
@@ -270,8 +271,8 @@ class Still:
             self._grid = p, n
         return self._grid
 
-    def measure_point(self, vx, vy):
-        """The surface point seen at a view pixel. Uses the depth map, else the mesh."""
+    def point_at(self, vx, vy):
+        """The surface point seen at a view pixel, by the depth map, else the mesh. What it is on and which floor it is over is said by measure_point, which has to fit the walls and floors of the walk first."""
         x, y = self.to_stored(vx, vy)
         o, ray = self.cam.origin, self.cam.ray(x, y)
         pts = self.grid()[0].reshape(-1, 3)
@@ -297,6 +298,13 @@ class Still:
                 out = m
         if out is None:
             return {"source": None, "why": "no depth there and no mesh behind it"}
+        return out
+
+    def measure_point(self, vx, vy):
+        """point_at, with what the point is on and how high it is over which floor"""
+        out, o = self.point_at(vx, vy), self.cam.origin
+        if out["source"] is None:
+            return out
         p, n = out["position"], out["normal"]
         out["surface_is"] = next((w.surface or "wall" for w in self.s.walls(self.world) if abs(w.dist(p)) < 0.05 and w.spans(p)), None)
         # What is on a wall is over the floor before it, not over that of the next room.
@@ -344,7 +352,9 @@ class Still:
         low, high = q.min(0) - wide, q.max(0) + wide
         v = np.stack(np.meshgrid(*np.linspace(low, high, 14).T), -1).reshape(-1, 2)
         part, near = parts(v)
-        hits = [(m["position"], m["normal"], k) for (x, y), k in zip(v[near], part[near]) if (m := self.s.mesh_hit(self.world, self.cam.origin, self.cam.ray(*self.to_stored(x, y))))]
+        o, rays = self.cam.origin, [self.cam.ray(*self.to_stored(x, y)) for x, y in v[near]]
+        some = self.s.mesh_near(self.world, o, rays)
+        hits = [(m["position"], m["normal"], k) for d, k in zip(rays, part[near]) if (m := self.s.mesh_hit(self.world, o, d, some))]
         p, n, part = (np.array(c) for c in zip(*hits)) if hits else (np.zeros((0, 3)), np.zeros((0, 3)), np.zeros(0, int))
         return p, n, part, "mesh"
 
@@ -394,6 +404,8 @@ class Still:
 
     def measure_quad(self, quad):
         """A flat thing from its 4 view corners: top-left, top-right, bottom-right, bottom-left. It lies on the surface that the depth shows around them."""
+        if min(np.hypot(a[0] - b[0], a[1] - b[1]) for a, b in zip(quad, [*quad[1:], quad[0]])) < 1:
+            return {"error": "two of the corners are the same pixel"}
         o, rays = self.cam.origin, [self.cam.ray(*self.to_stored(x, y)) for x, y in quad]
         sizes = []
         for wall in self.flat(quad):
@@ -406,7 +418,7 @@ class Still:
             tall = lambda a, b: c[a][1] - c[b][1] if upright else np.linalg.norm(c[a] - c[b])
             sizes.append((wall, c, (long(1, 0), long(2, 3)), (tall(0, 3), tall(1, 2))))
         if not sizes:
-            return {"error": "no flat surface was seen around those corners: too little depth there, or it is not flat. Take another photo or a picture of the video that shows it from nearer or more from the front, or give `point` the wall with --on"}
+            return {"error": "no flat surface was seen around those corners: too little depth there, or it is not flat. Take another photo or a picture of the video that shows it from nearer or more from the front, or measure it on a wall whose place is known"}
         wall, c, wide, high = sizes[0]
         width, height = sum(wide) / 2, sum(high) / 2
         doubt = []
@@ -613,13 +625,13 @@ class Session:
                     self.stills[st.id] = st
                 else:
                     self.problems.append(f"{n} has no photo")
-        self._planes, self._floors, self._stairs, self._mesh, self.drift = {}, {}, {}, None, None
+        self._planes, self._floors, self._stairs, self._mesh, self._ball, self.drift = {}, {}, {}, None, {}, None
 
     def bend(self, place):
         """Puts every camera where a place's drift says that it was. The phone's own mesh and walls were made on the way and cannot follow: they are left out."""
         if self.drift is not None:
             raise SystemExit("this walk was put right for its drift already")
-        self.drift, self._planes, self._floors, self._stairs, self._mesh = place, {}, {}, {}, {}
+        self.drift, self._planes, self._floors, self._stairs, self._mesh, self._ball = place, {}, {}, {}, {}, {}
         for t in self.stills.values():
             if t.world == place.world:
                 D = place.bent(t.cam.T, t.t)
@@ -746,10 +758,45 @@ class Session:
                     self._mesh[w["id"]] = v["p"].astype(float), f["i"][sel], f["surface"][sel]
         return self._mesh
 
-    def mesh_hit(self, world, o, d):
+    def _balls(self, world):
+        """The middle of each triangle of the mesh, and how far its corners reach from there. Made once and in pieces, as all corners at once are more memory than some machines have."""
+        v, f, _ = self.mesh()[world]
+        if world not in self._ball or self._ball[world][0] is not f:
+            mid, wide = np.empty((len(f), 3), "f4"), np.empty(len(f), "f4")
+            for i in range(0, len(f), 100_000):
+                p = v[f[i:i + 100_000]]
+                m = p.mean(1)
+                mid[i:i + 100_000], wide[i:i + 100_000] = m, np.sqrt(((p - m[:, None]) ** 2).sum(2).max(1)) + 1e-3      # 1 mm for the rounding
+            self._ball[world] = f, mid, wide
+        return self._ball[world][1:]
+
+    def mesh_near(self, world, o, rays):
+        """The triangles of the mesh that any of these sight lines from one place may meet, for mesh_hit: those in the cone around them"""
+        if world not in self.mesh() or not len(self.mesh()[world][1]):
+            return None
+        d = unit(np.sum(rays, 0))
+        least = min(np.asarray(rays) @ d) - 1e-4
+        if least < .2:
+            return None
+        mid, wide = self._balls(world)
+        off = mid - np.asarray(o, "f4")
+        along = off @ d.astype("f4")
+        aside = np.sqrt(np.maximum(np.einsum("ij,ij->i", off, off) - along * along, 0))
+        return np.flatnonzero(aside <= np.maximum(along, 0) * (1 - least ** 2) ** .5 / least + wide / least + .01)
+
+    def mesh_hit(self, world, o, d, among=None):
+        """The nearest triangle of the mesh on a sight line. Only those whose middle lies near the line are tried. among: what mesh_near gave for more lines from the same place"""
         if world not in self.mesh() or not len(self.mesh()[world][1]):
             return None
         v, f, cls = self.mesh()[world]
+        mid, wide = self._balls(world)
+        if among is not None:
+            f, cls, mid, wide = f[among], cls[among], mid[among], wide[among]
+        off = mid - np.asarray(o, "f4")
+        along = off @ np.asarray(d, "f4")
+        far = np.einsum("ij,ij->i", off, off)
+        near = np.flatnonzero((along > -wide) & (far - along * along <= wide * wide + 1e-4 + 2e-6 * far))      # a little more, as these squares are rounded
+        f, cls = f[near], cls[near]
         a, b, c = v[f[:, 0]], v[f[:, 1]], v[f[:, 2]]
         with np.errstate(all="ignore"):
             e1, e2 = b - a, c - a
@@ -1276,16 +1323,19 @@ def parser():
             ("OUT", dict(nargs="?", help="folder to write to; else beside the capture")), sheet)
     place = ("--place", dict(metavar="FILE", help="answer in feet of the house, z up. FILE is the walk.npz of missed.py align or of walls, or the capture's record from catalog_get as JSON, if it has frame_x, frame_y, frame_z and frame_rotation"))
     photo_too = ("ID", dict(help="number of the photo, such as 0012, or a picture that frames wrote, such as OUT/t0012.345.jpg, with pixels of that file"))
-    command("point", "The surface point behind a pixel, as JSON. Metres, in the capture's axes, y up; or feet of the house with --place.\n\n"
+    command("point", "The surface point behind a pixel, as JSON. Metres, in the capture's axes, y up; or feet of the house with --place.\n"
+            "Ask for many points in one call: each call opens the walk anew.\n\n"
+            "  point S --each 0012 700 940 0012 810 940 0014 220 610           many points of several photos, one line each; with --on or --model too\n"
+            "  point S --each points.txt --model house.glb --place walk.npz    the same out of a file, ID X Y on each line, and what of the model is behind each\n"
             "  point S 0012 700 940                                         by the depth\n"
             "  point S 0012 700 900 730 980 --on y=20 --place walk.npz    where they meet a wall that is known, how far apart, and what the depth says\n"
             "  point S 0012 700 900 730 980 --on 12.5,3,20.1,6.4 --place walk.npz    the same on a wall that runs askew, through two points of the plan\n"
             "  point S 0012 700 900 730 980 --on depth --place walk.npz    or on the flat surface that the depth shows around them\n"
             "  point S --join 0012 700 940 0014 220 610 --place walk.npz       one point that several photos show, and by how much each misses it\n"
-            "  point S --each 0012 700 940 0012 810 940 0014 220 610           many points in one start, one line each; with --on too\n\n"
+            "\n"
             "With several pixels, --on, --each or --join it prints lines, not JSON. spread: how far the depth around the pixel lies apart; much of it is an edge or a thin thing.",
-            ("ID", dict(help=photo_too[1]["help"])), ("XY", dict(nargs="+", metavar="X Y", help="pixel of the upright photo, as views writes it. Several pairs may follow; with --join and --each, ID X Y of the next ones")),
-            ("--on", dict(metavar="z=4", help="a plane that the pixels lie on, in the units of the answer: feet of the house with --place, else metres with y up. X0,Y0,X1,Y1: an upright wall through two points of the plan, at any angle (X0,Z0,X1,Z1 without --place); write --on=-3,2,5,6 where it begins with a minus. depth: the flat surface that the depth shows around the pixels")), ("--join", dict(action="store_true", help="the same point in several photos")), ("--each", dict(action="store_true", help="other points, each with its photo: ID X Y ID X Y")),
+            ("ID", dict(help=photo_too[1]["help"])), ("XY", dict(nargs="*", metavar="X Y", help="pixel of the upright photo, as views writes it. Several pairs may follow; with --join and --each, ID X Y of the next ones")),
+            ("--on", dict(metavar="z=4", help="a plane that the pixels lie on, in the units of the answer: feet of the house with --place, else metres with y up. X0,Y0,X1,Y1: an upright wall through two points of the plan, at any angle (X0,Z0,X1,Z1 without --place); write --on=-3,2,5,6 where it begins with a minus. depth: the flat surface that the depth shows around the pixels")), ("--join", dict(action="store_true", help="the same point in several photos")), ("--each", dict(action="store_true", help="other points, each with its photo: ID X Y ID X Y; or a file with one on each line, - for what is piped in")),
             ("--model", dict(action="append", metavar="HOUSE.glb", help="says what of the model is behind each pixel, and whether the depth agrees. Needs --place. Again for each layer")), place)
     command("box", "Size and place of the object in a box, as JSON. Metres, or feet with --place. The box may include some floor and wall around it.", photo_too, *pixels("X0", "Y0", "X1", "Y1"), place)
     command("quad", "A flat thing, by its four corners, clockwise from top left, as JSON. Metres, or feet with --place. The surface it lies on is fitted to the\n"
@@ -1341,11 +1391,18 @@ def main(argv):
         print(out)
     elif cmd == "point":
         import measure
+        if a.model and (a.on or a.join or place is None):
+            sys.exit("--model takes --place, and no --on or --join")
         if a.each:
-            words = [a.ID, *a.XY]
-            if a.join or a.model or len(words) % 3:
-                sys.exit("--each takes ID X Y, once for each point" + " and no --join or --model" * bool(a.join or a.model))
-            measure.points(s, [(words[i], *numbers(words[i + 1:i + 3])) for i in range(0, len(words), 3)], place, a.on)
+            words = [a.ID, *a.XY] if a.XY else listed(a.ID)
+            if a.join or not words or len(words) % 3:
+                sys.exit("--each takes ID X Y, once for each point, or a file with one on each line" + " and no --join" * a.join)
+            seen = [(words[i], *numbers(words[i + 1:i + 3])) for i in range(0, len(words), 3)]
+            if a.model:
+                import over
+                over.say_behind(s, seen, place, a.model)
+            else:
+                measure.points(s, seen, place, a.on)
         elif a.join:
             words = [a.ID, *a.XY]
             if a.on or a.model or len(words) % 3 or len(words) < 6:
@@ -1353,14 +1410,12 @@ def main(argv):
             measure.join(s, [(words[i], *numbers(words[i + 1:i + 3])) for i in range(0, len(words), 3)], place)
         else:
             xy = numbers(a.XY)
-            if len(xy) % 2:
+            if len(xy) % 2 or not xy:
                 sys.exit(f"point {a.ID}: X is there without its Y; it takes ID X Y")
             xy = list(zip(xy[::2], xy[1::2]))
             if a.model:
                 import over
-                if a.on or place is None:
-                    sys.exit("--model takes --place, and no --on")
-                over.say_behind(s, a.ID, xy, place, a.model)
+                over.say_behind(s, [(a.ID, *q) for q in xy], place, a.model)
             elif a.on or len(xy) > 1:
                 measure.points(s, [(a.ID, *q) for q in xy], place, a.on)
             else:
@@ -1422,6 +1477,14 @@ def numbers(words):
         return [float(w) for w in words]
     except ValueError:
         sys.exit(f"{' '.join(words)}: a pixel is two numbers, X Y")
+
+
+def listed(name):
+    """The words of a file with ID X Y on each line, or of what is piped in"""
+    try:
+        return (sys.stdin.read() if name == "-" else open(name).read()).split()
+    except (OSError, UnicodeDecodeError) as e:
+        sys.exit(f"--each {name}: {getattr(e, 'strerror', None) or 'no text'}. It takes ID X Y, once for each point, or a file with one on each line")
 
 
 def print_json(r):

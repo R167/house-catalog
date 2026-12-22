@@ -37,12 +37,16 @@ def named(part):
     return part["name"] + "".join(f" in {c}" for c in part["chain"][1:-1][:1])
 
 
-def behind(model, place, t, x, y, most=3):
+def sides(model):
+    """All triangles of the model for behind: a corner, two sides, and the part that each is of"""
+    tris = np.concatenate([p["tris"] for p in model])
+    return tris[:, 0], tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0], np.repeat(np.arange(len(model)), [len(p["tris"]) for p in model])
+
+
+def behind(model, tris, place, t, x, y, most=3):
     """What of the model the sight line of a pixel meets, the nearest first: (feet from the camera, part, point)"""
     o, d = place.points(t.cam.origin), place.ways(t.cam.ray(*t.to_stored(x, y)))
-    tris = np.concatenate([p["tris"] for p in model])
-    of = np.repeat(np.arange(len(model)), [len(p["tris"]) for p in model])
-    a, u, v = tris[:, 0], tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]
+    a, u, v, of = tris
     h = np.cross(d, v)
     with np.errstate(divide="ignore", invalid="ignore"):
         k = 1 / np.einsum("ij,ij->i", u, h)
@@ -56,13 +60,13 @@ def behind(model, place, t, x, y, most=3):
     return sorted(out.values(), key=lambda r: r[0])[:most]
 
 
-def say_behind(s, id, xy, place, files):
-    """Each pixel: the parts of the model behind it, and by how much the depth differs from the first"""
-    t, model = measure.picture(s, id), parts(files)
-    measure.fits(t, place)
-    for x, y in xy:
-        t.inside(x, y)
-        seen, met = t.measure_point(x, y).get("position"), behind(model, place, t, x, y)
+def say_behind(s, seen, place, files):
+    """Each pixel, of one photo or of several: the parts of the model behind it, and by how much the depth differs from the first"""
+    shown, model = measure.pictures(s, seen, place), parts(files)
+    tris = sides(model)
+    for id, x, y in seen:
+        t = shown[id]
+        seen, met = t.point_at(x, y).get("position"), behind(model, tris, place, t, x, y)
         print(f"pixel {x:g} {y:g} of photo {t.id}: " + ("the model has nothing there" if not met else ", then ".join(f"{named(p)}, {far:.1f} ft away at {' '.join(f'{v:.2f}' for v in at)}" for far, p, at in met)))
         if seen is None:
             print("  no depth there")
