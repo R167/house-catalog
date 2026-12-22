@@ -43,7 +43,7 @@ def read(path):
 
 def rasterizer():
     out = pathlib.Path(tempfile.mkdtemp()) / "raster.so"
-    subprocess.run(["cc", "-O3", "-shared", "-fPIC", "-o", out, HERE / "raster.c", "-lm"], check=True)
+    subprocess.run(["cc", "-O3", "-shared", "-fPIC", "-o", out, HERE / "raster.c", "-lm"], check=True, timeout=120)
     return ctypes.CDLL(str(out))
 
 

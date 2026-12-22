@@ -27,11 +27,13 @@ jobs:
           python-version: "3.13"
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg librsvg2-bin
       - run: "pip install --only-binary :all: --require-hashes -r skill/requirements.txt -r skill/requirements-test.txt"
-      - run: python -B skill/scripts/model/test_check.py
-      - run: python -B skill/scripts/model/test_glb.py
-      - run: python -B skill/scripts/model/test_join.py
-      - run: python -B skill/scripts/model/test_shapes.py
-      - run: python -B skill/scripts/model/test_source.py
-      - run: python -B skill/scripts/model/test_try.py
-      - run: python -B skill/scripts/test_missed.py
-      - run: python -B -m pytest skill/scripts/capture
+      # What may hang is refused before anything runs; the reasons are in REVIEW.md. In a script a use passes with a noqa and its reason,
+      - run: ruff check skill
+      # in a test none does,
+      - run: git ls-files 'skill/*test_*.py' skill/scripts/capture/made.py | xargs ruff check --ignore-noqa
+      # and multiprocessing.Pool nowhere: it waits for ever for a process that exits.
+      - run: >-
+          ruff check skill --isolated --select TID251 --ignore-noqa
+          --config 'lint.flake8-tidy-imports.banned-api = {"multiprocessing.Pool".msg = "it waits for ever for a process that exits"}'
+      - run: python -B skill/nolimit.py skill
+      - run: python -B -m pytest skill

@@ -20,7 +20,7 @@ OURS = re.compile(r"-(cp31[1-5])-\1-(macosx|manylinux)|-py3-none-(any|macosx|man
 def write(name, first, want):
     lines = [first]
     for package, version, where in want:
-        with urllib.request.urlopen(f"https://pypi.org/pypi/{package}/{version}/json") as r:
+        with urllib.request.urlopen(f"https://pypi.org/pypi/{package}/{version}/json", timeout=30) as r:
             wheels = [u for u in json.load(r)["urls"] if u["filename"].endswith(".whl") and OURS.search(u["filename"])]
         if not wheels:
             raise SystemExit(f"no wheel of {package} {version}")

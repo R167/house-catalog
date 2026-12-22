@@ -1334,7 +1334,7 @@ def start(s, out):
             return part, subprocess.CompletedProcess(call, 1, "", f"stopped, as it was not done after {limit / 60:.0f} minutes\n")
     with concurrent.futures.ThreadPoolExecutor(3 if together else 1) as pool:
         for job in concurrent.futures.as_completed([pool.submit(make, p) for p in parts]):
-            (title, _, file), r = job.result()
+            (title, _, file), r = job.result()                                 # no limit: it is done
             print(f"\n== {title}: {file if not r.returncode else 'NOT MADE'}")
             print("".join(l for l in (r.stdout + r.stderr).splitlines(True) if l.strip().removeprefix("PROBLEM: ") not in s.problems), end="", flush=True)
     print(f"\nall in {out}")

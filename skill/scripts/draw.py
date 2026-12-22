@@ -200,7 +200,7 @@ def draw(door, chrome, tmp, minutes):
                 p.wait(15)
             except subprocess.TimeoutExpired:
                 p.kill()
-                p.wait()
+                p.wait(15)
         door.shutdown()
         door.server_close()
 

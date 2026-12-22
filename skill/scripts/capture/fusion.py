@@ -168,12 +168,12 @@ class Stream:
                 near = want.get(int(times[k])) or next((want[q] for q in (int(times[k]) - 1, int(times[k]) + 1) if q in want), None)
                 if near is not None:
                     yield near, np.frombuffer(raw, "u1").reshape(h, w, 3)
-            p.stdout.close(); p.wait()
+            p.stdout.close(); p.wait()                                    # no limit: its pipe is closed, so it ends
 
 
 def video_times(path):
     """When each picture of a video is, in microseconds from its start. Also works for one that was cut off by a kill."""
-    out = subprocess.run(["ffprobe", "-v", "error", *MOV, "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0", "-i", path], capture_output=True, text=True).stdout
+    out = subprocess.run(["ffprobe", "-v", "error", *MOV, "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0", "-i", path], capture_output=True, text=True).stdout      # no limit: it reads one file to its end
     return np.array(sorted(round(float(x.strip(",")) * 1e6) for x in out.split() if re.fullmatch(r"\d{1,9}(\.\d{1,9})?", x.strip(","))), dtype=np.int64)
 
 
@@ -620,7 +620,7 @@ def turn(say):
                 break
         else:
             say(f"waiting: {free} at a time are put together on this computer, for its memory")
-            fcntl.flock(locks[os.getpid() % free], fcntl.LOCK_EX)
+            fcntl.flock(locks[os.getpid() % free], fcntl.LOCK_EX)      # no limit: the lock ends with whoever holds it
     except OSError:
         pass                                                                # no locks here: then nobody waits
     try:
@@ -661,7 +661,7 @@ def kept(s, world=None, stills=False, rate=None, say=print):
     with lock:                                                              # closing it, also by a crash, lets the next one in
         if (c := read()) is None:
             with contextlib.suppress(OSError):                             # a disk on the network may have no locks
-                fcntl.flock(lock, fcntl.LOCK_EX)                           # somebody else may be making it now
+                fcntl.flock(lock, fcntl.LOCK_EX)                           # no limit: somebody else may be making it now, and the lock ends with them
             if (c := read()) is None:
                 with turn(say):
                     c = fuse(s, world, stills=stills, rate=rate, say=say)

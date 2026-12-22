@@ -179,7 +179,7 @@ def walk(out):
         rows.append(row)
     if film:
         film.stdin.close()
-        film.wait()
+        film.wait(60)
     open(os.path.join(out, "depth.bin"), "wb").write(b"".join(blocks))
     open(os.path.join(out, "frames.jsonl"), "w").write("".join(json.dumps(r) + "\n" for r in rows))
 
