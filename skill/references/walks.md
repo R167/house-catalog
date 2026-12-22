@@ -37,7 +37,7 @@ $PY -I $SKILL/scripts/capture/roomcapture.py start CAPTURE.zip OUTDIR
 ```
 
 It prints what is in the capture, all that was said with its seconds, and the marks, at once. Then
-it makes three things, the depth after the walls, and says how far it is:
+it makes three things, at the same time where the computer has the memory, and says how far it is:
 
 | File | What it is |
 |---|---|
@@ -286,7 +286,7 @@ $PY -I $M cut plan.png 'cloud.ply;z;0;3;-9,9;-9,9' --color height
 
 `photo` tells a shelf from the box on it, `height` steps and slopes in a plan. Without
 `--color`, photo depth is blue and the mesh orange. `photo` needs a cloud with colors, which takes
-twice as long: `roomcapture.py fuse CAPTURE.zip cloud.ply color`, and then `align` with that cloud.
+three times as long: `roomcapture.py fuse CAPTURE.zip cloud.ply color`, and then `align` with that cloud.
 
 ## Find what the wall fit misses
 

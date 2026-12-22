@@ -19,7 +19,7 @@ Look closer, and measure:
   roomcapture.py path   S [T ...]            second by second where the camera was and which way it looked, with the photos
   roomcapture.py sees   S OUT X Y Z          the photos and seconds of the video that show a point, best first, with a ring where it is
   roomcapture.py walls  S OUT [--house ...]  walls, openings and heights, also with the names and in the frame of a described house
-  roomcapture.py fuse   S OUT.ply [WORLD]    every depth map put together: cleaned, with normals (color: the photos' colours too, in twice the time; stills: only the photos' depth; rate=5: only so many of the recorded maps a second)
+  roomcapture.py fuse   S OUT.ply [WORLD]    every depth map put together: cleaned, with normals (color: the photos' colours too, in three times the time; stills: only the photos' depth; rate=5: only so many of the recorded maps a second)
 
 The parts of start, alone:
 
@@ -38,8 +38,8 @@ COMMAND --help says more. Lengths are metres, but feet in marks, walls and depth
 walk.npz of missed.py align or of walls --house, or the capture's record from the catalog as JSON, if it has frame_x, frame_y, frame_z and frame_rotation.
 The parts of a model, by name, material and how far each reaches: model/look.py HOUSE.glb --list.
 
-Slow ones, for each minute of the walk: start about 40 s, walls 35 s, fuse 30 s, depth 15 s, and on a busy computer more. Run them in the background and go on
-with something else. walls and fuse share one cloud, which is kept in
+Slow ones, for each minute of the walk: start about 20 s, depth 15 s, fuse color 7 s, walls and fuse 4 s, and on one processor or a busy computer more. Run them in the background
+and go on with something else. walls and fuse share one cloud, which is kept in
 CAPTURE.cache beside the zip: the second of them takes seconds. The rest takes a second or few.
 """
 import argparse, concurrent.futures, contextlib, io, json, os, re, selectors, signal, stat, subprocess, sys, threading, time, zipfile, zlib
@@ -1353,8 +1353,8 @@ def limited(call, limit, told, stop=None):
 
 def order(free, minutes):
     """The slow parts of start, those together that may run at the same time, by the bytes of memory that are free (0 where there is one processor alone) and the minutes
-    of depth. Measured: 3 GB in all for 5 minutes, 4.5 GB for 14 (depth 2.2, walls 1.7, views 0.5). depth reads a cloud of its own first and only then asks for that of walls, which is made by then."""
-    if free > 2e9 + .3e9 * minutes:
+    of depth. All together were measured to take 1.8 GB for 5 minutes and 2.6 GB for 14. depth reads a cloud of its own first and only then asks for that of walls, which is made by then."""
+    if free > 2e9 + .15e9 * minutes:
         return [["views", "walls", "depth"]], "all at the same time"
     if free > 3e9:
         return [["views", "walls"], ["depth"]], "the photos and the walls at the same time, then the depth"
@@ -1452,7 +1452,7 @@ def parser():
     out, world, sheet = ("OUT", dict(help="folder to write to")), ("WORLD", dict(nargs="?", help="id of a world, from info; else the one with the most photos")), ("--sheet", dict(action="store_true", help="also OUT/sheet.jpg: all of them on one picture"))
     photo = ("ID", dict(help="number of the photo, such as 0012"))
     pixels = lambda *names: [(n, dict(type=float, help="pixel of the upright photo, as views writes it")) for n in names]
-    command("start", "Everything to look at first, in one go. Takes about 40 s for each minute of the walk: run it in the background. The first\n"
+    command("start", "Everything to look at first, in one go. Takes about 20 s for each minute of the walk: run it in the background. The first\n"
             "part, what is in it and what was said, comes at once.\n"
             "Prints what is in the capture, all speech with its seconds, and the marks. Writes OUT/views (the photos upright, and sheet.jpg),\n"
             "OUT/depth (overview.png first) and OUT/walls (walls.png).", out)
@@ -1497,7 +1497,7 @@ def parser():
             ("T", dict(nargs="*", type=times, help="second of the walk, or FROM-TO/STEP, such as 5-9/0.5; else every second")), place)
     command("cloud", "Coloured point cloud of the photos' depth, as PLY. Metres, y up. fuse makes a better one.", ("OUT", dict(metavar="OUT.ply")), world)
     command("map", "Plan from above with the walls and the marks: x to the right, z down.", ("OUT", dict(metavar="OUT.png")), world)
-    command("fuse", "Every depth map put together, as PLY with normals. Metres, y up. Takes about 20 s for each minute of the walk, with colours 30.", ("OUT", dict(metavar="OUT.ply")),
+    command("fuse", "Every depth map put together, as PLY with normals. Metres, y up. Takes about 4 s for each minute of the walk, with colours 7.", ("OUT", dict(metavar="OUT.ply")),
             ("more", dict(nargs="*", metavar="WORLD | color | stills | rate=N", help="id of a world; color: with the colours of the video, which only missed.py cut --color photo needs; stills: only the photos' depth; rate=5: only so many of the recorded maps a second")))
     command("depth", "What the depth holds, as pictures and in words. Feet, in the axes of walls. Takes about 15 s for each minute of the walk.", out, world)
     command("frames", "The sharpest picture of the video within a quarter of a second of each time, upright, with its camera in OUT/frames.json.", out,

@@ -15,7 +15,7 @@ house.toml gives them. --room says in which room most of the photos were taken; 
 the four ways to lay it, where the best one is wrong. --place takes a place that is known, and looks for none: the walk.npz of missed.py align, or the
 capture's record from catalog_get as JSON. Walls that run along neither axis have their own list, slanted in walls.json: each as a line on the plan, from its
 left end as the walk saw it, and the openings in it count from there. Where it finds the place itself, it prints the numbers for the record. z is over the floor. Without --house the rows are comments, as the fit knows only those names. Needs numpy, pillow and
-ffmpeg; --house needs shapely. Takes about 35 s for each minute of the walk."""
+ffmpeg; --house needs shapely. Takes about 4 s for each minute of the walk, without the compiled module 20."""
 import argparse
 import json
 import pathlib

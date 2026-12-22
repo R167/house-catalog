@@ -58,8 +58,8 @@ connector in any case.
 
    Claude Code then has the skill in every folder. Any other place works too.
 
-   One more package is optional. It makes the point cloud of a walk about four times faster and in a
-   third of the memory. If this fails, go on without it: the scripts then do the same in Python.
+   One more package is optional. With it `walls` takes a quarter of the time. If this fails, go on
+   without it: the scripts then do the same in Python, on one processor.
 
    ```bash
    $PY -m pip install --only-binary :all: --require-hashes --no-deps -r $SKILL/requirements-fast.txt
@@ -93,30 +93,29 @@ over the old one. If a `requirements` file changed, run its `pip` line again.
 
 ### How long it takes
 
-Measured on an Apple M1 Max that was busy with other work (in a Linux container with 4 processors, `start` takes about
-40 s for each minute of the walk too):
+Measured in a Linux container with 4 processors, with the optional package:
 
-| Command | For each minute of the walk | A walk of 4 min 20 s |
-|---|---|---|
-| `start` | 40 s; speech and marks at once | 2 min 40 s |
-| `walls` | 35 s | 2 min 45 s |
-| `fuse` | 30 s, and a second when it was made before | 2 min |
-| `depth` | 15 s | 1 min 5 s |
-| `sees` | 1 s | 4 s |
-| all others | | a second or few |
+| Command | A walk of 2 min | 4 min | 8 min |
+|---|---|---|---|
+| `start` | 1 min; speech and marks at once | 45 s | 2 min 15 s |
+| `walls` | 9 s | 14 s | 20 s |
+| `walls` without the package | 35 s | 70 s | 75 s |
+| `fuse` with colors | | 30 s | 40 s |
+| `depth` | 55 s | 35 s | 2 min |
 
-Run these four in the background and go on. Several walks at once work, each in a process of its own.
-Whatever the length of the walk, `start` with all that it runs takes about 4 GB of memory at most: the cells of
-the walk are written to disk as it goes, and then worked on square by square. It goes by what there is free, also
-under the limit of a container. On Linux with processors and memory to spare, `fuse` works on stretches and squares
-side by side. When too many of these commands are at work for the memory, the next one says that it waits.
+The time depends on how much was seen, not only on the length. `sees` takes about 1 s for each minute of the walk, all others a
+second or few.
+
+Run `start` and `depth` in the background and go on. Several walks at once work, each in a process of its own.
+For the longest of these walks `start` takes 2.6 GB of memory. It goes by what there is free, also under the limit of a
+container: with little memory or one processor it makes the photos, the walls and the depth one after the other. When too many of these
+commands are at work for the memory, the next one says that it waits.
 
 `walls` and `fuse` make one cloud of the walk. It is kept in `CAPTURE.cache` beside the zip, for
 every later command; that folder may be deleted. A changed zip gets a new cloud. `depth` has a coarser cloud
 of its own, with what the phone was not sure of, and takes its axes from the first: run alone, it makes that too.
 
-`start` makes the photos and the walls at the same time, then the depth, and says what it is at while it works;
-with little memory or one processor, one after the other.
+`start` makes the photos, the walls and the depth at the same time, and says what it is at while it works.
 
 `scripts/capture/synth.py OUT/2030-01-01_100000-walk` makes the walk of a house that does
 not exist, to try them on.

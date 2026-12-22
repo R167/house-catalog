@@ -43,7 +43,8 @@ These functions do single steps of the work. `help(house_capture)` describes the
 
 ## Results
 
-The number of threads never changes the result, down to the last bit.
+All calls use every processor, or as many threads as `RAYON_NUM_THREADS` says. The number never changes the result, down to the
+last bit.
 
 The library replaces a slower numpy version, which remains the reference. Both give the same points, colors and map counts, with
 positions within 0.01 µm. This was checked on a generated walk of 34 seconds and on one recording of 4 minutes, and a test
