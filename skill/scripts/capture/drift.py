@@ -42,13 +42,15 @@ def looks(s, world, place):
 def main_ways(N):
     """The way that each surface faces, or its opposite, as one of a few: the commonest first, and all within ALIKE of it are the same"""
     q = N * np.where(N @ [1, .0123, .00456] < 0, -1, 1)[:, None]
-    _, cell, many = np.unique(np.round(q * 15).astype(int) @ [1024, 32, 1], return_inverse=True, return_counts=True)
+    _, cell, many = np.unique(np.round(np.nan_to_num(q) * 15).astype(int) @ [1024, 32, 1], return_inverse=True, return_counts=True)
     mean = np.stack([np.bincount(cell, q[:, i]) for i in range(3)], 1)
-    mean /= np.linalg.norm(mean, axis=1)[:, None]
+    mean /= np.maximum(np.linalg.norm(mean, axis=1), 1e-9)[:, None]
     of, ways = np.full(len(many), -1), []
     while (of < 0).any():
-        w = mean[np.where(of < 0, many, 0).argmax()]
+        first = np.where(of < 0, many, 0).argmax()
+        w = mean[first]
         of[(of < 0) & (abs(mean @ w) > np.cos(ALIKE))] = len(ways)
+        of[first] = len(ways)                                              # also where it has no direction, or this would never end
         ways.append(w)
     return np.array(ways), of[cell]
 
@@ -61,6 +63,10 @@ def find(maps, V, N):
     looks near by first, and farther only as long as clearly more of the walk comes to lie on what is known."""
     from scipy.linalg import solveh_banded
     from scipy.spatial import cKDTree
+    good = np.isfinite(V).all(1) & (abs(np.linalg.norm(N, axis=1) - 1) < .01)      # a triangle without a surface looks nowhere
+    V, N = V[good], N[good]
+    if not len(V):
+        raise SystemExit("nothing that is known has a surface: no drift can be followed on it")
     T = np.array([m[0] for m in maps])
     if not (np.isfinite(T).all() and np.ptp(T) <= (MOST - 1) * EVERY):
         raise SystemExit(f"the seconds of the depth maps are no numbers, or lie more than {(MOST - 1) * EVERY / 3600:.0f} hours apart: no drift can be followed through that")

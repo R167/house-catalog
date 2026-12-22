@@ -87,6 +87,21 @@ def test_ways_that_are_nearly_the_same_are_one():
     assert np.allclose(abs(ways), [[1, 0, 0], [0, 1, 0], [np.cos(np.pi / 6), .5, 0]], atol=.01) and of.tolist() == [0] * 9 + [1] * 5 + [0, 0, 0, 2, 1]
 
 
+CANCEL = np.array([.0123, -1, 0]) * 1e-3                                  # with its opposite it falls in one cell, and their mean is no direction
+
+
+@pytest.mark.parametrize("bad", [np.full((1, 3), np.nan), np.array([CANCEL, -CANCEL])])
+def test_surfaces_that_look_nowhere(bad):
+    """a triangle without a surface has such normals. The search for the main ways ends, and find leaves them out with their points"""
+    _, of = drift.main_ways(np.concatenate([[[1., 0, 0]] * 3, bad]))
+    assert (of[:3] == of[0]).all() and (of[3:] != of[0]).all()
+    maps, V, N, *_ = by_a_wall(0)
+    want = drift.find(maps, V, N)[0]
+    assert np.array_equal(drift.find(maps, np.concatenate([V, [[0., 0, 4]] * len(bad)]), np.concatenate([N, bad]))[0], want)
+    with pytest.raises(SystemExit, match="has a surface"):
+        drift.find(maps, V[:len(bad)], bad)
+
+
 def test_what_held_a_move():
     wall = lambda degrees: np.outer(w := [np.cos(np.radians(degrees)), np.sin(np.radians(degrees)), 0, 0], w) * 9 + np.diag([0, 0, 9, 9])
     assert [drift.loose(wall(d)) for d in (0, 90, 120)] == [["y"], ["x"], ["along 30 degrees"]]
