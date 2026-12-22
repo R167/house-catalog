@@ -11,7 +11,7 @@ Read this before you review a change, and before you write a test. Each point is
 
 ## Threads and processes
 
-- **No `multiprocessing`, `ProcessPoolExecutor` or `fork` in Python.** A `Pool` loses the work of a process that exits, and waits for it for ever. Heavy work goes into the Rust core, on threads, behind a call that returns or raises.
+- **`multiprocessing` needs a reason, and has no place in a test.** For heavy numbers the Rust core on threads comes first, behind a call that returns or raises. Where processes are right, use `concurrent.futures.ProcessPoolExecutor` with a limit on each wait: a `multiprocessing.Pool` loses the work of a process that exits, and waits for it for ever.
 - **Work is split over threads in one place**, the function in the core that is made for it. It returns the first error, stops the rest, and turns a panic into an error. No second one.
 - **Code that runs in a thread never exits the program.** It raises an ordinary error; only the command itself calls `sys.exit`.
 - A lock is held for a few lines, never over a read, a process or a call to code that takes another lock.
