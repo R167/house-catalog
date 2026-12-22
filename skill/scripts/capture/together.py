@@ -4,6 +4,9 @@ Two walks fit where the surfaces of both lie on each other. That alone is not en
 whether the cameras of one walk look straight through what the other saw, whether another place fits about as well, and whether the two walks saw enough of the
 same surfaces to hold it both ways. What fails one of these is not placed: a walk in a wrong place spoils all that is laid on it.
 
+What passes only fits. Two bedrooms of one shape cannot be told apart by their walls, so each place comes with two photos that would show the same wall. Somebody
+looks at them, and says so: `same` ties two walks together at a place, `never` rules a place out.
+
 Feet, z up. A walk's own frame has 0 where the phone began; place.Place takes it into the common one."""
 import numpy as np
 
@@ -19,12 +22,14 @@ AIR = 1.                                    # what a foot of wall in the empty t
 TRIES = 24                                  # places from the picture that are looked into
 WIDE = 1.2, .8, .6, .4, .25, .2             # feet: how far a surface may be from its partner, from round to round
 SETTLE = (.4,) * 10 + (.25,) * 5 + (.2,)    # and then until it stands still, or its place depends on where it began
-# What makes a place certain. In a real house, walked room by room and then measured with a laser, the wrong places that were found either looked through 7 % and more
+# What makes a walk fit. In a real house, walked room by room and then measured with a laser, the wrong places that were found either looked through 7 % and more
 # or were held by 18 square feet at most. Most right ones had less than 3 % and 20 square feet or more. Some had up to 10 %, or were held by less: they are left out.
 THROUGH = .03                               # the most of what walks say of each other that may be looking through walls: doors and things that were moved
 HELD = 24.                                  # square feet, a piece of wall 3 ft wide and as high as a room, that hold a walk in the direction that has least
 ALONE = 300                                 # seen points, below which there is nothing to judge
 RIVAL = .5                                  # another place with this share of the points of the best makes both doubtful
+SHARED = 60                                 # points, 2 square feet and more, that two photos have to share to be worth a comparison
+NOT = 1.5, 10.                              # feet and degrees around a place that was ruled out
 STILL = 5e-4, 5e-5                          # feet and radians
 
 
@@ -39,10 +44,11 @@ def one_each(p, size):
 
 
 class Walk:
-    """maps: depth maps in the capture's axes. p, n: points of them in feet, z up, and the way each looks. floors: the heights of those it saw"""
+    """maps: depth maps in the capture's axes. p, n: points of them in feet, z up, and the way each looks. floors: the heights of those it saw. photos: (file, second, depth map) of each"""
 
-    def __init__(self, name, id, world, maps, floors=()):
-        self.name, self.id, self.world, self.maps = name, id, world, maps[::max(1, -(-len(maps) // CAMERAS))]
+    def __init__(self, name, id, world, maps, floors=(), photos=()):
+        self.name, self.id, self.world, self.photos = name, id, world, list(photos)
+        self.maps = maps[::max(1, -(-len(maps) // CAMERAS))]
         own, P, N = places.Place(0, [0, 0, 0]), [np.zeros((0, 3))], [np.zeros((0, 3))]
         for m in maps[::max(1, -(-len(maps) // MAPS))]:
             p, n, _ = m.points()
@@ -79,12 +85,24 @@ def cloud(name, p, n):
 
 def walk(s, name, rate=1.7):
     """The walk of a capture. rate: depth maps a second, of the recording if there is one"""
-    world, maps = s.main_world(), []
+    world, maps, photos = s.main_world(), [], []
     if s.stills:
         maps += fusion.still_maps(s, world)
+        photos = [(t.row["photo"]["file"], t.t, m) for t, m in zip([t for t in s.usable(world) if t.row.get("depth")], maps)]
     if "frames.jsonl" in s.names and "depth.bin" in s.names:
         maps += fusion.stream_maps(s, world, rate=rate)
-    return Walk(name, str(s.info["id"]), str(world), sorted(maps, key=lambda m: m.t), [f.y * FT for f in s.floors(world)])
+    return Walk(name, str(s.info["id"]), str(world), sorted(maps, key=lambda m: m.t), [f.y * FT for f in s.floors(world)], photos)
+
+
+def on(p, q):
+    """Place q, as it is in the frame of p, in the frame that p is in"""
+    drift = None if q.drift is None else np.c_[q.drift[:, :1], rot(q.drift[:, 1:4], p.turn), q.drift[:, 4:]]
+    return places.Place(p.turn + q.turn, rot(q.move[None], p.turn)[0] + p.move, drift=drift)
+
+
+def off(p, q):
+    """Place q as it is seen from p: on(p, off(p, q)) is q"""
+    return places.Place(q.turn - p.turn, rot((q.move - p.move)[None], -p.turn)[0])
 
 
 class Body:
@@ -241,6 +259,11 @@ def looked(walks, p):
     """Of points in the common frame, walk by walk: which of them its cameras saw at their place, and which they looked through, two cameras at least and none that saw it.
     walks: (Walk, Place) each. Each walk speaks for itself: one that saw a door shut must not hide that another looks through a wall"""
     for w, place in walks:
+        if not w.maps:                                                     # only its points are there: it saw what lies on them, and looks through nothing
+            from scipy.spatial import cKDTree
+            near = cKDTree(w.p).query(rot(p - place.move, -place.turn), distance_upper_bound=FINE)[0] if len(w.p) else np.full(len(p), np.inf)
+            yield np.isfinite(near), np.zeros(len(p), bool)
+            continue
         yes, no = fusion.seen_through(place.back(p), w.maps)
         yield yes > 0, (no >= min(2, len(w.maps))) & (yes == 0)
 
@@ -249,20 +272,22 @@ class Fit:
     """What speaks for a place of body b, and against it. some: which of the points of both are asked"""
 
     def __init__(self, a, b, turn, move, some=1):
-        self.turn, self.move = turn, move
-        here = [(w, places.Place(p.turn + turn, rot(p.move[None], turn)[0] + move)) for w, p in zip(b.walks, b.at)]
+        self.turn, self.move = turn, np.array(move, float)
+        here = [(w, on(places.Place(turn, move), p)) for w, p in zip(b.walks, b.at)]
         self.at = [p for _, p in here]
         q, n = rot(b.p[::some], turn) + move, rot(b.n[::some], turn)
         p = a.p[::some]
         p = p[((p > q.min(0) - 3) & (p < q.max(0) + 3)).all(1)]
         self.agree = self.through = 0
-        both = np.zeros(len(q), bool)
+        both, self.by = np.zeros(len(q), bool), {}                         # by: how many points of b each walk of a saw
         for points, walks in ((q, list(zip(a.walks, a.at))), (p, here)):
-            for at, through in looked(walks, points):
+            for (w, _), (at, through) in zip(walks, looked(walks, points)):
                 self.agree += int(at.sum()) * some
                 self.through += int(through.sum()) * some
                 if points is q:
                     both |= at
+                    self.by[w.name] = int(at.sum())
+        self.mid = q.mean(0)
         m = n[both, :2]
         self.held = float(np.linalg.eigvalsh(m.T @ m)[0]) * some * FINE ** 2                             # square feet of wall seen by both that hold it, in the direction that has least
         self.good = self.agree / (self.agree + 20 * self.through + 800)
@@ -308,28 +333,33 @@ def same(turn, move, f, b, near=.5):
 
 
 def verdict(fits):
-    """Whether the first of the places of a body is certain, next to the others that were found: None, or why it is not"""
+    """Whether a body fits in the first of the places that were found, and in no other: None, or why not"""
     f = fits[0] if fits else None
     if f is None or f.agree < ALONE:
         return "the placed walks saw next to nothing of what it saw"
     if f.share > THROUGH:
-        return f"where it fits best, {f.share:.0%} of what one walk can say of the other is that it looks through its walls"
+        return f"where it fits best, {f.share:.1%} of what one walk can say of the other is that it looks through its walls, and {THROUGH:.0%} is the most"
     if f.held < HELD:
         return f"only {f.held:.0f} square feet of wall that both saw hold it in one direction, {HELD:.0f} are needed: it could lie further along"
-    for r in fits[1:]:
-        if r.share <= 2 * THROUGH and r.agree >= f.agree * RIVAL:
-            return f"it fits another place about as well, turned by {abs(np.degrees(r.turn - f.turn) + 180) % 360 - 180:.0f} degrees from the first: {r.agree / f.agree:.0%} as many points"
+    if r := next(iter(rivals(fits)), None):
+        turned, far = abs((np.degrees(r.turn - f.turn) + 180) % 360 - 180), np.linalg.norm(r.mid - f.mid)
+        return f"it fits another place too, {far:.0f} ft away" + f" and turned by {turned:.0f} degrees" * bool(turned > 3)
     return None
 
 
-class Unit:
-    """A body and where it is in the common frame. fit: what spoke for that when it was last looked at"""
+def rivals(fits):
+    """The other places that a body fits: they pass by themselves, or say nearly as much as the first"""
+    return [r for r in fits[1:] if verdict([r]) is None or r.share <= 2 * THROUGH and r.agree >= fits[0].agree * RIVAL]
 
-    def __init__(self, body, turn=0., move=(0., 0., 0.), fit=None, fixed=False):
-        self.body, self.turn, self.move, self.fit, self.fixed = body, float(turn), np.array(move, float), fit, fixed
+
+class Unit:
+    """A body and where it is in the common frame. fixed: that is known, or was confirmed. fit: what spoke for it when it was last looked at. ask: what would confirm it"""
+
+    def __init__(self, body, turn=0., move=(0., 0., 0.), fixed=False):
+        self.body, self.turn, self.move, self.fixed, self.fit, self.ask = body, float(turn), np.array(move, float), fixed, None, None
 
     def places(self):
-        return [(w, places.Place(p.turn + self.turn, rot(p.move[None], self.turn)[0] + self.move)) for w, p in zip(self.body.walks, self.body.at)]
+        return [(w, on(places.Place(self.turn, self.move), p)) for w, p in zip(self.body.walks, self.body.at)]
 
 
 def one(units):
@@ -355,53 +385,133 @@ def settle(units, rounds=12):
             break
 
 
-def join(walks, placed=(), say=print):
+def tied(walks, placed, same):
+    """Units of the walks that keep their places to each other: those of one ARKit world, those that were confirmed. One with a walk whose place is given is fixed"""
+    links = [(a.name, b.name, places.Place(0, [0, 0, 0])) for a in walks for b in walks if a is not b and a.world == b.world] + list(same)
+    links += [(b, a, off(p, places.Place(0, [0, 0, 0]))) for a, b, p in same]
+    out, left = [], {w.name: w for w in walks}
+    for name in [n for n in left if n in placed] + [n for n in left if n not in placed]:
+        if name not in left:
+            continue
+        body, todo = Body(), [(name, placed.get(name) or places.Place(0, [0, 0, 0]))]
+        while todo:
+            n, at = todo.pop(0)
+            if n in left:
+                at = placed.get(n) or at
+                body.add(left.pop(n), at)
+                todo += [(b, on(at, p)) for a, b, p in links if a == n]
+        out.append(Unit(body, fixed=name in placed))
+    return out
+
+
+def ruled_out(a, b, fit, never):
+    """Whether a place of body b on a puts two walks where somebody said that they are not"""
+    at = dict(zip([w.name for w in a.walks], a.at)) | dict(zip([w.name for w in b.walks], fit.at))
+    for one_, two, p in never:
+        if one_ in at and two in at:
+            mid = next(w for w in a.walks + b.walks if w.name == two).p.mean(0)[None] * .3048 @ [[1, 0, 0], [0, 0, -1], [0, 1, 0]]
+            q, is_ = on(at[one_], p), at[two]
+            if np.linalg.norm(q.points(mid) - is_.points(mid)) < NOT[0] and abs((np.degrees(q.turn - is_.turn) + 180) % 360 - 180) < NOT[1]:
+                return True
+    return False
+
+
+def question(a, b, fit):
+    """What would confirm a place of body b on a: (walk of a, walk of b, the place of the second in the frame of the first, the photos). The photos are the two that show most of
+    the same surfaces, things before bare wall: ((file, second), (file, second), whether it is bare wall only), or None where no two do"""
+    near = sorted(range(len(a.walks)), key=lambda i: -fit.by.get(a.walks[i].name, 0))
+    best_, top = None, 0.
+    for j, w in enumerate(b.walks):
+        p, n = fit.at[j].points(rot_back(w.p)), rot(w.n, fit.at[j].turn)
+        cube = np.unique(fusion.keys(p, 1.), return_inverse=True)[1].ravel()
+        flat = np.linalg.norm([np.bincount(cube, n[:, i]) for i in range(3)], axis=0) / np.bincount(cube)
+        thing = flat[cube] < .9                                            # within a foot the surfaces look different ways: an edge, a thing
+        views = lambda walk, place: np.array([fusion.seen_through(place.back(p), [m])[0] > 0 for *_, m in walk.photos], float).reshape(len(walk.photos), len(p))
+        own = views(w, fit.at[j])
+        for i in near:
+            other = views(a.walks[i], a.at[i])
+            both, things = other @ own.T, (other * thing) @ own.T
+            score = np.where(both >= SHARED, both + 3 * things, 0)
+            if score.size and score.max() > top:
+                top, (x, y) = score.max(), np.unravel_index(score.argmax(), score.shape)
+                best_ = i, j, (a.walks[i].photos[x][:2], w.photos[y][:2], bool(things[x, y] < SHARED / 4))
+    i, j, photos = best_ or (near[0], 0, None)
+    return a.walks[i].name, b.walks[j].name, off(a.at[i], fit.at[j]), photos
+
+
+def rot_back(p):
+    """Points of a walk in its own frame, feet with z up, as the phone counts them"""
+    return np.c_[p[:, 0], p[:, 2], -p[:, 1]] / FT
+
+
+def helps(a, fits):
+    """The walk that would place a body that is left out. The one that it fits best, though not well enough, is only perhaps near"""
+    f = fits[0] if fits else None
+    near = f", perhaps of {max(f.by, key=f.by.get)}," if f and f.by and f.agree >= ALONE and f.share <= 2 * THROUGH else ""
+    return f". What would help: a walk from a room of a placed walk{near} into this one through the door, that looks at two walls that meet in each"
+
+
+def join(walks, placed=(), same=(), never=(), say=print):
     """walks: Walks. placed: {name: Place} of those whose place is known; without one, the largest body stays where it is, turned so that its walls run along the axes.
-    Gives the placed Units, and [(body, why not)] of the rest"""
-    placed, worlds = dict(placed), {}
-    for w in walks:
-        worlds.setdefault(w.world, []).append(w)
-    known, rest = [], []
-    for group in worlds.values():
-        at = next((placed[w.name] for w in group if w.name in placed), None)
-        b = Body()
-        for w in group:                                                    # one ARKit world has one frame: what places one of them places all
-            b.add(w, placed.get(w.name) or at or places.Place(0, [0, 0, 0]))
-        (rest if at is None else known).append(Unit(b, fixed=at is not None))
+    same, never: (name, name, Place of the second in the frame of the first) of what was confirmed and ruled out.
+    Gives the placed Units, and [(body, why not, questions about the places that it may have)] of the rest"""
+    rest = tied(walks, dict(placed), same)
+    known = [u for u in rest if u.fixed]
     if not known:
         rest.sort(key=lambda u: -len(u.body.p))
-        first = rest.pop(0)
+        first = rest[0]
         first.turn, first.fixed = -np.radians(first.body.ways().argmax() / 2), True
         first.move = np.array([0, 0, -first.body.floors()[0]])
         known.append(first)
+    rest = [u for u in rest if not u.fixed]
     say(f"begins with {one(known).name}")
-    why = {}
-    while rest:
-        base, sure = one(known), []
-        for u in rest:
-            fits = best(base, u.body)
-            why[u.body.name] = verdict(fits)
-            if why[u.body.name] is None:
-                sure.append((fits[0], u))
+    why, asks, out = {}, {}, set()
+
+    def find(base, u):
+        fits = [f for f in best(base, u.body) if not ruled_out(base, u.body, f, never)]
+        no = verdict(fits)
+        why[u], asks[u] = no, []
+        if no and verdict(fits[:1]) is None:                               # it fits more than one: each is a question
+            asks[u] = [question(base, u.body, f) for f in [fits[0], *rivals(fits)][:3]]
+        elif no:
+            why[u] += helps(base, fits)
+        return fits[0] if no is None else None
+
+    while True:
+        base = one(known)
+        sure = [(f, u) for u in rest if u not in out and (f := find(base, u))]
         n = len(known)
         for i, (f, u) in enumerate(sorted(sure, key=lambda x: -x[0].held)):
             base = one(known) if i else base
             u.turn, u.move = firm(base, u.body, f.turn, f.move)
             u.fit = Fit(base, u.body, u.turn, u.move)
-            why[u.body.name] = verdict([u.fit])                            # those placed before it in this round have a say too
-            if why[u.body.name] is None:
+            no = verdict([u.fit])                                          # those placed before it in this round have a say too
+            why[u] = no and no + helps(base, [u.fit])
+            if no is None:
                 known.append(u)
                 rest.remove(u)
-                say(f"placed {u.body.name}: {u.fit}")
-        if len(known) == n:
+                say(f"{u.body.name} fits: {u.fit}")
+        if len(known) > n:
+            settle(known)
+        gone = 0
+        for u in [u for u in known if not u.fixed]:                        # all once more: what came later can speak against it, or show a second place for it
+            base = one([v for v in known if v is not u])
+            u.fit = Fit(base, u.body, u.turn, u.move)
+            two = next((v for v in rest if len([f for f in best(v.body, u.body) if verdict([f]) is None and not ruled_out(v.body, u.body, f, never)]) > 1), None)
+            if two:
+                why[u] = f"it fits here, but {two.body.name} went through more than one place that it fits. Settle first where {two.body.name} lies"
+                asks[u] = [question(base, u.body, u.fit)]
+            elif find(base, u):
+                continue
+            known.remove(u)
+            rest.append(u)
+            out.add(u)                                                     # it does not come back in this run, or the two could go on for ever
+            gone += 1
+        if len(known) == n and not gone or not rest:
             break
-        settle(known)
-    for u in list(known):                                                  # once more, now that all have come to rest: what was placed later can speak against it
-        others = [v for v in known if v is not u]
-        if others:
-            u.fit = Fit(one(others), u.body, u.turn, u.move)
-            if not u.fixed and (no := verdict([u.fit])):
-                why[u.body.name] = "it was placed, but in the end " + no
-                known.remove(u)
-                rest.append(u)
-    return known, [(u.body, why[u.body.name]) for u in rest]
+    for u in known:
+        if not u.fixed:
+            base = one([v for v in known if v is not u])
+            u.fit = Fit(base, u.body, u.turn, u.move)
+            u.ask = question(base, u.body, u.fit)
+    return known, [(u.body, why[u], asks[u]) for u in rest]

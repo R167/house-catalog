@@ -212,19 +212,28 @@ $PY -I $M join placed A.zip B.zip C.zip --place a.npz          # in the house, a
 $PY -I $M align a.npz A.zip D.zip d.ply d.npz --floor 0 --at X0 X1 Y0 Y1
 ```
 
-`join` places a walk only where it is certain, and lists the others as `NOT PLACED` with the reason. That is no fault
-of the walk. Each place says what speaks for it: how many points one walk saw where another has them, how much of what they
-say of each other is that a camera looks through a wall, and how much wall holds the walk in the weaker direction.
-Three things leave a walk out:
+`join` says where a walk fits, never that it belongs there: rooms of one shape, as in a hotel, an office or beside each other in a
+house, cannot be told apart by their walls. So for each place it names two photos, one of each walk, that would show the same wall.
+**Look at both, side by side, and compare what is on the wall, not its shape.** Give the answer back as it is printed:
+
+```bash
+$PY -I $M join placed A.zip B.zip C.zip --same A B 90.00 12.50 -3.00 0.25 --not A C 12.10 4.00 8.20 0.00
+```
+
+`--same` ties two walks together there, `--not` rules the place out and looks for the next. Repeat it with all answers so far until nothing
+is asked. Only a confirmed walk gets the line for the catalog. Where it says that no photo can confirm a place, ask the owner.
+A walk that went through two such rooms takes the place of the others back: settle where that walk lies first.
+
+What does not fit is listed as `NOT PLACED`, with the reason and what would help. That is no fault of the walk:
 
 - **It looks through walls.** The place is wrong, or a door was open in one walk and shut in the other.
 - **Too little wall holds it.** Both walks saw one long wall, and it could slide along that. Walk through the door between
-  the rooms, and look at two walls of the room you come from.
-- **It fits another place as well**, as a plain room does when it is turned round. Name a wall with `align --face`.
+  the rooms, and look at two walls that meet in each.
+- **It fits another place too.** Each place then has its own two photos.
 
-Rooms above each other look alike, so give each storey its own run. Walks of one ARKit world keep their places to each other.
-With another walk in place of the model, `align` says the same of the place that it found, and `not seen by the placed walk` where
-the two have nothing in common. Give the capture of the placed walk too: then its cameras count as well.
+Give each storey its own run: rooms above each other are often of one shape. Walks of one ARKit world keep their places to each other.
+With another walk in place of the model, `align` says how much of the walls the two walks look through, and `not seen by the placed walk` where
+they have nothing in common. Give the capture of the placed walk too: then its cameras count as well. That a place passes there is no proof either.
 
 ### A long walk slides away
 

@@ -40,7 +40,7 @@ def walk(name, *eyes, at=places.Place(0, [0, 0, 0]), house=HOUSE, world=None):
             eye, to = np.array([x, y, 5.]), np.array([x + np.cos(turn), y + np.sin(turn), 4.7])
             z = made.seen(LENS, made.look(level(eye), level(to)), 96, 72, boxes)
             maps.append(fusion.Map(len(maps), rc.Camera(LENS, made.look(at.back(eye), at.back(to)), 96, 72), fusion.sure(z, np.full(z.shape, 2)), None))
-    return together.Walk(name, name, world or name, maps)
+    return together.Walk(name, name, world or name, maps, photos=[(f"stills/{i}.jpg", float(i), m) for i, m in enumerate(maps)])
 
 
 def off(found, true):
@@ -59,9 +59,9 @@ def second():
     return walk("second", (12, 4), (18, 5), at=BEGAN)
 
 
-def ran(walks, **placed):
-    units, rest = together.join(walks, placed, say=lambda *_: None)
-    return {w.name: p for u in units for w, p in u.places()}, {b.name: why for b, why in rest}, units
+def ran(walks, same=(), never=(), **placed):
+    units, rest = together.join(walks, placed, same, never, say=lambda *_: None)
+    return {w.name: p for u in units for w, p in u.places()}, {b.name: why for b, why, _ in rest}, units
 
 
 KNOWN = places.Place(0, [0, 0, 0])
@@ -77,6 +77,7 @@ def test_without_a_known_place_the_largest_lies_along_the_axes(first):
     """its walls ran 33 degrees askew where it began"""
     at, rest, _ = ran([first, walk("large", (6, 6), (11, 5), (18, 5), at=BEGAN)])
     assert not rest and np.degrees(at["large"].turn) % 90 == pytest.approx(33, abs=.6)
+    assert at["large"].move[:2].tolist() == [0, 0]                         # the others are laid on it
     assert (np.degrees(at["large"].turn - at["first"].turn) - 33 + 180) % 360 - 180 == pytest.approx(0, abs=.5)
 
 
@@ -123,13 +124,13 @@ def test_a_door_that_one_walk_saw_shut_hides_nothing():
 
 @pytest.mark.parametrize("fits, why", [
     ([(5000, 50, 40)], None), ([], "next to nothing"), ([(200, 0, 40)], "next to nothing"), ([(5000, 200, 40)], "looks through"), ([(5000, 50, 20)], "hold it"),
-    ([(5000, 50, 40), (2600, 0, 40)], "another place"), ([(5000, 50, 40), (2400, 0, 40)], None), ([(5000, 50, 40), (2600, 400, 40)], None)])
+    ([(5000, 50, 40), (2600, 0, 40)], "another place"), ([(5000, 50, 40), (2400, 0, 20)], None), ([(5000, 50, 40), (2400, 0, 40)], "another place"), ([(5000, 50, 40), (2600, 400, 40)], None)])
 def test_what_is_certain(fits, why):
     """agree, through, held of each place. 5000 and 200: 3.8 % looked through"""
     made_up = []
     for i, (agree, through, held) in enumerate(fits):
         f = object.__new__(together.Fit)
-        f.agree, f.through, f.held, f.turn = agree, through, held, i * np.pi
+        f.agree, f.through, f.held, f.turn, f.mid = agree, through, held, i * np.pi, np.zeros(3)
         made_up.append(f)
     said = together.verdict(made_up)
     assert said is None if why is None else why in said
@@ -141,3 +142,165 @@ def test_what_a_placed_walk_says(first, second):
     assert together.said(together.Fit(a, cellar, 0, np.zeros(3)))[0] == "not seen by the placed walk"
     right, wrong = (together.said(together.Fit(a, together.alone(second), BEGAN.turn, BEGAN.move + [x, 0, 0]))[1] for x in (0, 3))
     assert right is None and "looks through" in wrong
+
+
+# ---- two rooms of one shape, 20 ft apart, each with a bed and a wardrobe, and a corridor along both. Nothing in the walls tells a walk in one from a walk in the other
+
+def bedroom(x):
+    return [([x - .5, -.5, 0], [x, 11.5, 8]), ([x + 12, -.5, 0], [x + 12.5, 11.5, 8]), ([x - .5, -.5, 0], [x + 12.5, 0, 8]), ([x - .5, 11, 0], [x + 8, 11.5, 8]), ([x + 11, 11, 0], [x + 12.5, 11.5, 8]), ([x + 8, 11, 7], [x + 11, 11.5, 8]),
+            ([x, 3, 0], [x + 6.5, 8, 2]), ([x + 9, 0, 0], [x + 12, 2, 7])]
+
+
+ALIKE = [*bedroom(0), *bedroom(20), ([-.5, 15, 0], [32.5, 15.5, 8]), ([-.5, 11.5, 0], [0, 15.5, 8]), ([32, 11.5, 0], [32.5, 15.5, 8]), ([12.5, 11, 0], [19.5, 11.5, 8]), ([-2, -2, -.5], [34, 18, 0]), ([-2, -2, 8], [34, 18, 8.5])]
+LAST = places.Place(1., [2, 2, 4])                                         # where the walk through both began
+WRONG = "a", "b", places.Place(BEGAN.turn, BEGAN.move - [20, 0, 0])        # b in the room of a
+
+
+@pytest.fixture(scope="module")
+def alike():
+    a, b = walk("a", (8, 5), (9, 8), house=ALIKE), walk("b", (28, 6), (29, 8), at=BEGAN, house=ALIKE)
+    return a, b, walk("c", (9, 8), (9.5, 12), (20, 13.2), (29.5, 12), (29, 8), at=LAST, house=ALIKE)
+
+
+def test_a_room_like_another_is_asked_about_not_claimed(alike):
+    a, b, _ = alike
+    _, _, units = ran([a, b], a=KNOWN)
+    one, two, at, photos = units[1].ask
+    assert not units[1].fixed and (one, two) == ("a", "b") and off(at, WRONG[2]) < .1
+    assert photos[0][0].endswith(".jpg") and photos[1][0].endswith(".jpg") and not photos[2]
+
+
+def test_what_the_photos_ruled_out_is_not_said_again(alike):
+    a, b, _ = alike
+    at, rest, _ = ran([a, b], never=[("b", "a", together.off(WRONG[2], KNOWN))], a=KNOWN)      # said the other way round, too
+    assert "b" not in at and "b" in rest
+
+
+def test_a_walk_through_both_takes_the_place_back(alike):
+    """b alone fits the room of a. c went through two such rooms, so b is not put into either, and c is asked about both"""
+    units, rest = together.join(alike, dict(a=KNOWN), say=lambda *_: None)
+    assert [u.body.name for u in units] == ["a"]
+    asked = {b.name: [at for *_, at, _ in asks] for b, _, asks in rest}
+    assert len(asked["c"]) == 2 and min(off(at, LAST) for at in asked["c"]) < .1 and "c went through more than one" in dict((b.name, why) for b, why, _ in rest)["b"]
+
+
+def test_what_was_confirmed_leads_to_the_right_room(alike):
+    at, rest, units = ran(alike, same=[("a", "c", LAST)], never=[WRONG], a=KNOWN)
+    assert not rest and off(at["c"], LAST) < 1e-9 and off(at["b"], BEGAN) < .1
+    assert [u.fixed for u in units] == [True, False] and units[0].body.name == "a + c"
+
+
+def test_what_was_confirmed_holds_said_either_way_round():
+    for same in (("a", "c", LAST), ("c", "a", together.off(LAST, KNOWN))):
+        u, = together.tied([bare("a"), bare("c")], dict(a=BEGAN), [same])
+        assert u.fixed and off(u.places()[1][1], together.on(BEGAN, LAST)) < 1e-9
+
+
+# ---- the photos to compare
+
+def test_photos_that_show_the_same_wall(first, second):
+    a, b = together.alone(first), together.alone(second)
+    fit = together.Fit(a, b, BEGAN.turn, BEGAN.move)
+    one, two, at, ((file, t), (file2, t2), bare) = together.question(a, b, fit)
+    p = BEGAN.points(together.rot_back(second.p))
+    seen = [fusion.seen_through(q, [w.photos[int(i)][2]])[0] > 0 for q, w, i in ((KNOWN.back(p), first, t), (BEGAN.back(p), second, t2))]
+    assert (one, two) == ("first", "second") and off(at, BEGAN) < 1e-9 and (seen[0] & seen[1]).sum() >= together.SHARED and not bare
+
+
+def test_no_photo_can_confirm_what_no_two_show(first):
+    cellar = walk("cellar", (4, -16))
+    a, b = together.alone(first), together.alone(cellar)
+    assert together.question(a, b, together.Fit(a, b, 0, np.zeros(3)))[3] is None
+
+
+def test_a_sliver_that_two_photos_share_is_not_enough(first, second, monkeypatch):
+    monkeypatch.setattr(together, "SHARED", 10_000)
+    a, b = together.alone(first), together.alone(second)
+    assert together.question(a, b, together.Fit(a, b, BEGAN.turn, BEGAN.move))[3] is None
+
+
+def test_a_bare_wall_is_said_to_be_one():
+    """both stand before the middle of a long wall, too near to see where it ends"""
+    house = [([-40, 6, 0], [40, 6.5, 40]), ([-40, -40, -40], [40, -39, 40])]
+    a, b = (together.alone(walk(n, (x, 0), house=house)) for n, x in (("a", 0), ("b", .5)))
+    assert together.question(a, b, together.Fit(a, b, 0, np.zeros(3)))[3][2]
+
+
+# ---- the parts
+
+def test_places_in_places():
+    """turned a quarter to the left, one ahead along x is one along y"""
+    quarter = places.Place(np.pi / 2, [5, 0, 0])
+    p = together.on(quarter, places.Place(0, [1, 0, 2]))
+    assert np.allclose(p.move, [5, 1, 2]) and np.isclose(p.turn, np.pi / 2)
+    slid = together.on(quarter, places.Place(0, [0, 0, 0], drift=np.array([[7., 1, 0, 2, .1]]))).drift
+    assert np.allclose(slid, [[7, 0, 1, 2, .1]])                           # the drift is in feet of the frame that it is told in
+    assert np.allclose(together.off(quarter, p).move, [1, 0, 2]) and np.isclose(together.off(quarter, p).turn, 0)
+
+
+def test_a_body_moves_with_all_that_it_saw(first):
+    b = together.Body()
+    b.add(first, places.Place(np.pi / 2, [5, 0, 0]))
+    for has, was in ((b.p, first.p), (b.air, first.air)):
+        assert np.allclose(has, np.c_[5 - was[:, 1], was[:, 0], was[:, 2]])
+    (_, p), = together.Unit(together.alone(first, places.Place(0, [1, 0, 0])), np.pi / 2, [5, 0, 0]).places()
+    assert np.allclose(p.move, [5, 1, 0])
+
+
+def test_a_walk_of_a_capture():
+    """a floor 1.524 m under where the phone began is 5 ft under it. The photo is kept by its file and second"""
+    boxes = [([-3, -2, -3], [3, -1.524, 3]), ([-3, -2, -3.5], [3, 2, -3])]
+    s = made.capture(made.still("0007", made.look([0, 0, 0], [0, -.5, -3]), boxes, t=4.), planes_json=[made.level("f", -1.524, -3, -3, 3, 3)])
+    w = together.walk(s, "made-up")
+    assert w.floors == pytest.approx([-5]) and [(f, t) for f, t, _ in w.photos] == [("stills/0007.jpg", 4.)]
+
+
+def test_a_walk_that_lies_a_little_off_is_settled(first, second):
+    a, b = together.Unit(together.alone(first), fixed=True), together.Unit(together.alone(second), BEGAN.turn, BEGAN.move + [.2, -.1, .1])
+    together.settle([a, b])
+    assert off(b.places()[0][1], BEGAN) < .02
+
+
+GOOD, BAD = (5000, 0, 90), (5000, 2000, 90)
+
+
+def scripted(monkeypatch, finds, fits):
+    """join, with what is found on the walks that are placed, and how it fits there, by their names. Nothing is computed"""
+    Fit = together.Fit
+
+    def fit(numbers):
+        f = object.__new__(Fit)
+        f.agree, f.through, f.held = numbers
+        f.turn, f.move, f.mid, f.by, f.good, f.at = 0., np.zeros(3), np.zeros(3), {"a": 1}, 1., [KNOWN]
+        return f
+    monkeypatch.setattr(together, "best", lambda a, b: [fit(finds(a.name, b.name))])
+    monkeypatch.setattr(together, "Fit", lambda a, b, *_: fit(fits(a.name, b.name)))
+    monkeypatch.setattr(together, "firm", lambda *_: (0., np.zeros(3)))
+    monkeypatch.setattr(together, "question", lambda *_: None)
+    settled = []
+    monkeypatch.setattr(together, "settle", lambda units: settled.append([u.body.name for u in units]))
+    return settled
+
+
+def bare(name):
+    return together.Walk(name, name, name, [])
+
+
+def test_what_comes_later_speaks_against_what_was_placed(monkeypatch):
+    """b fits a, and so does c. c came in the same round, and beside both b looks through its walls"""
+    settled = scripted(monkeypatch, lambda a, b: BAD if b == "b" and "c" in a else GOOD, lambda a, b: GOOD)
+    at, rest, _ = ran([bare("a"), bare("b"), bare("c")], a=KNOWN)
+    assert sorted(at) == ["a", "c"] and "looks through" in rest["b"] and settled == [["a", "b", "c"]]
+
+
+def test_what_was_placed_in_the_same_round_has_a_say(monkeypatch):
+    scripted(monkeypatch, lambda a, b: GOOD if a == "a" else BAD, lambda a, b: BAD if b == "c" and "b" in a else GOOD)
+    at, rest, _ = ran([bare("a"), bare("b"), bare("c")], a=KNOWN)
+    assert sorted(at) == ["a", "b"] and "looks through" in rest["c"]
+
+
+@pytest.mark.parametrize("by, agree, where", [({"a": 5, "b": 900}, 5000, "placed walk, perhaps of b, into"), ({"a": 5}, 100, "placed walk into")])
+def test_what_would_help(by, agree, where):
+    f = object.__new__(together.Fit)
+    f.agree, f.through, f.by = agree, 0, by
+    assert where in together.helps(None, [f]) and "placed walk into" in together.helps(None, [])
