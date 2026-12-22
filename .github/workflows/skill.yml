@@ -37,3 +37,7 @@ jobs:
           --config 'lint.flake8-tidy-imports.banned-api = {"multiprocessing.Pool".msg = "it waits for ever for a process that exits"}'
       - run: python -B skill/nolimit.py skill
       - run: python -B -m pytest skill
+      # Once more with the compiled module, in the release that requirements-fast.txt names. fusion.py goes on without one that it cannot use, so that is looked at first.
+      - run: "pip install --only-binary :all: --require-hashes --no-deps -r skill/requirements-fast.txt"
+      - run: python -B -c "import sys; sys.path.insert(0, 'skill/scripts/capture'); import fusion; sys.exit(None if fusion.house_capture else 'the compiled module is not used')"
+      - run: python -B -m pytest skill

@@ -54,6 +54,12 @@ def test_heading_is_the_turn_of_the_walls(turn):
     assert abs((got - turn + 45) % 90 - 45) < .1
 
 
+@pytest.mark.parametrize("turn", [23.1, 23.13, 23.37])
+def test_heading_is_found_to_a_twentieth_of_a_degree(turn):
+    """in a room of 12 x 9 m, whose far end would be 2 cm off at .1 degrees"""
+    assert abs(np.degrees(walls.heading(*round_a_room(turn, 12., 9.))) - turn) < .05
+
+
 def test_heading_near_a_turn_that_is_known():
     assert abs(np.degrees(walls.heading(*round_a_room(23), about=np.radians(20))) - 23) < .1
 

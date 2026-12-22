@@ -109,6 +109,14 @@ def test_on_depth_takes_what_is_at_the_pixel_and_not_the_wall_around_it(capsys):
     assert np.allclose(rows(said), [[10, 20 + 2.7 * FT, 5]], atol=.02) and "THE DEPTH IS" not in said
 
 
+def test_how_far_from_the_one_before_is_measured_on_the_plane(capsys):
+    """On a plane 1.5 m ahead, half as far as the wall that the depth shows: .3 m across and .5 down, which are .98 and 1.64 ft, and not the 1.97 and 3.28 of the wall"""
+    measure.points(made.capture(shot()), CORNERS, HOME, f"y={20 + 1.5 * FT}")
+    said = capsys.readouterr().out
+    assert [float(m[1]) for m in re.finditer(r" (\d+\.\d\d) ft", said)] == [.98, 1.64] and said.count("FARTHER") == 3
+    assert np.allclose(rows(said), [[10 + x * FT, 20 + 1.5 * FT, 5 + z * FT] for x, z in ((-.15, .25), (.15, .25), (.15, -.25))], atol=.006)
+
+
 def test_on_depth_says_which_way_the_wall_runs(capsys):
     turned = Place(np.radians(24), [10, 20, 5])
     measure.points(made.capture(shot()), CORNERS, turned, "depth")

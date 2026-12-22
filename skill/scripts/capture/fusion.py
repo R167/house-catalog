@@ -28,6 +28,8 @@ TILE = 3.6                                  # metres: the place is put together 
 SURFACE = 60_000_000                         # cells of one walk: more is more surface than a house has
 WRITTEN = 4 * SURFACE                        # rows that may go to disk, as a cell that is seen again later is written again
 HELD = 1_000_000                            # cells held before they are written out, so that memory does not grow with the walk
+HERE = os.path.dirname(os.path.abspath(__file__))
+CODE = "fusion.py", "roomcapture.py", "place.py", "checked.py", "video.py"      # what a cloud goes through: the maps and cameras, where a drift moves them, which rows count, the pictures
 WAIT = 1800                                 # seconds that a command waits for others to be done
 TURNING = 1.5                               # rad/s: faster than this, map and pose no longer fit
 
@@ -841,10 +843,13 @@ def kept(s, world=None, stills=False, rate=None, say=print, colours=False):
     Its colours, c, are half of the work, and next to nobody looks at them: they are there only when somebody has asked for them."""
     world = world or s.main_world()
     folder = os.path.splitext(s.path)[0] + ".cache"
-    mine = hashlib.sha256(open(__file__, "rb").read())                 # another way to fuse makes another cloud
+    mine = hashlib.sha256()
+    for name in CODE:                                                  # another way to make it makes another cloud
+        with open(os.path.join(HERE, name), "rb") as f:
+            mine.update(f.read())
     mine.update(repr((s.contents(), world, stills, rate, house_capture and house_capture.__version__)).encode())
     if s.drift is not None:
-        mine.update(repr((s.drift.turn, s.drift.move.tolist(), s.drift.drift.tolist())).encode())
+        mine.update(repr((s.drift.world, s.drift.turn, s.drift.move.tolist(), s.drift.drift.tolist())).encode())
     path = os.path.join(folder, f"cloud-{mine.hexdigest()[:16]}.npz")
 
     def read():

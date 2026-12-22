@@ -44,8 +44,8 @@ def test_the_catalog_says_the_same(file):
 
 def test_what_the_catalog_gets_in_numbers():
     """turned by .7 and .02 rad to the left, which is 40.107 and 1.1 degrees the other way on a compass"""
-    got = Place(.7, [10, -5, 2.0004], drift=MOVES[:2]).fields()
-    assert got == dict(frame_x=10, frame_y=-5, frame_z=2, frame_rotation=319.893, frame_moves=[dict(second=0, x=0, y=0, z=0, turn=0), dict(second=3, x=.5, y=-.2, z=.1, turn=-1.1)])
+    got = Place(.7, [10.1234, -5.4567, 2.0004], drift=MOVES[:2]).fields()
+    assert got == dict(frame_x=10.123, frame_y=-5.457, frame_z=2, frame_rotation=319.893, frame_moves=[dict(second=0, x=0, y=0, z=0, turn=0), dict(second=3, x=.5, y=-.2, z=.1, turn=-1.1)])
     assert Place(0, [0, 0, 0]).fields()["frame_rotation"] == 0
 
 

@@ -15,6 +15,7 @@ import fusion
 import made
 import synth
 from checked import Broken
+from place import Place
 from roomcapture import Camera
 
 
@@ -496,6 +497,20 @@ def test_the_compiled_module_works_where_there_is_memory(monkeypatch, most, fits
     assert went == way and any("little memory" in line for line in said) == ("by squares" in way)
 
 
+@pytest.mark.parametrize("module", [None, types.SimpleNamespace(sure_depth=lambda block: fusion.sure(*fusion.unpack_depth(block)))])
+def test_whoever_puts_it_together_knows_whether_it_is_a_recording(monkeypatch, module):
+    """as a point that one map alone saw goes in a recording, and stays among photos"""
+    told = []
+    done = dict(p=np.zeros((1, 3)), n=np.zeros((1, 3)), c=np.zeros((1, 3)), maps=np.ones(1), cells=1, drawn=1, seen_through=0, alone=0, seen_once=0)
+    monkeypatch.setattr(fusion, "house_capture", module)
+    for name in ("put_together", "compiled"):
+        monkeypatch.setattr(fusion, name, lambda maps, voxel, streamed, *_: told.append((len(maps), voxel, streamed)) or done)
+    s = made.capture(made.still(boxes=WALL), **made.frames((1., np.eye(4), WALL), (2., np.eye(4), WALL)))
+    for more in ({}, dict(stills=True), dict(voxel=.02)):
+        fusion.fuse(s, say=len, **more)
+    assert told == [(2, .01, True), (1, .01, False), (2, .02, True)]
+
+
 def test_the_file_of_a_cloud_without_colours(tmp_path):
     p = np.array([[1, 2, 3], [4, 5, 6]], "f4")
     fusion.write_cloud(tmp_path / "c.ply", dict(p=p, n=p / 10, maps=np.array([7, 8])))
@@ -528,11 +543,35 @@ def test_each_cloud_is_made_once(walk):
     assert sorted(p.suffix for p in walk.folder.iterdir()) == [".lock"] * 4 + [".npz"] * 4          # and nothing half is left
 
 
-def test_a_walk_that_was_laid_back_another_way_has_another_cloud(walk):
-    for by in (0., .1, .1):
-        walk.drift = types.SimpleNamespace(turn=0., move=np.array([by, 0, 0]), drift=np.zeros((2, 5)))
+@pytest.mark.parametrize("other", [dict(turn=.1), dict(move=[0, .1, 0]), dict(drift=[[0, 0, 0, 0, 0], [9., 0, .1, 0, 0]]), dict(world="w-b")])
+def test_a_walk_that_was_laid_back_another_way_has_another_cloud(walk, other):
+    """also where only the moves are others, or the world whose cameras they move"""
+    for more in ({}, other, other, {}):
+        p = dict(turn=0., move=[0, 0, 0], drift=[[0, 0, 0, 0, 0], [9., 0, 0, 0, 0]], world="w-a") | more
+        walk.drift = Place(p["turn"], p["move"], world=p["world"], drift=np.array(p["drift"]))
+        fusion.kept(walk, say=len)
+    walk.drift = None
+    fusion.kept(walk, say=len)
+    assert len(walk.made) == 3
+
+
+@pytest.mark.parametrize("name", ["fusion.py", "roomcapture.py", "place.py", "checked.py", "video.py"])
+def test_other_code_makes_another_cloud(walk, monkeypatch, tmp_path, name):
+    for file in fusion.CODE:
+        (tmp_path / file).write_text("one way")
+    monkeypatch.setattr(fusion, "HERE", str(tmp_path))
+    for words in ("one way", "another way", "another way"):
+        (tmp_path / name).write_text(words)
         fusion.kept(walk, say=len)
     assert len(walk.made) == 2
+
+
+def test_a_kept_point_is_as_exact_as_a_large_house_needs(walk, monkeypatch):
+    """to a tenth of a millimetre, also 60 m from where the phone began"""
+    monkeypatch.setattr(fusion, "fuse", lambda *_, **__: dict(p=np.array([[60.1234, -3.4567, 9.8765]]), n=np.array([[.6, 0, .8]]), maps=np.array([300])))
+    fusion.kept(walk, say=len)
+    c = fusion.kept(walk, say=len)
+    assert np.allclose(c["p"], [[60.1234, -3.4567, 9.8765]], atol=1e-5, rtol=0) and np.allclose(c["n"], [[.6, 0, .8]], atol=1e-6) and c["maps"].tolist() == [300]
 
 
 def test_a_capture_that_was_exported_again_has_another_cloud(walk):
