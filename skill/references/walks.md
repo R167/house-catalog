@@ -159,6 +159,7 @@ $PY -I $R point CAPTURE.zip 0012 400 900 420 860 --on y=20 --place walk.npz     
 $PY -I $R point CAPTURE.zip 0012 400 900 420 860 --on 12.5,3,20.1,6.4 --place walk.npz     # the same on a wall askew, through two points of the plan
 $PY -I $R quad CAPTURE.zip 0012 500 400 900 420 890 1200 510 1220 --place walk.npz         # a panel or door by its corners, clockwise from top left
 $PY -I $R point CAPTURE.zip --join 0012 300 400 0014 250 350 --place walk.npz     # one point that several photos show
+$PY -I $R point CAPTURE.zip --each 0012 300 400 0012 500 400 0014 250 350 --place walk.npz     # many points, one line each: opens the walk once
 $PY -I $R box CAPTURE.zip 0012 300 400 700 900 --place walk.npz
 $PY -I $R sees CAPTURE.zip OUT 12 18.5 4 --place walk.npz                         # who shows this point, best first
 $PY -I $R over CAPTURE.zip over.jpg house.glb 0012 0014 --place walk.npz          # the model's edges over the photos
@@ -174,6 +175,9 @@ $PY -I $R crop CAPTURE.zip crop.jpg 0012 500 700 800 1100 --grid                
   corner beside the thing, and a second surface as good means that the thing stands out from its wall. It gives no size where it saw nothing flat, as at glass seen from outdoors.
 - `--join` says how far each photo misses the point. A miss of more than an inch is a wrong pixel or
   not the same corner. Photos less than 8 degrees apart say little about how far away it is.
+  It needs no depth, so it is the way to place a thin or hanging thing: write two pictures of the video from different sides
+  with `frames`, and give the same point in both. It says how far the two sight lines pass each other.
+- `the depth around it SPREADS` means an edge or a thin thing, where the depth can be that of what is behind. Use `--on` or `--join` there.
 - `over` is the quickest check of a changed model, and of the walk's place. Where all edges miss by the same, the
   place is off (or the walk slid, below); where one thing misses, the model is. It also lists the parts that
   the photo's depth has elsewhere: nearer means that something stands before the part, or that it is not there.
