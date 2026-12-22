@@ -236,6 +236,7 @@ def test_same_as_the_python_version(tmp_path):
     sys.path.insert(0, SCRIPTS)
     import fusion
     import roomcapture
+    fusion.house_capture = None  # else fuse would use this very module
     walk = tmp_path / "2030-01-01_100000-walk"
     subprocess.run([sys.executable, "-I", pathlib.Path(SCRIPTS) / "synth.py", walk], check=True, stdout=subprocess.DEVNULL)
     s = roomcapture.Session(f"{walk}.zip")

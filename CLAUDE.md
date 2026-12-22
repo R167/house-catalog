@@ -1,6 +1,6 @@
 # House Catalog
 
-[README.md](README.md) says what is in each folder. Each part has its own documentation: [app](app/README.md), [skill](skill/SKILL.md), [integration](custom_components/house_catalog/README.md).
+[README.md](README.md) says what is in each folder. Each part has its own documentation: [app](app/README.md), [skill](skill/SKILL.md), [library](core/README.md), [integration](custom_components/house_catalog/README.md).
 
 ## This repository is public
 
@@ -11,10 +11,10 @@
 
 ## Releases and tags
 
-- **GitHub releases are for the integration only.** Home Assistant takes the newest release of this repository as the integration's version, whatever it is for. A release for anything else would be offered to every house as an update.
+- **A normal GitHub release is for the integration only.** Home Assistant takes the newest release of this repository as the integration's version, whatever it is for. A release for anything else would be offered to every house as an update.
 - The integration: tag and release `v0.3.0`, the same as `version` in its `manifest.json`.
 - The app: tag `app-1.0-33`, version and build number. `app/publish.sh` makes it. No release.
-- The library: tag `core-X.Y.Z`. No release.
+- The library: tag `core-X.Y.Z`, the version in `core/Cargo.toml`, with its wheels in a **pre-release**: `gh release create core-X.Y.Z --prerelease --latest=false`. HACS does not offer a pre-release unless somebody switched them on. The files are those of a green Core run on that commit, and the macOS wheel has passed its tests on a Mac (`core/README.md`).
 - The skill has no version: Claude Code goes by the commit.
 
 ## Workflows

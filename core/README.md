@@ -1,4 +1,4 @@
-# house-capture
+# house-capture, the library
 
 Turns the LiDAR recording of a walk through a house into one clean point cloud. It is a Rust library with a Python module on
 top. A recording is a few thousand depth maps with the phone's position for each, and optionally the video.
@@ -8,6 +8,9 @@ Sensor noise is averaged out. People who walked by, and stray points in the air,
 
 - `crates/house-capture`: the library
 - `python`: the Python module `house_capture`
+
+The skill in [`../skill`](../skill/SKILL.md) uses the module where it is installed, and does the same in Python where it is not.
+All commands here run in this folder, `core/`.
 
 ## Use from Python
 
@@ -65,11 +68,11 @@ maturin develop --release -m python/Cargo.toml        # in a virtual environment
 pytest python
 ```
 
-To compare with the numpy version as well, set `HOUSE_CAPTURE_SCRIPTS` to the folder that holds its `fusion.py`.
+To compare with the numpy version as well, set `HOUSE_CAPTURE_SCRIPTS=$PWD/../skill/scripts/capture`. It needs ffmpeg.
 
 ## Wheels
 
-One wheel per platform works for every Python from 3.11 on. The `ci` workflow builds and keeps them as artifacts of the run. It
+One wheel per platform works for every Python from 3.11 on. The `Core` workflow builds and keeps them as artifacts of the run. It
 publishes nothing.
 
 | Platform | Built on | Tested in the workflow |
@@ -91,4 +94,4 @@ To build it on a Mac instead: `maturin build --release -m python/Cargo.toml`.
 
 ## License
 
-[Apache 2.0](LICENSE)
+[Apache 2.0](../LICENSE)

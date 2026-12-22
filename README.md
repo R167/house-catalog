@@ -1,11 +1,12 @@
 # House Catalog
 
-A house catalog keeps what is known about a house: its rooms, breakers, outlets, appliances and how they connect, with a measured 3D model. This is the home of the three programs that fill it: an iPhone app, a skill for Claude Code, and an integration for Home Assistant.
+A house catalog keeps what is known about a house: its rooms, breakers, outlets, appliances and how they connect, with a measured 3D model. This is the home of what fills it: an iPhone app, a skill for Claude Code with a library for its slowest step, and an integration for Home Assistant.
 
 | Folder | What it is | You need |
 |---|---|---|
 | [`app/`](app/README.md) | **Room Capture**, the iPhone app that records a walk: photos, depth, video, the path of the camera and what you say | An iPhone Pro with LiDAR, iOS 26 or later |
 | [`skill/`](skill/SKILL.md) | **house-capture**, the skill for Claude Code that reads the walks and builds and checks the model, with its scripts and an example house | Claude Code, Python 3.11 to 3.15 |
+| [`core/`](core/README.md) | **The library** in Rust, with a Python module, that turns the depth of a walk into one point cloud. The skill works without it, more slowly | Nothing, or a Rust compiler to build it |
 | [`custom_components/house_catalog/`](custom_components/house_catalog/README.md) | **House Catalog for Home Assistant**, which shows your lights, locks and leak sensors in the catalog and, if you allow it, turns lights on and off | Home Assistant 2026.11 or later |
 
 The catalog server itself is not in this repository. The app and the integration need an account on one. The skill's scripts also work without it, on walks and readings in a folder.

@@ -1,6 +1,6 @@
 target-version = "py314"
 # These settings are for the integration.
-extend-exclude = ["app", "skill", "crates", "python"]
+extend-exclude = ["app", "skill", "core"]
 
 [lint]
 select = ["E", "F", "W", "I", "UP", "B", "ASYNC", "SIM", "RUF", "D", "S", "PL"]
