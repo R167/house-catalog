@@ -358,8 +358,8 @@ def align(opt):
     if opt.drift:
         maps=drift.looks(session,of['world'],pl)
         if len(maps)<3: stop('the capture has too little sure depth to follow a drift through it')
-        moves,T,before,after,strong=drift.find(maps,*surfaces(model)); print(f'\ndrift, from {len(maps)} depth maps: {100*np.nanmean(before):.0f}% of the walls that they show lie on {model}, and {100*np.nanmean(after):.0f}% with the moves'); drift.say(moves,T,before,after,strong)
-        if not np.nanmean(after)>np.nanmean(before)+.03: print('NO DRIFT TO SPEAK OF: one place holds for the whole walk, and is written')
+        moves,T,before,after,strong=drift.find(maps,*surfaces(model)); print(f'\ndrift, from {len(maps)} depth maps: {100*np.nanmean(before):.0f}% of the walls that they show lie on {model}, and {100*np.nanmean(after):.0f}% with the moves'); drift.say(moves,T,before,after,strong,[(x.id,x.t) for x in session.stills.values() if x.world==of['world']])
+        if not np.nanmean(after)>np.nanmean(before)+.03: print('NO DRIFT TO SPEAK OF, as far as what was seen can tell (nothing can where a line says not held): one place is written for the whole walk')
         else:
             H,HN,C,src=straight(moves); worst=np.linalg.norm(moves[:,1:4],axis=1).max(); slid=[f'the phone drifted by up to {worst:.1f} ft, which frame_moves puts right: {100*np.nanmean(before):.0f}% of the walls seen lay on the model without, {100*np.nanmean(after):.0f}% do with it']
             print("The walk is put right by these moves, without the phone's own mesh, which cannot be. Every command that takes this file as --place uses them.\nWHERE THE MODEL IS WRONG THE WALK IS NOW WRONG WITH IT: it was laid on the model. What it shows beside the model still counts, and photos of the place decide.")

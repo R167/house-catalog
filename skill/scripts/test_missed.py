@@ -380,18 +380,20 @@ def test_a_walk_that_slid_is_laid_on_the_model(files, align, monkeypatch):
     files["house.glb"], w = model(), cloud(*room())
     P, N = begun(w.P, w.N)
     bent, moves = [], np.array([[0, 0, 0, 0, 0], [9, 1.5, 0, 0, 0]], float)
-    session = SimpleNamespace(floors=lambda world: [], bend=bent.append)
+    session = SimpleNamespace(floors=lambda world: [], bend=bent.append, stills={i: SimpleNamespace(id=i, t=t, world=w) for i, t, w in (('0001', 2., 'w-a'), ('0002', 5., 'w-b'))})
     there = SimpleNamespace(world="w-a", turn=TURN, move=MOVE, drift=None, held="xyz")
     monkeypatch.setattr("place.load", lambda f: there)
     monkeypatch.setattr(drift, "say_heights", lambda *_: None)
     monkeypatch.setattr(drift, "looks", lambda *_: [0] * 3)
-    monkeypatch.setattr(drift, "say", lambda *_: None)
+    shown = []
+    monkeypatch.setattr(drift, "say", lambda *a: shown.append(a[5]))
     metres = lambda v: np.c_[v[:, 0], v[:, 2], -v[:, 1]]                    # as the phone counts
     monkeypatch.setattr(fusion, "kept", lambda s, world, colours: dict(p=metres(P) / missed.F, n=metres(N), **({"c": np.zeros(P.shape, "u1")} if colours else {})))
     for after, slid in ((.41, False), (.9, True)):
         monkeypatch.setattr(drift, "find", lambda *_: (moves, None, np.array([.4]), np.array([after]), None))
         said, z = align(w, "house.glb", "walk.zip", place="walk.npz", drift=True, of=dict(capture="made-up", world="w-a", session=session))
         assert ("NO DRIFT TO SPEAK OF" in said) != slid and ("drift" in z) == slid and bool(bent) == slid
+    assert shown == [[("0001", 2.)]] * 2                                    # the photos of that world
     assert "drifted by up to 1.5 ft" in said and abs(z["P"] - w.P).max() < .01
 
 

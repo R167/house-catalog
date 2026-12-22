@@ -210,14 +210,17 @@ $PY -I $M align placed.npz SECOND.zip cloud2.ply walk2.npz --floor 0 --at X0 X1 
 ```
 
 `--drift` moves each few seconds of the walk onto the model by themselves and keeps the moves in `walk.npz`.
-`point`, `box`, `quad`, `sees` and `walls` then use them, with `--place walk.npz`. Two things to know:
+`point`, `box`, `quad`, `sees` and `walls` then use them, with `--place walk.npz`. Three things to know:
 
 - **Where the model is wrong, the walk is now wrong with it.** A wall that the model has a foot too far back
   pulls the walk back by a foot. Correct the model from photos first, or lay the walk on another one
   that did not slide, and look at each large move in a photo.
 - A line says `not held: x`, or `not held: along 30 degrees` beside a wall that runs askew, where nothing in view
   stops the walk from sliding that way, as beside one long wall: it holds the walk across itself, never along. The
-  move that way is then only blended from the seconds around it. Do not take a place from such seconds.
+  move that way is a guess: from the seconds around it, or from small slopes of the wall, which can pull the walk
+  half a foot along, and more. Do not take a place from such seconds before a photo agrees.
+- Each move of over 0.3 ft has `LOOK AT photo 0017` beside it, held or not. Look at that photo with `over`, once with
+  `--place walk.npz` and once with the place as it was, and see which fits a corner, a door edge or a post.
 
 It can take two minutes: run it in the background.
 

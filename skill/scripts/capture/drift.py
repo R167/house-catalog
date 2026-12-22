@@ -5,10 +5,10 @@ whole walk is then right for no part of it. Here each few seconds of the recordi
 comes to lie on known surfaces: the model of the house, or a walk that is placed. Neighbouring seconds may differ only a little, so
 seconds that see nothing known go with those beside them.
 
-A long wall says how far away it is, and nothing about where along it one stands. Drawn a few degrees askew here and there, or with a tank's
-door before it, it would seem to: hundreds of maps make much of such a small slant, and pull the walk along by half a foot. So surfaces that
-face nearly the same way count as one way, and a way holds a map only where enough of what the map saw faces it. For walls
-that is enough of what stands upright: seen over a wide floor, a small post holds the walk well."""
+A long wall says how far away it is, and nothing about where along it one stands. Where it is uneven, or drawn a few degrees askew here and
+there, or has a tank's door before it, it seems to: hundreds of maps make much of such small slopes, and may pull the walk along by half a
+foot. A wall that truly bends does the same and is right, and from here the two look alike. So the walk goes where the slopes ask it to, but
+such a move is said to be not held: held is what enough upright surfaces hold that face at least 30 degrees off the wall that a map sees most of."""
 import numpy as np
 
 import fusion
@@ -18,7 +18,9 @@ SLIDES = .25, .25, .08, np.radians(.7)      # what x, y, z (feet) and the turn u
 MAPS, POINTS = 1.5, 400                     # maps a second, and points of each, that are laid on what is known
 STARTS, GAIN = (.7, 1.5, 3.), .04           # feet: how far to look for what is known, and how much more has to lie on it before looking farther counts
 REACH = 2., 1.5, 1., .7, .5, .4, .3, .3, .3, .3
-ALIKE, LEAST = np.radians(15), .03          # ways that differ by less are one, and the share of a map's upright points that has to face a way before it holds the map; for floors and ceilings, of all its points
+ALIKE = np.radians(15)                      # surfaces that differ by less look one way
+LEAST, ASKEW = .05, .5                      # a map is held in a direction of the plan if this share of its upright points look along it, to within 60 degrees: this is the cosine
+LARGE = .3                                  # feet: a move to be looked at in a photo
 THIN = 100                                  # points of each map are enough to find how far to look
 WORTH, OFF = 25, .12                        # a map counts for as many free readings, each good to as many feet
 MOST = 4800                                 # moves at most: four hours. A walk may come from anybody, and its seconds say anything
@@ -69,6 +71,10 @@ def find(maps, V, N):
     if not len(V):
         raise SystemExit("nothing that is known has a surface: no drift can be followed on it")
     T = np.array([m[0] for m in maps])
+    if not all(np.isfinite(v).all() for m in maps for v in m[1:]):
+        raise SystemExit("the depth maps hold points that are no numbers: no drift can be followed through that")
+    if not np.ptp(T):
+        raise SystemExit("all depth maps are of one second: there is no walk to follow a drift through")
     if not (np.isfinite(T).all() and np.ptp(T) <= (MOST - 1) * EVERY):
         raise SystemExit(f"the seconds of the depth maps are no numbers, or lie more than {(MOST - 1) * EVERY / 3600:.0f} hours apart: no drift can be followed through that")
 
@@ -84,7 +90,7 @@ def find(maps, V, N):
     b = (T - at[i]) / (at[i + 1] - at[i])
     tree, x = cKDTree(np.c_[V, N * 1.5]), np.zeros((n, 4))
     ways, way = main_ways(N)
-    faces = ways[way] * np.where(np.einsum("ij,ij->i", ways[way], N) < 0, -1, 1)[:, None]
+    plan = ways[:, :2] / np.maximum(np.linalg.norm(ways[:, :2], axis=1), 1e-9)[:, None]
     slides = np.array(SLIDES) * np.sqrt((at[1] - at[0]) / EVERY)
 
     def moved(x, seen):
@@ -106,20 +112,31 @@ def find(maps, V, N):
     def laid(x, far, seen, reach):
         for r in reach:
             for _ in range(3 if r > .5 else 2):
-                x, held = step(x, r, far, seen)
-        return x, held
+                x = step(x, r, far, seen)
+        return x
 
-    def step(x, r, far, seen):
+    def held_only(v, way, m, stand):
+        """The ways v that the matched points look, without the part along a direction of the plan in which their map is not held. Each map is asked about
+        the way that most of it faces, and about that across it"""
+        level = np.hypot(v[:, 0], v[:, 1]) > ASKEW
+        main = np.bincount(m[level] * len(ways) + way[level], minlength=len(maps) * len(ways)).reshape(len(maps), -1).argmax(1)
+        out = v * [0, 0, 1]
+        for d in (plan[main], plan[main][:, ::-1] * [-1, 1]):
+            part = np.einsum("ij,ij->i", v[:, :2], d[m])
+            holds = np.bincount(m, abs(part) > ASKEW, len(maps)) > LEAST * stand
+            out[:, :2] += (part * holds[m])[:, None] * d[m]
+        return out
+
+    def asks(x, r, seen, held=False):
+        """What the maps ask of the moves: blocks on the diagonal, beside it, and the right side. held: only by what holds"""
         of, eye, _, W, many = seen
-        stand = np.bincount(of, abs(W[:, 2]) < .7, len(maps)) / many
-        D, E, g = np.zeros((n, 4, 4)), np.zeros((n - 1, 4, 4)), np.zeros((n, 4))      # blocks on the diagonal, and beside it
+        D, E, g = np.zeros((n, 4, 4)), np.zeros((n - 1, 4, 4)), np.zeros((n, 4))
         k, j, e, p = near(x, r, seen)
         u, v, m = p[k] - eye[k], N[j], of[k]
-        w = 1 / (1 + (e / max(r / 3, OFF)) ** 2) / many[m]
-        faced = m * len(ways) + way[j]
-        upright = abs(ways[way[j], 2]) < .7
-        w = w * (np.bincount(faced, w)[faced] > np.where(upright, LEAST * stand[m], LEAST)) * WORTH / max(OFF, r / 4) ** 2
-        J = np.c_[faces[j], u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]]
+        if held:
+            v = held_only(v, way[j], m, np.bincount(of, np.hypot(W[:, 0], W[:, 1]) > ASKEW, len(maps)))
+        J = np.c_[v, u[:, 0] * N[j, 1] - u[:, 1] * N[j, 0]]
+        w = 1 / (1 + (e / max(r / 3, OFF)) ** 2) * (WORTH / many[m]) / max(OFF, r / 4) ** 2
         JJ = np.zeros((len(maps), 4, 4))
         np.add.at(JJ, m, J[:, :, None] * J[:, None, :] * w[:, None, None])
         Je = np.stack([np.bincount(m, J[:, c] * w * e, len(maps)) for c in range(4)], 1)
@@ -127,7 +144,10 @@ def find(maps, V, N):
             np.add.at(g, a, Je * wa[:, None])
             np.add.at(D, a, JJ * (wa * wa)[:, None, None])
         np.add.at(E, i, JJ * ((1 - b) * b)[:, None, None])
-        held = D.copy()
+        return D, E, g
+
+    def step(x, r, far, seen):
+        D, E, g = asks(x, r, seen)
         stiff, zero = np.diag(1 / slides ** 2), .1 / np.array([far, far, far, np.radians(5)]) ** 2      # weakly: no move where nothing asks for one
         D[:-1] += stiff; D[1:] += stiff; E -= stiff
         D += np.diag(zero)
@@ -139,7 +159,7 @@ def find(maps, V, N):
                 band[3 + r - c, 4 + c::4] = E[:, r, c]
                 if c >= r:
                     band[7 + r - c, c::4] = D[:, r, c]
-        return x + solveh_banded(band, (g - zero * x).ravel()).reshape(n, 4), held
+        return x + solveh_banded(band, (g - zero * x).ravel()).reshape(n, 4)
 
     def lies(x, seen):
         of, _, _, W, many = seen
@@ -154,12 +174,13 @@ def find(maps, V, N):
         return float(np.nansum(share * saw) / max(saw[~np.isnan(share)].sum(), 1))
     few, best = points(THIN), None
     for far in STARTS:
-        y, _ = laid(x, far, few, [far, *(r for r in REACH if r < far)])
+        y = laid(x, far, few, [far, *(r for r in REACH if r < far)])
         lie = whole(y, few)
         if best is None or lie > best[0] + GAIN:
             best = lie, y, far
     every = points(POINTS)
-    y, held = laid(best[1], best[2], every, REACH[-4:])
+    y = laid(best[1], best[2], every, REACH[-4:])
+    held = asks(y, REACH[-1], every, held=True)[0]
     return np.c_[at, y], T, lies(x, every)[0], lies(y, every)[0], held * slides[:, None] * slides
 
 
@@ -171,16 +192,19 @@ def loose(held):
     return plan + [a for a, i in (("z", 2), ("turn", 3)) if held[i, i] < 1]
 
 
-def say(moves, T, before, after, held):
-    print("  second       x       y       z    turn   walls on it: before  after   (feet, degrees; a move not held by what was seen then goes by its neighbours. Along 30 degrees: from x toward y)")
+def say(moves, T, before, after, held, photos=()):
+    """photos: (number, second). Beside each large move stands the one to look at, held or not: what is known can be wrong too"""
+    print("  second       x       y       z    turn   walls on it: before  after   (feet, degrees; a move not held goes by its neighbours, or by small slopes of a wall, and may be wrong. Along 30 degrees: from x toward y)")
     half, free = (moves[1, 0] - moves[0, 0]) / 2, 0
     for (at, x, y, z, turn), strong in zip(moves, held):
         k = (abs(T - at) <= half) & ~np.isnan(before)
         what = loose(strong)
         free += any(w not in ("z", "turn") for w in what)
-        print(f"{at:8.0f} {x:+7.2f} {y:+7.2f} {z:+7.2f} {np.degrees(turn):+7.2f}" + (f"{100 * before[k].mean():18.0f}% {100 * after[k].mean():5.0f}%" if k.any() else f"{'no wall seen':>25}") + (f"   not held: {', '.join(what)}" if what else ""))
+        print(f"{at:8.0f} {x:+7.2f} {y:+7.2f} {z:+7.2f} {np.degrees(turn):+7.2f}" + (f"{100 * before[k].mean():18.0f}% {100 * after[k].mean():5.0f}%" if k.any() else f"{'no wall seen':>25}") + (f"   not held: {', '.join(what)}" if what else "") + (f"   LOOK AT photo {min(photos, key=lambda p: abs(p[1] - at))[0]}" if photos and np.linalg.norm([x, y, z]) > LARGE else ""))
+    if photos and (np.linalg.norm(moves[:, 1:4], axis=1) > LARGE).any():
+        print(f"Moves of over {LARGE} ft have the nearest photo beside them. Lay the model over it, with this walk.npz and with the place as it was, and keep what fits a corner or a door better: roomcapture.py over")
     if free:
-        print(f"{free} of {len(moves)} moves were not held in every direction of the plan, as beside one long wall: along that they are a guess from the moves around them. Check such a stretch with a photo that shows a corner or a door")
+        print(f"{free} of {len(moves)} moves were not held in every direction of the plan, as beside one long wall: along that they are a guess, from the moves around them or from small slopes of the wall, and may be off by half a foot and more. Check such a stretch with a photo that shows a corner or a door")
 
 
 # ---- one height, or two: a jump of the phone, or a step or ramp of the floor

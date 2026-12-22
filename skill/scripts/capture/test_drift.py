@@ -73,11 +73,11 @@ def by_a_wall(askew, stray=0):
 
 
 @pytest.mark.parametrize("askew, stray", [(8, 0), (0, 4)])
-def test_a_long_wall_does_not_move_a_walk_along_itself(askew, stray):
-    """also where something before it is drawn a few degrees askew, or a few points of something else face along it: both seem to say where along it one stands"""
+def test_a_long_wall_does_not_hold_a_walk_along_itself(askew, stray):
+    """also where something before it is drawn a few degrees askew, or a few points of something else face along it: both seem to say where along it one stands. The walk may go by them, and it is said"""
     maps, V, N, along, across = by_a_wall(askew, stray)
     moves, _, _, _, held = drift.find(maps, V, N)
-    assert abs(moves[:, 1:4] @ along).max() < .03 and np.allclose(moves[:, 1:4] @ across, -.3, atol=.07)
+    assert np.allclose(moves[:, 1:4] @ across, -.3, atol=.07)
     assert all("along 30 degrees" in drift.loose(h) for h in held)
 
 
@@ -88,8 +88,48 @@ def test_a_post_over_a_wide_floor_holds_a_walk():
         return [np.concatenate(v) for v in zip(flat(floor, (-6, -6, 0), (6, 6, 0), [0., 0, 1]), flat(face, (0, 0, 0), (0, 1, 4), [1., 0, 0]), flat(face, (-1, 0, 0), (0, 0, 4), [0., -1, 0]))]
     slid, eye = np.array([.3, -.2, 0]), np.array([4., -4, 5])
     maps = [(t, eye, p - slid, n) for t in np.arange(0, 30, .75) for p, n in [seen(384, 8)]]
-    moves = drift.find(maps, *seen(6000, 600))[0]
-    assert np.allclose(moves[:, 1:4], slid, atol=.05)
+    moves, *_, held = drift.find(maps, *seen(6000, 600))
+    assert np.allclose(moves[:, 1:4], slid, atol=.05) and not any({"x", "y"} & {*drift.loose(h)} for h in held)
+
+
+def along_a_wall(segments, seen_as, slid):
+    """60 s along what stands between the points of `segments` on the plan, 22 ft of it at a time, with a floor. What is known has `seen_as` in its place. Gives the maps, which are off by `slid`, and what is known"""
+    def surface(line, n):
+        line = np.array(line, float)
+        d = np.diff(line, axis=0)
+        k = RNG.choice(len(d), n, p=(size := np.hypot(*d.T)) / size.sum())
+        way = np.c_[d[k, 1], -d[k, 0], np.zeros(n)] / size[k, None]
+        return np.c_[line[k] + RNG.uniform(0, 1, (n, 1)) * d[k], RNG.uniform(.5, 7, n)], way
+    floor = np.c_[RNG.uniform(-34, 34, 9000), RNG.uniform(-12, 2, 9000), np.zeros(9000)], np.tile([0., 0, 1], (9000, 1))
+    P, N = (np.concatenate(v) for v in zip(surface(segments, 9000), floor))
+    maps = []
+    for t in np.arange(0, 60, .5):
+        eye = np.array([-20 + 40 * t / 60, -6, 5])
+        k = RNG.choice(np.flatnonzero(np.linalg.norm(P - eye, axis=1) < 11), 300, False)
+        maps.append((t, eye - slid, P[k] - slid, N[k]))
+    return maps, *(np.concatenate(v) for v in zip(surface(seen_as, 9000), floor))
+
+
+def test_an_uneven_wall_does_not_hold_a_walk_along_itself():
+    """its pieces are a foot long and up to 17 degrees off"""
+    x = np.arange(-32, 33)
+    slid = np.array([0, .3, 0])
+    moves, _, before, after, held = drift.find(*along_a_wall([[-32, 0], [32, 0]], np.c_[x, np.random.default_rng(1).uniform(-.15, .15, len(x))], slid))
+    assert np.allclose(moves[:, 2], .3, atol=.1) and np.nanmean(after) > np.nanmean(before) and all("x" in drift.loose(h) for h in held)
+
+
+def test_a_shallow_corner_holds_a_walk_along_the_wall():
+    slid, wall = np.array([.6, .3, 0]), [[-32, 0], [22, 0], [22, -1]]
+    moves, _, _, _, held = drift.find(*along_a_wall(wall, wall, slid))
+    assert np.allclose(moves[-3:, 1:4], slid, atol=.1) and "x" not in drift.loose(held[-1]) and "x" in drift.loose(held[0])
+
+
+def test_how_strongly_a_move_is_held():
+    """by one map each: 25 readings, good to .12 ft, half on a floor and half on a wall, against what a move changes by: .08 ft up and .25 ft along the plan"""
+    wall, floor = np.c_[np.zeros(200), RNG.uniform(-3, 3, (200, 2))], np.c_[RNG.uniform(-3, 3, (200, 2)), np.full(200, -4.)]
+    P, N = np.concatenate([wall, floor]), np.repeat([[1., 0, 0], [0, 0, 1]], 200, 0)
+    held = drift.find([(t, np.array([3., 0, 0]), P, N) for t in (0., 3, 6)], P, N)[4]
+    assert np.allclose([np.diag(h)[:3] for h in held], [12.5 / .0144 * .25 ** 2, 0, 12.5 / .0144 * .08 ** 2], rtol=.01)
 
 
 def test_ways_that_are_nearly_the_same_are_one():
@@ -117,6 +157,15 @@ def test_what_held_a_move():
     wall = lambda degrees: np.outer(w := [np.cos(np.radians(degrees)), np.sin(np.radians(degrees)), 0, 0], w) * 9 + np.diag([0, 0, 9, 9])
     assert [drift.loose(wall(d)) for d in (0, 90, 120)] == [["y"], ["x"], ["along 30 degrees"]]
     assert drift.loose(wall(0) + wall(45)) == [] and drift.loose(np.diag([.5, .5, 9, .1])) == ["x", "y", "turn"]
+
+
+def test_maps_that_cannot_be_are_refused():
+    (t, eye, p, n), *more = slid()[:3]
+    for bad in ((eye * np.nan, p, n), (eye, np.full_like(p, np.inf), n), (eye, p, n * np.nan)):
+        with pytest.raises(SystemExit, match="are no numbers"):
+            drift.find([(t, *bad), *more], *room(400))
+    with pytest.raises(SystemExit, match="of one second"):
+        drift.find([(t, eye, p, n)] * 3, *room(400))
 
 
 @pytest.mark.parametrize("far", [1e6, np.nan, np.inf])
@@ -184,6 +233,13 @@ def test_a_line_for_each_move(capsys):
     drift.say(moves, np.array([0., 1, 3]), np.array([.2, .4, np.nan]), np.array([.8, 1, np.nan]), np.array([np.diag([9, 9, 9, 9]), np.diag([9, .9, .5, .1])]))
     _, first, second, more = capsys.readouterr().out.splitlines()
     assert first.split() == ["0", "+0.50", "-0.25", "+0.00", "+2.00", "30%", "90%"] and second.split()[:5] == ["3", "+1.00", "+0.00", "+0.10", "+0.00"] and second.endswith("no wall seen   not held: y, z, turn") and more.startswith("1 of 2 moves")
+
+
+def test_a_large_move_names_the_photo_to_look_at(capsys):
+    moves = np.array([[0, .1, .1, 0, 0], [3, .2, .2, .2, 0], [6, 0, .4, 0, 0]])
+    drift.say(moves, np.array([0., 3, 6]), np.ones(3), np.ones(3), np.array([np.eye(4) * 9] * 3), [("0007", 1.), ("0008", 5.5)])
+    _, *rows, more = capsys.readouterr().out.splitlines()
+    assert ["LOOK" in r and r[-4:] for r in rows] == [False, "0007", "0008"] and "over 0.3 ft" in more
 
 
 def test_maps_in_the_feet_of_the_house():
