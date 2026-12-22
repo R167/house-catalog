@@ -131,6 +131,9 @@ and what was not seen. Put a picture next to it.
 Wall faces and openings come out at 1 to 2 cm, windows at 3 to 5 cm, angles at
 1 to 1.5 degrees.
 
+With `--place`, `walls` uses the axes of the house, and a building that stands askew on them comes out as walls `s1`, `s2`. The two points of such a
+line are what `point --on` takes. Directions less than 9 degrees apart are taken as one, so a wall only a few degrees off comes out in short pieces.
+
 A face that `walls` marks with `STANDS CLOSE BEFORE` is an open door or a cupboard, not the wall.
 One marked `NOT ONE FLAT SURFACE` is a straight line laid on a tank, a pipe, or things side by side: take its place from `box`, not from that line.
 `UNSURE ALONG x` means that one wall holds the walk that way, or that its walls disagree: all x can

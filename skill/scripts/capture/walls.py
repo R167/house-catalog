@@ -13,7 +13,8 @@ The frame is the capture's own: feet, turned so that the walls lie along x and y
 --house, the place of the capture in that level of the house is looked for: then everything is in the house's frame, and the faces have the names that
 house.toml gives them. --room says in which room most of the photos were taken; without it one room alone can fit in several places. --turn takes one of
 the four ways to lay it, where the best one is wrong. --place takes a place that is known, and looks for none: the walk.npz of missed.py align, or the
-capture's record from catalog_get as JSON. Where it finds the place itself, it prints the numbers for the record. z is over the floor. Without --house the rows are comments, as the fit knows only those names. Needs numpy, pillow and
+capture's record from catalog_get as JSON. Walls that run along neither axis have their own list, slanted in walls.json: each as a line on the plan, from its
+left end as the walk saw it, and the openings in it count from there. Where it finds the place itself, it prints the numbers for the record. z is over the floor. Without --house the rows are comments, as the fit knows only those names. Needs numpy, pillow and
 ffmpeg; --house needs shapely. Takes about 35 s for each minute of the walk."""
 import argparse
 import json
@@ -38,8 +39,8 @@ DIRECTIONS = {"+x": (0, 1), "-x": (0, -1), "+y": (1, 1), "-y": (1, -1)}  # which
 CELL = .05  # m, along a wall and up it
 
 
-def heading(p, n):
-    """how far the walls are turned from the axes, in radians: the turn at which upright surfaces, seen from above, lie in the fewest and fullest lines"""
+def heading(p, n, about=None):
+    """how far the walls are turned from the axes, in radians: the turn at which upright surfaces, seen from above, lie in the fewest and fullest lines. about: only near this turn"""
     side = abs(n[:, 1]) < .2
     p, n = p[side], n[side]
     some = lot(p) < 200_000 / max(1, len(p))
@@ -54,7 +55,7 @@ def heading(p, n):
                 line = np.floor(w[facing * sign > .95] / .01).astype(int)
                 total += (np.bincount(line - line.min()).astype(float) ** 2).sum() if len(line) > 9 else 0
         return total
-    turn = max(np.radians(np.arange(0, 90, 1.)), key=full)
+    turn = max(np.radians(np.arange(0, 90, 1.)) if about is None else about + np.radians(np.arange(-6, 7)), key=full)
     for step in (.25, .05):
         turn = max(turn + np.radians(np.arange(-5, 6) * step), key=full)
     a, b, c = (full(turn + np.radians(d)) for d in (-.05, 0, .05))
@@ -98,6 +99,9 @@ class Frame:
 
     def ways(self, n):
         return np.asarray(n) @ self.R.T
+
+    def back(self, q):
+        return (np.asarray(q) + self.low + [0, 0, self.floor]) @ self.R
 
 
 def levels(p, n, up):
@@ -150,6 +154,35 @@ def faces(p, n, high):
     return merge(out)
 
 
+def askew(p, n, frame, high):
+    """Walls that run neither along x nor along y: for each other direction that enough of the cloud looks, its frame, its share of the cloud and its faces. And which points are left for x and y."""
+    side = np.flatnonzero(abs(n[:, 1]) < .3)
+    way = np.arctan2(-n[side, 2], n[side, 0])
+    turn = np.arctan2(-frame.R[0, 2], frame.R[0, 0])
+    off = lambda t: abs((way - t + np.pi / 4) % (np.pi / 2) - np.pi / 4)     # a wall and those square to it are one direction
+    turns, out, left = [turn], [], off(turn) > np.radians(9)
+    while left.sum() > max(5000, .04 * len(side)) and len(turns) < 5:
+        h = np.bincount((way[left] % (np.pi / 2) / np.radians(1)).astype(int) % 90, minlength=90)
+        near = np.radians(np.argmax(h + np.roll(h, 1) + np.roll(h, -1)) + .5)
+        here = side[left & (off(near) < np.radians(6))]
+        t = heading(p[here], n[here], near) if len(here) > 3000 else near
+        left &= (off(t) > np.radians(9)) & (off(near) > np.radians(6))
+        if min(abs((t - u + np.pi / 4) % (np.pi / 2) - np.pi / 4) for u in turns) > np.radians(9):       # less apart it is the noise of the same walls
+            turns.append(t)
+    if len(turns) == 1:
+        return [], np.ones(len(p), bool)
+    whose = np.argmin([off(t) for t in turns], 0)
+    main = np.ones(len(p), bool)
+    for i, t in enumerate(turns[1:], 1):
+        f = Frame(t, frame.floor)
+        mine = side[whose == i]
+        found = [g for g in faces(f.points(p[mine]), f.ways(n[mine]), high) if "not_flat" not in g and g["area"] > 1 and abs(g["lean"]) < 3]
+        if found:
+            main[mine] = False
+            out.append((f, side, found))
+    return out, main
+
+
 def merge(found):
     """a second layer of the same wall, a few cm off and no taller, is molding or drift: the larger one stays"""
     out = []
@@ -163,32 +196,33 @@ def merge(found):
 
 
 # ---- openings: where the camera looked through a wall
-def look_through(s, world, frame, found, most=700):
-    """for each face a map of its cells, how often a depth map saw something behind it, and how often it gave no depth though it looked there"""
+def look_through(s, world, framed, most=700):
+    """framed: frames, each with its faces. For each face a map of its cells, how often a depth map saw something behind it, and how often it gave no depth though it looked there"""
     maps = list(fusion.stream_maps(s, world, rate=5)) if "depth.bin" in s.names else list(fusion.still_maps(s, world))
-    for f in found:
+    for f in (f for _, found in framed for f in found):
         f["through"], f["blind"], f["seen"] = (np.zeros(f["grid"].shape, int) for _ in range(3))
     for m in maps[::max(1, len(maps) // most)]:
         K, (h, w) = m.cam.K, m.mm.shape
         xs, ys = np.meshgrid(np.arange(2, w - 2, 2), np.arange(2, h - 2, 2))
         ray = np.stack([(xs - K[0, 2]) / K[0, 0], -(ys - K[1, 2]) / K[1, 1], -np.ones_like(xs, float)], -1).reshape(-1, 3)
         depth = m.mm[ys, xs].ravel() / 1000
-        eye, ray = frame.points(m.T[:3, 3][None])[0], frame.ways(ray @ m.T[:3, :3].T)
-        for f in found:
-            k, front = f["axis"], (eye[f["axis"]] - f["at"]) * f["sign"]
-            if front < .25:
-                continue
-            with np.errstate(divide="ignore", invalid="ignore"):
-                t = (f["at"] - eye[k]) / ray[:, k]
-                hit = (t > .2) & (t < 4) & (abs(ray[:, k]) > .45 * np.linalg.norm(ray, axis=1))
-                i = np.floor((eye[1 - k] + t * ray[:, 1 - k] - f["low"]) / CELL)
-                j = np.floor((eye[2] + t * ray[:, 2]) / CELL)
-                hit &= (i >= 0) & (j >= 0) & (i < f["grid"].shape[0]) & (j < f["grid"].shape[1])
-            i, j, z, t = i[hit].astype(int), j[hit].astype(int), depth[hit], t[hit]
-            behind = z > t + .12 + .03 * t
-            np.add.at(f["through"], (i[behind], j[behind]), 1)
-            np.add.at(f["blind"], (i[z == 0], j[z == 0]), 1)
-            np.add.at(f["seen"], (i, j), 1)
+        for frame, found in framed:
+            eye, way = frame.points(m.T[:3, 3][None])[0], frame.ways(ray @ m.T[:3, :3].T)
+            for f in found:
+                k, front = f["axis"], (eye[f["axis"]] - f["at"]) * f["sign"]
+                if front < .25:
+                    continue
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    t = (f["at"] - eye[k]) / way[:, k]
+                    hit = (t > .2) & (t < 4) & (abs(way[:, k]) > .45 * np.linalg.norm(way, axis=1))
+                    i = np.floor((eye[1 - k] + t * way[:, 1 - k] - f["low"]) / CELL)
+                    j = np.floor((eye[2] + t * way[:, 2]) / CELL)
+                    hit &= (i >= 0) & (j >= 0) & (i < f["grid"].shape[0]) & (j < f["grid"].shape[1])
+                i, j, z, t = i[hit].astype(int), j[hit].astype(int), depth[hit], t[hit]
+                behind = z > t + .12 + .03 * t
+                np.add.at(f["through"], (i[behind], j[behind]), 1)
+                np.add.at(f["blind"], (i[z == 0], j[z == 0]), 1)
+                np.add.at(f["seen"], (i, j), 1)
 
 
 def to_wall(full, a, b, most):
@@ -363,6 +397,28 @@ def report(found, p, n, ceilings):
     return rows, holes
 
 
+def slants(own, frame, rows, holes, count):
+    """What report found in a frame of walls that run askew, as lines in the frame of the others. A line begins at the left, seen from the side that was seen, and openings count from there."""
+    out = []
+    for r in sorted(rows, key=lambda r: -r["square_feet"]):
+        x, sign = r["name"][0] == "x", 1 if r["looks"][0] == "+" else -1
+        ends = np.array([(r["at"], v, 0) if x else (v, r["at"], 0) for v in r["along"]]) / FT
+        way = frame.ways(own.back(ends[:1] + np.eye(3)[0 if x else 1] * sign) - own.back(ends[:1]))[0]
+        ends = frame.points(own.back(ends))[:, :2] * FT
+        turned = (sign == 1) != x                                           # is its left end the one with the larger number?
+        a, b = r["along"]
+        name = f"s{count + len(out) + 1}"
+        mine = [{**o, "face": name, "along": [round(b - v, 3) for v in o["along"][::-1]] if turned else [round(v - a, 3) for v in o["along"]], "jambs_seen": o["jambs_seen"][::-1] if turned else o["jambs_seen"]} for o in holes if o["face"] == r["name"]]
+        out.append(dict(name=name, line=ends[::-1 if turned else 1].round(3).tolist(), looks_deg=round(float(np.degrees(np.arctan2(way[1], way[0]))) % 360, 1), length=round(b - a, 3), openings=mine, was=r["name"],
+                        **{k: r[k] for k in ("z", "ceiling", "square_feet", "lean_deg", "rough_in", "second_layer_in", "before") if k in r}))
+    for r in out:
+        if "before" in r:
+            r["before"] = next(o["name"] for o in out if o["was"] == r["before"])
+    for r in out:
+        del r["was"]
+    return out
+
+
 def pairs(rows, names):
     """two faces that look at each other with nothing nearer between them, and the two sides of a wall. Between two walls of the house only a third one counts, as all else is furniture."""
     out, rows = [], [r for r in rows if "before" not in r and "not_flat" not in r]
@@ -395,7 +451,7 @@ def rows_of(rows, names, scale, capture):
     return "\n\n".join(out) + "\n"
 
 
-def picture(rows, holes, p, path, scale=36):
+def picture(rows, slanted, holes, p, path, scale=36):
     q = p[(p[:, 2] > 1.2) & (p[:, 2] < 1.9)][:, :2] * FT
     low, high = (q.min(0) - 2, q.max(0) + 2) if len(q) else (np.zeros(2), np.ones(2))
     scale = checked.pixels(*(high - low), scale)
@@ -415,6 +471,13 @@ def picture(rows, holes, p, path, scale=36):
                 d.line([at(*((r["at"], v) if x else (v, r["at"]))) for v in o["along"]], fill=(230, 120, 0) if "window" in o["kind"] else (200, 0, 0), width=7)
                 m = sum(o["along"]) / 2
                 d.text(at(*((r["at"] + s, m) if x else (m, r["at"] + s))), f"{o['width']:.2f} wide", fill=(170, 0, 0))
+    for r in slanted:
+        (x0, y0), (x1, y1) = r["line"]
+        on = lambda v: at(x0 + (x1 - x0) * v / r["length"], y0 + (y1 - y0) * v / r["length"])
+        d.line([on(0), on(r["length"])], fill=(30, 80, 200), width=3)
+        d.text(on(r["length"] / 2), f"{r['name']} {r['length']:.2f} long", fill=(0, 0, 120))
+        for o in (o for o in holes if o["face"] == r["name"]):
+            d.line([on(v) for v in o["along"]], fill=(230, 120, 0) if "window" in o["kind"] else (200, 0, 0), width=7)
     im.save(path)
 
 
@@ -482,7 +545,8 @@ def run(s, a):
     q = frame.points(p)
     ceilings = [c for c in levels(q, w, -1) if c[0] > 1.8]
     high = max((c[0] for c in ceilings), default=2.6)
-    found = faces(q, w, high)
+    others, main = askew(p, n, frame, high)
+    found = faces(q[main], w[main], high)
     if a.house:
         level, edges, plan = sides(a.house, a.level, a.room)
     if a.house and not known:
@@ -491,11 +555,18 @@ def run(s, a):
         frame = Frame(turn - quarters * np.pi / 2, frame.floor)
         frame.low = np.array([-move[0] / FT, -move[1] / FT, 0])
         q, w = frame.points(p), frame.ways(n)
-        ceilings, found = [c for c in levels(q, w, -1) if c[0] > 1.8], faces(q, w, high)
+        ceilings, found = [c for c in levels(q, w, -1) if c[0] > 1.8], faces(q[main], w[main], high)
         known = places.Place(quarters * np.pi / 2 - turn, [*move, sides_floor(a.house, level) - frame.floor * FT], world=world)
-    look_through(s, world, frame, found)
+    look_through(s, world, [(frame, found), *((f, g) for f, _, g in others)])
     before(found, high)
     rows, holes = report(found, q, w, ceilings)
+    slanted, there = [], []
+    for f, side, g in others:
+        before(g, high)
+        q2 = f.points(p[side])
+        for r in slants(f, frame, *report(g, q2, f.ways(n[side]), [(z, area, f.points(frame.back(c))) for z, area, c in ceilings]), len(slanted)):
+            slanted.append(r)
+            there += r.pop("openings")
     what = lambda many: [dict(z=ft(z), square_feet=round(area * FT ** 2, 1), x=[ft(v) for v in np.percentile(c[:, 0], [1, 99])], y=[ft(v) for v in np.percentile(c[:, 1], [1, 99])]) for z, area, c in many]
     names = {}
     sure = {f["name"]: trust(f, high) for f in found}
@@ -504,13 +575,16 @@ def run(s, a):
         if f and isinstance(f[1].spec, str) and f[1].spec not in names.values():
             names[r["name"]] = r["face"] = f[1].spec
             r["off_in"] = round((r["at"] - f[1].value) * 12, 1)
-    doc = dict(capture=s.info["id"], world=world, units="feet", faces=rows, openings=holes, floors=[f for f in what(levels(q, w, 1)) if f["z"] < 1.5 or f["square_feet"] > 15], ceilings=what(ceilings), problems=s.problems)
+    doc = dict(capture=s.info["id"], world=world, units="feet", faces=rows, slanted=slanted, openings=holes + there, floors=[f for f in what(levels(q, w, 1)) if f["z"] < 1.5 or f["square_feet"] > 15], ceilings=what(ceilings), problems=s.problems)
     (a.out / "walls.json").write_text(json.dumps(doc, indent=1))
     (a.out / "distances.toml").write_text(rows_of(rows, names, a.scale, s.info["id"]))
-    picture(rows, holes, q, a.out / "walls.png")
+    picture(rows, slanted, holes + there, q, a.out / "walls.png")
     for r in rows:
         print(f"{r['name']:4} {r.get('face', '') + format(r['off_in'], '+.1f') + ' in' if 'face' in r else '':18} looks {r['looks']}  at {r['at']:7.2f}  from {r['along'][0]:6.2f} to {r['along'][1]:6.2f}  up to {r['z'][1]:5.2f}  {r['square_feet']:6.1f} sq ft  flat to {r['rough_in']:.2f} in" + f"  leans {r['lean_deg']:+.1f} deg" * (abs(r["lean_deg"]) > .5) + (f"  second layer {r['second_layer_in']:+.1f} in" if "second_layer_in" in r else "") + (f"  STANDS CLOSE BEFORE {r['before']} AND ENDS LOWER: an open door or a cupboard, not the wall" if "before" in r else "") + "  NOT ONE FLAT SURFACE: a tank, a pipe, or things side by side. The line only touches them" * ("not_flat" in r))
-    for o in holes:
+    for r in slanted:
+        (x0, y0), (x1, y1) = r["line"]
+        print(f"{r['name']:4} askew: from {x0:.2f},{y0:.2f} to {x1:.2f},{y1:.2f}  looks {r['looks_deg']:.0f} degrees from +x, {r['length']:.2f} long  z {r['z'][0]:.2f} to {r['z'][1]:.2f}  {r['square_feet']:6.1f} sq ft  flat to {r['rough_in']:.2f} in" + (f"  STANDS CLOSE BEFORE {r['before']} AND ENDS LOWER: an open door or a cupboard, not the wall" if "before" in r else ""))
+    for o in holes + there:
         print(f"{o['kind']} in {o['face']}: from {o['along'][0]:.2f} to {o['along'][1]:.2f}, {o['width']:.2f} wide, sill {o['sill']:.2f}, head {'not seen' if o['head'] is None else format(o['head'], '.2f')}" + "  (a jamb was not seen: up to 2 in too wide)" * (not all(o["jambs_seen"])) + "  (not wall on all sides: look)" * (not o["bounded"]))
     for name, many in (("floor", doc["floors"]), ("ceiling", doc["ceilings"])):
         for c in many:
