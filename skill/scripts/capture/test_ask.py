@@ -3,6 +3,7 @@
 The camera is that of test_measure.py: the middle of the picture, pixel 199.5 149.5, shows a wall 3 m ahead, which in the house is x 10, y 29.84, z 5."""
 import json
 
+import numpy as np
 import pytest
 
 import ask
@@ -39,6 +40,20 @@ point 0002 199.5 149.5 239.5 149.5 --on y=29.84"""
     for one, why in zip(said[1:7], ("no photo '0009'", "Y2", "begins with one of", "to ask itself", "No closing quotation", "asks nothing")):
         assert "IS NOT ANSWERED" in one and why in one
     assert said[7].startswith("line 10: point 0002") and "10.00    29.84     5.00" in said[7]
+
+
+def test_what_fails_while_it_is_answered(walk, tmp_path, capsys):
+    """a folder that is not there, and a box that holds no depth"""
+    assert ask.ask(walk, f"crop {tmp_path}/none/a.jpg 0001 10 10 90 90\nbox 0001 10 10 12 12\npoint 0001 199.5 149.5", HOME) == [1, 2]
+    crop, box, point = capsys.readouterr().out.split("\n== ")[1:]
+    assert "LINE 1 IS NOT ANSWERED" in crop and "LINE 2 IS NOT ANSWERED: only 0 usable depth points" in box and '"position"' in point
+
+
+def test_the_path_is_in_the_feet_of_the_house(capsys):
+    """the camera of the walk stands where the phone began, and looks up the plan: 90 degrees"""
+    s = made.capture(made.still(), **made.frames((1., np.eye(4), None)))
+    assert not ask.ask(s, "path 1", HOME)
+    assert capsys.readouterr().out.splitlines()[-1].split()[:5] == ["1.0", "10.00", "20.00", "5.00", "90"]
 
 
 def test_a_point_says_where_it_is_and_what_of_the_model_is_there(walk, capsys, monkeypatch):
