@@ -14,7 +14,9 @@ The frame is the capture's own: feet, turned so that the walls lie along x and y
 house.toml gives them. --room says in which room most of the photos were taken; without it one room alone can fit in several places. --turn takes one of
 the four ways to lay it, where the best one is wrong. --place takes a place that is known, and looks for none: the walk.npz of missed.py align, or the
 capture's record from catalog_get as JSON. Walls that run along neither axis have their own list, slanted in walls.json: each as a line on the plan, from its
-left end as the walk saw it, and the openings in it count from there. Where it finds the place itself, it prints the numbers for the record. z is over the floor. Without --house the rows are comments, as the fit knows only those names. Needs numpy, pillow and
+left end as the walk saw it, and the openings in it count from there. A floor that is not level says so, and has "slope" in walls.json: how far it falls over
+what length, its lower and higher end, and its height about every 3 ft, as x, y, z; its own z is the one in its middle. Where it finds the place itself, it prints the numbers for the record. z is over the floor, the lowest one; sill and head of
+an opening are over the floor before it where that one is not level. Without --house the rows are comments, as the fit knows only those names. Needs numpy, pillow and
 ffmpeg; --house needs shapely. Takes about 4 s for each minute of the walk, without the compiled module 20."""
 import argparse
 import json
@@ -33,6 +35,7 @@ import checked
 import fusion
 import place as places
 import roomcapture
+import slope
 
 FT = 1 / .3048
 DIRECTIONS = {"+x": (0, 1), "-x": (0, -1), "+y": (1, 1), "-y": (1, -1)}  # which way a face looks: axis, sign
@@ -556,9 +559,68 @@ def laid(turn, floor, quarters, move, height, world):
     return frame, places.Place(quarters * np.pi / 2 - turn, [*move, height - floor * FT], world=world)
 
 
+def not_level(s, world, frame, p, n):
+    """The floors that truly fall, and in words those that only seem to, by the scan's own error"""
+    out = []
+    for f in slope.slopes(p, n):
+        what = f"the floor at {f.middle * FT:.2f} comes out {f.fall * FT * 12:.1f} in lower at x {f.ends[0][0] * FT:.1f}, y {f.ends[0][1] * FT:.1f}, over {f.long * FT:.0f} ft"
+        if not f.beyond:
+            if f.fall <= max(slope.ERROR, slope.LEAN * f.long):
+                print(f"{what}: no more than a scan's own error, so it is taken as level")
+            continue
+        maps = slope.shown(slope.looks(s, world, frame.points, frame.ways), f)
+        if maps is None or maps < slope.MAPS:
+            print(f"{what}: " + ("too few depth maps show it, so it is NOT KNOWN whether that is the floor or the phone's height that slid" if maps is None else
+                                 "but each depth map by itself shows it level or nearly so: the phone's height slid, not the floor") + ". It is taken as level")
+        else:
+            out.append(f)
+    return out
+
+
+def floors_and(falls, p, n):
+    """The floors as levels gives them, each with None; and those that fall as one floor each, with its height in the middle and its Slope"""
+    out = []
+    for f in falls:
+        on = (n[:, 2] > .8) & f.on(p)
+        out.append((f.middle, len(np.unique(np.floor(p[on][:, :2] / CELL).astype(int), axis=0)) * CELL ** 2, p[on], f))
+        p, n = p[~on], n[~on]
+    return sorted([*out, *((*f, None) for f in levels(p, n, 1))], key=lambda f: -f[1])
+
+
+def slope_row(f):
+    """What walls.json says of a slope, in feet"""
+    return dict(down_in=round(f.fall * FT * 12, 1), over_ft=round(f.long * FT, 1), lower_end=[ft(v) for v in f.ends[0]], higher_end=[ft(v) for v in f.ends[1]], heights=(f.heights() * FT).round(2).tolist())
+
+
+def spot(o, rows, slanted):
+    """The place on the plan a foot before the middle of an opening, in feet"""
+    v = sum(o["along"]) / 2
+    for r in slanted:
+        if r["name"] == o["face"]:
+            (a, b), way = np.array(r["line"]), np.radians(r["looks_deg"])
+            return a + (b - a) * v / r["length"] + [np.cos(way), np.sin(way)]
+    r = next(r for r in rows if r["name"] == o["face"])
+    at = r["at"] + (1 if r["looks"][0] == "+" else -1)
+    return np.array([at, v] if r["name"][0] == "x" else [v, at])
+
+
+def over_the_floor(o, at, falls):
+    """Counts the sill and head of an opening from the floor before it, if that is one that falls. at: the place on the plan before it, in feet. A sill of 0 is the floor itself"""
+    under = [z for z, far in ((v[0] * FT for v in f.under(at / FT)) for f in falls) if far < 3 and z < (o["head"] or o["sill"] + 1)]
+    if under:
+        z = max(under)
+        o.update(floor=round(z, 3), sill=o["sill"] and round(o["sill"] - z, 3), head=o["head"] and round(o["head"] - z, 3))
+
+
 def besides(r):
     """What else there is to say of a wall, straight or askew"""
     return (f"  second layer {r['second_layer_in']:+.1f} in" if "second_layer_in" in r else "") + (f"  STANDS CLOSE BEFORE {r['before']} AND ENDS LOWER: an open door or a cupboard, not the wall" if "before" in r else "")
+
+
+def fallen(r):
+    """What is said of a floor that is not level"""
+    return "" if r is None else (f". THIS FLOOR IS NOT LEVEL: {r['down_in']:.1f} in over {r['over_ft']:.0f} ft, lower at x {r['lower_end'][0]:.1f}, y {r['lower_end'][1]:.1f}. "
+                                 "Its height is the one in the middle; count a height from the floor under the thing: slope.heights in walls.json")
 
 
 def run(s, a):
@@ -587,7 +649,7 @@ def run(s, a):
         print(f"{o['kind']} in {o['face']}: from {o['along'][0]:.2f} to {o['along'][1]:.2f}, {o['width']:.2f} wide, sill {o['sill']:.2f}, head {'not seen' if o['head'] is None else format(o['head'], '.2f')}" + "  (a jamb was not seen: up to 2 in too wide)" * (not all(o["jambs_seen"])) + "  (not wall on all sides: look)" * (not o["bounded"]))
     for name, many in (("floor", doc["floors"]), ("ceiling", doc["ceilings"])):
         for c in many:
-            print(f"{name} at {c['z']:.2f}, {c['square_feet']:.0f} sq ft, x {c['x'][0]:.1f} to {c['x'][1]:.1f}, y {c['y'][0]:.1f} to {c['y'][1]:.1f}")
+            print(f"{name} at {c['z']:.2f}, {c['square_feet']:.0f} sq ft, x {c['x'][0]:.1f} to {c['x'][1]:.1f}, y {c['y'][0]:.1f} to {c['y'][1]:.1f}" + fallen(c.get("slope")))
     if known:
         places.save(a.out / "walk.npz", known, s, p, n, cloud.get("c"))
     if known and not a.place:
@@ -630,6 +692,12 @@ def survey(s, world, p, n, known, a):
             slanted.append(r)
             there += r.pop("openings")
     what = lambda many: [dict(z=ft(z), square_feet=round(area * FT ** 2, 1), x=[ft(v) for v in np.percentile(c[:, 0], [1, 99])], y=[ft(v) for v in np.percentile(c[:, 1], [1, 99])]) for z, area, c in many]
+    falls = not_level(s, world, frame, q, w)
+    floors = floors_and(falls, q, w)
+    floors = [row if f is None else {**row, "slope": slope_row(f)} for row, (*_, f) in zip(what([f[:3] for f in floors]), floors)]
+    if falls:
+        for o in holes + there:
+            over_the_floor(o, spot(o, rows, slanted), falls)
     names = {}
     sure = {f["name"]: trust(f, high) for f in found}
     for r in sorted((r for r in rows if "before" not in r and "not_flat" not in r), key=lambda r: -sure[r["name"]]) if a.house else []:  # of two that lie on one wall the better has its name
@@ -637,7 +705,7 @@ def survey(s, world, p, n, known, a):
         if f and isinstance(f[1].spec, str) and f[1].spec not in names.values():
             names[r["name"]] = r["face"] = f[1].spec
             r["off_in"] = round((r["at"] - f[1].value) * 12, 1)
-    doc = dict(capture=s.info["id"], world=world, units="feet", faces=rows, slanted=slanted, openings=holes + there, floors=[f for f in what(levels(q, w, 1)) if f["z"] < 1.5 or f["square_feet"] > 15], ceilings=what(ceilings), problems=s.problems)
+    doc = dict(capture=s.info["id"], world=world, units="feet", faces=rows, slanted=slanted, openings=holes + there, floors=[f for f in floors if f["z"] < 1.5 or f["square_feet"] > 15], ceilings=what(ceilings), problems=s.problems)
     return doc, q, names, known, certain
 
 
