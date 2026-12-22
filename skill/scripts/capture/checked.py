@@ -123,7 +123,7 @@ def aim(shape):
 
 
 def lost(shape):
-    """The same for what the photo of a tap says once more: the tap stays without it."""
+    """The same for what a row can do without, such as what the photo of a tap says once more: the row stays without it."""
     def f(v, where):
         try:
             return read(shape, v, where)
@@ -152,7 +152,7 @@ HIT = {"position": maybe(point), "distance": maybe(number(0, FAR_AWAY)), "surfac
 SESSION = {"format": whole(1, 1), "id": match(r"[A-Za-z0-9_-]{1,80}"), "mode": word, "device": word, "os": word, "app": maybe({"version": word, "build": word}), "ended_t": maybe(time), "ended_cleanly": maybe(yes_or_no),
            "worlds": maybe(many({"id": world, "index": whole(0, 255), "t": time, "reason": word}, 256)), "files": maybe(many({"name": path}, FILES))}
 EVENT = {"t": time, "type": word, "detail": maybe(text(500)), "world": maybe(world), "still": maybe(match(r"[A-Za-z0-9_-]{1,40}")), "hit": lost(maybe(HIT))}
-POSE = {"t": time}
+POSE = {"t": time, "world": lost(world), "T": lost(pose)}
 PHRASE = {"t0": time, "t1": time, "text": text(5000), "words": maybe(many({"t0": time, "t1": time, "w": text(200)}, 5000))}
 PIN = {"t": time, "world": world, "T": pose, "T_refined": maybe(pose)}
 PLANE = {"id": match(r"[A-Za-z0-9_-]{1,80}"), "world": world, "surface": surface, "center": point, "normal": direction, "boundary": many(point, 5000)}

@@ -23,9 +23,6 @@ def packages(*names):
                      % (what, venv, python, os.path.join(SKILL, "requirements.txt")))
 
 
-BUDGET = 4 * 1024 ** 3                                                   # bytes: what all that runs for one walk may take, also where there is more
-
-
 def _text(path):
     try:
         with open(path) as f:

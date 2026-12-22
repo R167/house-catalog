@@ -1254,7 +1254,7 @@ def camera_path(s, times, place):
     if have:
         camera = fusion.Stream(s).camera
     else:                                                                # no recording of every frame: the path, ten a second
-        have = s.poses
+        have = [r for r in s.poses if r.get("world") and r.get("T")]
 
         def camera(r):
             T = np.array(r["T"], float)

@@ -246,6 +246,16 @@ class Memory(Case):
             fusion.compiled(one, .01, True, 1000)
 
 
+class Path(Case):
+    def test_without_a_recording(self):
+        """the ten poses a second of poses.jsonl say where the camera was; a row without one is left out"""
+        rows = [{"t": 1., "world": "a", "T": np.eye(4).tolist(), "tracking": "normal"}, {"t": 2.}, {"t": 3., "world": "a", "T": "?"}]
+        s = types.SimpleNamespace(poses=[rc.checked.read(rc.checked.POSE, r, "a row") for r in rows], rows=lambda *_: [], stills={}, drift=None)
+        (t, world, cam), (_, none, _) = rc.camera_path(s, [1.2, 3.], None)
+        self.assertEqual((t, world, none), (1.2, "a", None))
+        np.testing.assert_array_equal(cam.T, np.eye(4))
+
+
 class Maps(Case):
     """The depth maps of a recording, by the compiled module where there is one, and by numpy"""
 
