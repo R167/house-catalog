@@ -1,4 +1,4 @@
-# House Capture
+# House Catalog
 
 [README.md](README.md) says what is in each folder. Each part has its own documentation: [app](app/README.md), [skill](skill/SKILL.md), [integration](custom_components/house_catalog/README.md).
 

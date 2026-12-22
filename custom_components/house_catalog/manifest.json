@@ -4,10 +4,10 @@
   "codeowners": ["@R167"],
   "config_flow": true,
   "dependencies": ["auth"],
-  "documentation": "https://github.com/R167/house-capture/blob/main/custom_components/house_catalog/README.md",
+  "documentation": "https://github.com/R167/house-catalog/blob/main/custom_components/house_catalog/README.md",
   "integration_type": "service",
   "iot_class": "cloud_push",
-  "issue_tracker": "https://github.com/R167/house-capture/issues",
+  "issue_tracker": "https://github.com/R167/house-catalog/issues",
   "requirements": [],
   "single_config_entry": true,
   "version": "0.3.0"

@@ -10,7 +10,7 @@ You need Home Assistant 2026.11 or later, and an admin of your house in the cata
 
 Home Assistant 2026.11 and later have HACS built in, as the Marketplace. Add this repository there as a custom repository:
 
-1. Under Settings, Marketplace, select **Add from link**, enter `https://github.com/R167/house-capture`, and select **Add**. If you have not connected a GitHub account, it asks you to do that first.
+1. Under Settings, Marketplace, select **Add from link**, enter `https://github.com/R167/house-catalog`, and select **Add**. If you have not connected a GitHub account, it asks you to do that first.
 2. Open House Catalog in the list and install it. Restart Home Assistant if it asks you to. After copying by hand, always restart it.
 3. Under Settings, Devices & services, choose Add integration, then House Catalog.
 4. Choose **Approve in the browser**, and approve in the catalog. If you opened Home Assistant at an address that the internet can reach, the catalog asks an admin once whether to save that address for the house, and then the browser comes straight back. Otherwise it returns through My Home Assistant, which may ask you for the address. If you sign in to the catalog in another browser, choose **Use a code**: an admin of the house gets one in the catalog under Data sources. It works once, for one hour.
