@@ -24,7 +24,7 @@ FAR, NEAR = 5.0, 0.2                        # metres; the LiDAR is not made for 
 GRAZING = 0.26                              # cosine: 75 degrees off square
 VOXEL = 0.01
 TILE = 3.6                                  # metres: the place is put together by squares of this, seen from above. A whole number of every cell's size
-COMPILED_MOST = 900                         # maps that the compiled module may be given: it takes some 2.5 GB for 1600
+COMPILED_MOST, COMPILED_PLAIN = 900, 3000    # maps that the compiled module may be given: with pictures it takes some 2.5 GB for 1600, without 1.8 GB for 2400
 PARENT, EACH = 0.9e9, 0.5e9                   # bytes: what fuse takes itself, and each process beside it
 SURFACE = 60_000_000                         # cells of one walk: more is more surface than a house has
 WRITTEN = 4 * SURFACE                        # rows that may go to disk, as a cell that is seen again later is written again
@@ -558,7 +558,7 @@ def fuse(s, world=None, voxel=VOXEL, stills=False, rate=None, say=print, where=N
         raise SystemExit("no depth to put together in that world")
     say(f"{len(maps)} depth maps from {'the recording' if streamed else 'the photos'}")
     # The compiled module is faster, but holds the whole walk at once: a third of what numpy once took, which was 1.5 GB for 100 maps a minute.
-    fast = house_capture is not None and len(maps) <= COMPILED_MOST
+    fast = house_capture is not None and len(maps) <= (COMPILED_MOST if colours else COMPILED_PLAIN)
     if not colours:
         for m in maps:
             m.picture = lambda: None
