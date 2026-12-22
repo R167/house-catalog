@@ -126,10 +126,14 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
 }
 
 /// Waits for it, no longer than needed.
-@MainActor func until(_ what: String, _ seconds: Double = 10, line: Int = #line, _ yes: @MainActor () -> Bool) async {
+@MainActor func until(_ what: String, _ seconds: Double = 10, line: Int = #line, _ yes: @MainActor () async -> Bool) async {
     let end = Date().addingTimeInterval(seconds)
-    while !yes() { if Date() > end { return check(what, false, "line \(line): not within \(seconds) s") }; try? await Task.sleep(for: .milliseconds(5)) }
+    while await !yes() { if Date() > end { return check(what, false, "line \(line): not within \(seconds) s") }; try? await Task.sleep(for: .milliseconds(5)) }
     check(what, true)
+}
+/// Waits until the catalog is done with every request that reached it, also with one that the app broke off.
+@MainActor func idle(line: Int = #line) async {
+    await until("the catalog is done with what reached it", line: line) { (try? await control().busy) == 0 }
 }
 @MainActor func codes() async throws -> [String] { try await control().entities.map(\.code).filter { $0.hasPrefix("CP") } }
 
@@ -233,8 +237,9 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
         try a.restart()
         check("after a restart they are offered, and none goes without a tap", a.sender.hold == .restart && a.sender.queue.count == 3 && a.sender.stopped == false && !a.sender.going && !a.sender.isQueued(walk))
         try await control("speed=0")
-        try await Task.sleep(for: .milliseconds(300))
-        check("really none", try await codes().isEmpty && a.sender.notSent == 3)
+        await until("the new one has read the sign-in") { a.sender.account.ready }
+        await idle()
+        check("really none", try await codes().isEmpty && a.sender.notSent == 3 && !a.phone.awake && a.sender.hold == .restart)
         try await control("speed=4000000")
         a.sender.goOn()
         await until("a tap goes on") { if case .sending(let p) = a.sender.step { p > 0.02 && a.sender.going } else { false } }
@@ -258,10 +263,10 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
         a.sender.walk(true)
         check("it pauses at once", a.sender.hold == .walk && !a.sender.going && a.sender.queue.count == 2)
         try await control("speed=0")
-        try await Task.sleep(for: .milliseconds(200))
+        await until("what was on its way has ended") { !a.phone.awake }
+        await idle()
         a.send(walk)
-        try await Task.sleep(for: .milliseconds(200))
-        check("nothing goes during the walk, not even what is asked for then", try await codes().isEmpty && a.sender.hold == .walk && a.sender.queue.count == 3)
+        check("nothing goes during the walk, not even what is asked for then", try await codes().isEmpty && a.sender.hold == .walk && a.sender.queue.count == 3 && !a.phone.awake)
         a.sender.walk(false)
         await until("after it they go on") { a.sender.notSent == 0 && a.sender.queue.isEmpty }
         a.end(all)

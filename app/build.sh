@@ -21,7 +21,12 @@ standins() {
   (cd fakes && GOWORK=off go build -o ../build/fakes/fakes .)
   build/fakes/fakes -ca build/fakes/ca.der -ports build/fakes/ports 2> build/fakes/log &
   F=$!; trap 'kill $F' EXIT
-  until [ -s build/fakes/ports ]; do kill -0 $F || { cat build/fakes/log; exit 1; }; sleep 0.05; done
+  local looks=0
+  until [ -s build/fakes/ports ]; do
+    kill -0 $F || { cat build/fakes/log; exit 1; }
+    [ $((looks += 1)) -le 600 ] || { echo "the stand-ins wrote no ports to build/fakes/ports within 30 s" >&2; cat build/fakes/log >&2; exit 1; }
+    sleep 0.05
+  done
   . build/fakes/ports
 }
 
