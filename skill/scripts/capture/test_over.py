@@ -65,3 +65,32 @@ def test_a_layer_that_lies_beside_the_model_is_named(models):
 def test_a_model_that_is_not_there(models):
     with pytest.raises(SystemExit, match="there is no file"):
         over.parts(models("none.glb"))
+
+
+def test_the_models_edges_are_where_the_photo_has_them():
+    """with the rasterizer of the 3D pictures, which a compiler makes: a post of 1 ft, 6 ft away, stands before a wall"""
+    look = pytest.importorskip("look")
+    model = [dict(part("wall", 10), alpha=1., rgb=(1, 1, 1)), dict(part("post", 6, 0, 1), alpha=1., rgb=(1, 0, 0))]
+    cam = made.capture(made.still()).stills["0001"].cam
+    of, away, picture, line = over.view(look.rasterizer(), model, HOME, cam)
+    k, row = of.shape[1] / cam.w, of.shape[0] // 2
+    left, right = ((199.5 + 300 * x / 6 + .5) * k for x in (0, 1))
+    assert np.allclose(np.flatnonzero(line[row]), [left, right], atol=1.5) and set(of[row]) == {0, 1}
+    mid = int((left + right) / 2)
+    assert of[row, mid] == 1 and away[row, mid] == pytest.approx(6, abs=.01) and away[row, 5] == pytest.approx(10, abs=.01) and picture.getpixel((mid, row))[1] < 60
+
+
+def test_over_needs_the_walks_place(tmp_path):
+    for place, words, why in ((None, ["house.glb", "0001"], "needs the walk's place"), (Place(0, [0, 0, 0], "z"), ["house.glb", "0001"], "needs the walk's place"), (HOME, ["house.glb"], "takes the model")):
+        with pytest.raises(SystemExit, match=why):
+            over.over(made.capture(), str(tmp_path / "o.jpg"), words, place)
+
+
+def test_the_sheet_and_what_is_said_of_each_photo(monkeypatch, tmp_path, capsys):
+    """a file, as it is only written"""
+    s = made.capture(made.still(boxes=[([-9, -9, -9], [9, 9, -5 / FT])], picture=np.full((300, 400, 3), 90)))
+    monkeypatch.setattr(over, "parts", lambda files: [dict(part("wall", 10), alpha=1., rgb=(1, 1, 1))])
+    monkeypatch.setattr(over, "say_left_out", lambda *_: None)
+    over.over(s, str(tmp_path / "o.jpg"), ["house.glb", "0001"], HOME)
+    said = capsys.readouterr().out
+    assert "its depth is not where the model has" in said and "wall in main: 5.0 ft NEARER" in said and (tmp_path / "o.jpg").stat().st_size
