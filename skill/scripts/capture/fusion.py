@@ -142,8 +142,8 @@ class Stream:
     def video_file(self, n):
         return f"video/{checked.whole(0, 999)(n, 'the number of a video'):03d}.mov"
 
-    def pictures(self, rows, width=None):
-        """(row, RGB array) for each of the given rows that has a picture in the video. In order; one at a time in memory."""
+    def pictures(self, rows, width=None, rated=False):
+        """(row, RGB array), and with `rated` how much detail it has, for each of the given rows that has a picture in the video. In order; one at a time in memory."""
         by = {}
         for r in rows:
             if r.get("video") is not None:
@@ -153,9 +153,9 @@ class Stream:
             if name not in self.s.names:
                 self.s.problems.append(f"missing {name}")
                 continue
-            yield from self._decode(name, rs, width)
+            yield from self._decode(name, rs, width, rated)
 
-    def _decode(self, name, rs, width):
+    def _decode(self, name, rs, width, rated):
         W, H = rs[0]["size"]
         w = W if width is None else min(W, width) // 2 * 2
         h = round(H * w / W / 2) * 2
@@ -167,8 +167,8 @@ class Stream:
             i = int(np.searchsorted(at, r.get("pts", -9) - 1))      # to the microsecond that the two may be rounded apart
             if i < len(at) and at[i] <= r.get("pts", -9) + 1:
                 want[i] = r
-        for i, rgb in video.pictures(path, at, sorted(want), w, h, self.s.problems):
-            yield want[i], rgb
+        for i, *shown in video.pictures(path, at, sorted(want), w, h, self.s.problems, rated):
+            yield want[i], *shown
 
 
 def sharpness(rgb):
@@ -212,10 +212,9 @@ def save_frames(s, out, times, window=0.25, upright=True):
                          "exposure_s": r.get("exposure_s")}))
     # All times are read at once, and each is written as soon as its last picture has come, so that few are held.
     left = collections.deque(sorted(last, key=last.get))
-    for r, rgb in st.pictures([have[i] for i in sorted(asked)]):
+    for r, rgb, sharp in st.pictures([have[i] for i in sorted(asked)], rated=True):
         while left and last[left[0]] < place[id(r)]:
             write(left.popleft())
-        sharp = sharpness(rgb)
         for k in asked[place[id(r)]]:
             if k not in best or sharp > best[k][0]:
                 best[k] = sharp, r, rgb

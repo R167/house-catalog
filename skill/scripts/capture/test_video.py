@@ -50,6 +50,10 @@ def test_each_picture_is_the_one_that_was_asked_for(film):
     assert video.times(f"file:{film}").tolist() == FILM.tolist()
     assert numbers(film, wanted, problems) == [(i, i) for i in wanted]
     assert problems == []
+    # Beside the pictures come small ones, by which they are rated: these show one flat grey.
+    rated = list(video.pictures(f"file:{film}", FILM, wanted, 64, 48, problems, rated=True))
+    assert [r[0] for r in rated] == wanted and all(r[2] < .1 for r in rated)
+    assert problems == []
 
 
 def test_what_is_listed_and_not_there_is_told_and_the_rest_comes(film, tmp_path):
@@ -103,3 +107,8 @@ def test_nothing_goes_on_when_nobody_asks_for_the_rest(started, monkeypatch):
     assert next(reader)[0] == 0
     reader.close()
     assert len(processes) == 2 and all(p.returncode is not None for p in processes)
+
+
+def test_more_detail_counts_for_more():
+    lines = np.tile(np.array([0, 0, 200, 200], "u1"), (480, 160))
+    assert video.detail(np.full((480, 640), 90, "u1")) == 0 < 1000 < video.detail(lines)

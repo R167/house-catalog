@@ -327,11 +327,11 @@ def film_of(s, q, world, most):
         found[k].sort(key=lambda f: -f[0])
     asked = {id(f[1]): (k, f) for k in sorted(found, key=lambda k: -found[k][0][0])[:most] for f in found[k][:3]}
     best = {}
-    for r, rgb in stream.pictures(sorted((f[1] for _, f in asked.values()), key=lambda r: r["t"])):
+    for r, rgb, sharp in stream.pictures(sorted((f[1] for _, f in asked.values()), key=lambda r: r["t"]), rated=True):
         k, f = asked[id(r)]
-        score = f[0] * fusion.sharpness(rgb) ** .25
+        score = f[0] * sharp ** .25
         if k not in best or score > best[k][0]:
-            best[k] = score, f, rgb.copy()
+            best[k] = score, f, rgb
     return [(g, Shot(s, f"video {r['t']:.2f} s", r["t"], world, cam, fusion.turned(cam)), v, rgb) for _, (g, r, v, cam), rgb in best.values()]
 
 
