@@ -556,7 +556,7 @@ def fuse(s, world=None, voxel=VOXEL, stills=False, rate=None, say=print, where=N
 
 class Stretches:
     """The cells of one stretch of the walk after another, written out by the square of the place that they are in, and read back square by square."""
-    ROW = np.dtype([("k", "<i8"), ("v", "<f4", Cells.W), ("n", "<i4")])                # float32 is a thousandth of a millimetre here
+    ROW = np.dtype([("k", "<i8"), ("v", "<f8", Cells.W), ("n", "<i4")])                # whole precision: with less, thresholds fall otherwise
     MARGIN = 0.2                                                                 # metres round a square that its work needs to see
 
     def __init__(self, folder, voxel, part=0, margin=MARGIN):
