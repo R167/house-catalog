@@ -119,7 +119,7 @@ def main():
                f'font-family="Helvetica,Arial,sans-serif">{body}</svg>')
         out = a.outdir / f"{'ask' if ask else 'plan'}-{level}.png"
         try:
-            subprocess.run(["rsvg-convert", "-b", "white", "-o", str(out)], input=svg.encode(), check=True)
+            subprocess.run(["rsvg-convert", "-b", "white", "-o", str(out)], input=svg.encode(), check=True, timeout=60)
         except FileNotFoundError:
             out.with_suffix(".svg").write_text(svg)
             raise SystemExit(f"wrote {out.with_suffix('.svg')}; for a PNG install rsvg-convert (package librsvg, or librsvg2-bin on Debian)")

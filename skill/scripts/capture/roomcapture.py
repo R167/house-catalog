@@ -615,6 +615,10 @@ class Session:
                     self._start[n] = i
             self._size = {n: i.file_size for n, i in self._start.items()}
             self._read = lambda n: unpack(mine(), self._start[n])
+        self._take()
+
+    def _take(self):
+        """What is in the files, once it is known which there are and how each is read"""
         self.names = set(self._size)
         self.info = self.json("session.json", checked.SESSION)
         for f in self.info.get("files") or []:
@@ -1430,7 +1434,7 @@ def start(s, out):
                 while left:
                     done, left = concurrent.futures.wait(left, timeout=30, return_when=concurrent.futures.FIRST_COMPLETED)
                     for job in done:
-                        (_, title, _, file), code, words = job.result()
+                        (_, title, _, file), code, words = job.result()      # no limit: it is done
                         with say:
                             print(f"\n== {title}: {file if code == 0 else 'NOT MADE'}")
                             print("".join(l for l in words.splitlines(True) if l.strip().removeprefix("PROBLEM: ") not in s.problems), end="", flush=True)

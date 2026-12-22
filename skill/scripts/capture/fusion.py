@@ -806,7 +806,7 @@ def taken(locks, say, what):
         if not told:
             say(f".. waiting for {what}")
         told = True
-        time.sleep(.2)                                                      # the system has no wait for one of several locks, nor one with a limit
+        time.sleep(.2)      # noqa: TID251  The system has no wait for one of several locks, nor one with a limit; WAIT ends this loop
 
 
 @contextlib.contextmanager

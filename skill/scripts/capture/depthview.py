@@ -487,7 +487,10 @@ class Group:
         return v
 
     def find_parts(self):
-        """Free space at head height, parted where it gets as narrow as a door. A part that nobody stood in is no part."""
+        return self.part_up(self.find_free())
+
+    def find_free(self):
+        """The cells that are free at head height: maps looked through them, and next to nothing stands there."""
         c = self.c
         count = np.zeros(self.n, np.int32)
         for i in self.at[:: -(-len(self.at) // 700)]:
@@ -510,7 +513,11 @@ class Group:
         rows = np.unique(np.stack([a[ok], b[ok], (h[ok] / .1).astype(int)]), axis=1)
         full = np.zeros(self.n, int)
         np.add.at(full, (rows[0], rows[1]), 1)
-        free = (count >= (2 if c.stream else 1)) & (full < 5)
+        return (count >= (2 if c.stream else 1)) & (full < 5)
+
+    def part_up(self, free):
+        """Free space, parted where it gets as narrow as a door. A part that nobody stood in is no part."""
+        c = self.c
         e = c.at[self.at]
         reach = self.mark(e, 1.1 if self.stairs else 3.2)                # what is seen through doors and windows from farther is another place
         free = (free | self.mark(e, .15)) & reach
@@ -566,8 +573,8 @@ def pairs(t, gap=6.):
     return list(zip(np.r_[0, cut + 1], np.r_[cut, len(t) - 1]))
 
 
-def place_of(c):
-    """Turns the cloud into the plan's axes and parts the walk: sets c.groups."""
+def frame_of(c):
+    """Turns the cloud into the plan's axes, and gives the level floors that the walls have there."""
     flat = c.kind == SURE if (c.kind == SURE).sum() > 5000 else np.ones(len(c.p), bool)
     try:                                                                # the same axes and the same zero as the plan of the walls
         c.own = c.own or walls.own(c.s, c.world, say=lambda *_: None)
@@ -580,6 +587,11 @@ def place_of(c):
     if not c.same:
         c.frame.low = np.array([*c.q[:, :2].min(0), np.percentile(c.floor, 2)])
         c.q, c.at, c.floor = c.q - c.frame.low, c.at - c.frame.low, c.floor - c.frame.low[2]
+    return floors
+
+
+def storeys(c, floors):
+    """What each group of parts is made of: the numbers of its maps, and the flights of a stair or None. A floor that was not in view under the phone is put right in c.floor."""
     chains = []
     for a, b in flights(c):
         last = chains[-1] if chains else None
@@ -612,14 +624,20 @@ def place_of(c):
         if chains and len(np.unique(np.round(e[:, :2] / .5), axis=0)) < 5 and len(levels) > 1:
             small.append(l)                                                 # somebody stood at the end of the stairs
         else:
-            groups.append(Group(c, sorted(l), None))
+            groups.append((sorted(l), None))
     for chain in chains:
         at = set(range(chain[0][0], chain[-1][1] + 1))
         for l in small:
             if min(np.hypot(*(c.at[i, :2] - c.at[j, :2])) for i in l for j in (chain[0][0], chain[-1][1])) < 1.5:
                 at |= set(l)
-        groups.append(Group(c, sorted(at), chain))
-    c.groups = [g.find_parts() for g in groups]
+        groups.append((sorted(at), chain))
+    return groups
+
+
+def place_of(c):
+    """Turns the cloud into the plan's axes and parts the walk: sets c.groups."""
+    floors = frame_of(c)
+    c.groups = [g.find_parts() for g in [Group(c, at, chain) for at, chain in storeys(c, floors)]]
     c.groups = sorted((g for g in c.groups if g.parts), key=lambda g: g.at[0])
     for i, p in enumerate((p for g in c.groups for p in g.parts), 1):
         p.number = i
@@ -1295,6 +1313,13 @@ def place_in(s, world, at=None, near=None):
     return Place(*(v / FT for v in near)), own
 
 
+def plan_to_world(frame):
+    """From feet on the plan to metres of the capture, 4 x 4"""
+    T = np.eye(4)
+    T[:3, :3], T[:3, 3] = frame.R.T / FT, frame.R.T @ (frame.low + [0, 0, frame.floor])
+    return T
+
+
 def run(s, out, world=None, say=print, at=None, near=None):
     world = world or s.main_world()
     if world not in [w["id"] for w in s.info.get("worlds") or []]:
@@ -1344,10 +1369,7 @@ def run(s, out, world=None, say=print, at=None, near=None):
     keep(overview(c, maps, sections, few, words), "overview.png")
     open(os.path.join(out, "depth.txt"), "w").write(words)
     from roomcapture import plain
-    to_world = np.eye(4)
-    to_world[:3, :3] = c.frame.R.T
-    to_world[:3, 3] = c.frame.R.T @ (c.frame.low + [0, 0, c.frame.floor])
-    to_world[:3, :3] /= FT                                              # from feet on the plan to metres of the capture
+    to_world = plan_to_world(c.frame)
     told = plain(in_feet({"units": "feet", "capture": s.info["id"], "world": world, "maps": c.many(), "from": "recording" if c.stream else "photos and mesh", "confidence": dict(zip(("low", "medium", "high"), c.share)), "plan_to_world": to_world,
                      "parts": [{"part": p.number, "stairs": bool(g.stairs), "floor": p.level, "ceiling_over_floor": p.height, "free_ground_square_m": p.square, "walked": p.when, "picture": g.number,
                                 "cover": p.cover, "holes": p.holes, "sections": [{"letter": l, "along": "xy"[k], "xy"[1 - k]: at, "from": lo, "to": hi} for l, (k, at, lo, hi) in zip(p.letters, p.cuts)]} for g in c.groups for p in g.parts],

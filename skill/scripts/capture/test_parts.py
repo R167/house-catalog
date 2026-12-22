@@ -1,7 +1,6 @@
-"""Single functions of the scripts beside this file, each on a few numbers. python -B test_parts.py"""
+"""Single functions of the scripts beside this file, each on a few numbers."""
 import concurrent.futures
 import contextlib
-import faulthandler
 import os
 import pathlib
 import signal
@@ -14,26 +13,14 @@ import unittest
 import zipfile
 import zlib
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import needs
-needs.packages()
-
 import numpy as np
 
 import depthview
 import fusion
+import needs
 import roomcapture as rc
 import synth
 import walls
-
-
-class Case(unittest.TestCase):
-    def run(self, result=None):
-        faulthandler.dump_traceback_later(20, exit=True)                   # says where it hangs, and ends it
-        try:
-            return super().run(result)
-        finally:
-            faulthandler.cancel_dump_traceback_later()
 
 
 class Clock:
@@ -53,7 +40,7 @@ class Clock:
         self.module.time = self.was
 
 
-class Limited(Case):
+class Limited(unittest.TestCase):
     """A command that is run with a limit. These need real processes, as how they end is what it is about: small ones, that would go on for a minute."""
 
     def run_(self, code, limit, stop=None):
@@ -81,6 +68,10 @@ class Limited(Case):
     def test_does_not_wait_for_what_is_left_of_it(self):                       # takes the second between two looks at it
         self.assertEqual(self.run_(self.LEFT + "print('done', flush=True); os._exit(4)", 600), (4, "done\n"))
 
+    def test_knows_that_it_is_a_part_and_that_its_pipe_is_held(self):
+        code = f"import os, select; print(os.environ[{rc.PART!r}], select.select([0], [], [], 0)[0])"
+        self.assertEqual(self.run_(code, 600), (0, "1 []\n"))              # nothing to read, and not closed
+
     def test_ends_when_it_is_told_to(self):
         self.assertEqual(self.run_("import time; time.sleep(60)", 30, types.SimpleNamespace(is_set=lambda: True)), (None, ""))
 
@@ -97,7 +88,7 @@ class Limited(Case):
             self.assertTrue(file.exists())
 
 
-class Ends(Case):
+class Ends(unittest.TestCase):
     def test_a_signal_to_end_is_an_exception(self):
         """so that everything on the way out clears up. One that is ignored, as under nohup, stays so."""
         for s in (signal.SIGTERM, signal.SIGHUP):
@@ -121,7 +112,7 @@ class Ends(Case):
             self.assertEqual(p.wait(10), 143)
 
 
-class Aside(Case):
+class Aside(unittest.TestCase):
     def test_gives_back_by_key_in_order(self):
         """It is about a file on the disk."""
         with tempfile.TemporaryDirectory() as folder:
@@ -139,13 +130,13 @@ class Aside(Case):
                 rows.get("x")
 
 
-class Together(Case):
+class Together(unittest.TestCase):
     def test_by_the_memory_and_the_length(self):
         for free, minutes, want in ((3e9, 14, True), (2.5e9, 14, False), (2e9, 5, True), (1.5e9, 5, False), (0, 0, False)):
             self.assertEqual(rc.together(free, minutes), want, (free, minutes))
 
 
-class Film(Case):
+class Film(unittest.TestCase):
     def test_a_video_that_cannot_be_read(self):
         """is told, and those after it are read"""
         def times(path):
@@ -161,7 +152,7 @@ class Film(Case):
         self.assertEqual(stream.s.problems, ["no more pictures from video/000.mov: ffprobe found none", "missing video/002.mov"])
 
 
-class Locks(Case):
+class Locks(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()                              # a lock is one of a file
         self.addCleanup(folder.cleanup)
@@ -205,7 +196,7 @@ def by_numpy():
         fusion.house_capture = was
 
 
-class Opened(Case):
+class Opened(unittest.TestCase):
     def test_each_thread_has_its_own(self):
         """It takes a zip on the disk and a second thread to see that."""
         with tempfile.TemporaryDirectory() as folder, concurrent.futures.ThreadPoolExecutor(1) as other:
@@ -220,7 +211,7 @@ class Opened(Case):
             here.close(), there.close()
 
 
-class Memory(Case):
+class Memory(unittest.TestCase):
     PHONE, LARGE = 256 * 192, 640 * 480
 
     def test_cells_by_the_memory_that_is_free(self):
@@ -260,7 +251,7 @@ class Memory(Case):
             fusion.put_together([fusion.Map(0., rc.Camera(np.array([[40., 0, 16], [0, 40, 12], [0, 0, 1]]), np.eye(4), 32, 24), np.full((24, 32), 2000, "<u2"), lambda: None)], .01, True)
 
 
-class Path(Case):
+class Path(unittest.TestCase):
     def test_without_a_recording(self):
         """the ten poses a second of poses.jsonl say where the camera was; a row without one is left out"""
         rows = [{"t": 1., "world": "a", "T": np.eye(4).tolist(), "tracking": "normal"}, {"t": 2.}, {"t": 3., "world": "a", "T": "?"}]
@@ -270,7 +261,7 @@ class Path(Case):
         np.testing.assert_array_equal(cam.T, np.eye(4))
 
 
-class Maps(Case):
+class Maps(unittest.TestCase):
     """The depth maps of a recording, by the compiled module where there is one, and by numpy"""
 
     def maps(self):
@@ -289,7 +280,7 @@ class Maps(Case):
             self.assertEqual(self.maps(), want)
 
 
-class LookedThrough(Case):
+class LookedThrough(unittest.TestCase):
     """A camera 1 m before a wall at x = 0, that sees 3 m far on its left and the wall itself on its right"""
 
     def setUp(self):
@@ -323,7 +314,7 @@ class LookedThrough(Case):
             np.testing.assert_array_equal(np.array(a), b)
 
 
-class Edge(Case):
+class Edge(unittest.TestCase):
     def test_a_wall_has_one_length_wherever_the_cells_begin(self):
         """a straight one that runs a little askew, so that its edge has steps, here or there as the cells happen to lie"""
         x, y = np.mgrid[:60, :60]
@@ -334,7 +325,7 @@ class Edge(Case):
             self.assertAlmostEqual(sum(a.sum() for a in steps) / 20, np.hypot(1, .1), delta=.03)
 
 
-class DepthOfAPlace(Case):
+class DepthOfAPlace(unittest.TestCase):
     def test_says_what_the_whole_walk_says_there(self):
         """on a walk through the two rooms of synth.py's house: 60 small maps, most of the second of this test"""
         K, maps = np.array([[40., 0, 32], [0, 40, 24], [0, 0, 1]]), []
@@ -364,7 +355,3 @@ class DepthOfAPlace(Case):
             said.append(depthview.words_of(c).split("\n", 3)[3])                      # below the lines that count the maps
         self.assertIn("sq ft of free ground", said[0])
         self.assertEqual(*said)
-
-
-if __name__ == "__main__":
-    unittest.main()

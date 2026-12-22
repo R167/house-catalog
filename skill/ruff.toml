@@ -1,0 +1,13 @@
+# ruff check skill, in the Skill workflow: what may hang. The rules and their reasons are in REVIEW.md.
+target-version = "py311"
+
+[lint]
+select = ["TID251", "S113"]
+
+# In a script a use passes with `# noqa: TID251` and its reason; in a test none does, and multiprocessing.Pool passes nowhere.
+[lint.flake8-tidy-imports.banned-api]
+"multiprocessing".msg = "a process that is killed leaves who waits for it waiting: threads in the core, or ProcessPoolExecutor with a limit on each wait"
+"concurrent.futures.ProcessPoolExecutor".msg = "needs a reason, and a limit on each wait"
+"os.fork".msg = "a copy of a process with threads may hang"
+"os._exit".msg = "ends a program without its cleaning up"
+"time.sleep".msg = "wait for the thing itself; in a loop that looks for it, 1 second at most and a deadline"
