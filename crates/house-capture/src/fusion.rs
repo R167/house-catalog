@@ -12,7 +12,7 @@ use crate::camera::{FAR_AWAY, ball};
 use crate::depth::{DepthMap, FAR, NEAR};
 use crate::grid::{Cell, Grid, Key, SHARDS, Table};
 use crate::picture::Picture;
-use crate::{Error, V3, dot, narrow, norm, sub, wide};
+use crate::{Error, V3, dot, narrow, norm, sub};
 
 /// Maps that are worked on at once. The result does not depend on it.
 const BATCH: usize = 32;
@@ -82,25 +82,25 @@ pub struct Cloud {
     pub seen_once: usize,
 }
 
-/// What a map adds to a cell. The place is from the corner of the cell, so that small numbers are enough.
+/// What a map adds to a cell. The place is from the corner of the cell, so that rounding stays far below what the phone measures.
 struct Sample {
     key: Key,
-    weight: f32,
-    p: [f32; 3],
-    n: [f32; 3],
-    shine: f32,
+    weight: f64,
+    p: [f64; 3],
+    n: [f64; 3],
+    shine: f64,
     colour: [u8; 3],
 }
 
 /// Weighted sums of one cell.
 pub(crate) struct Sums {
     pub key: Key,
-    weight: f32,
-    p: [f32; 3],
-    n: [f32; 3],
-    colour: [f32; 3],
+    weight: f64,
+    p: [f64; 3],
+    n: [f64; 3],
+    colour: [f64; 3],
     /// Weight of the colour.
-    shine: f32,
+    shine: f64,
     /// How many maps, and the last of them.
     maps: u32,
     last: u32,
@@ -123,7 +123,7 @@ impl Sums {
         self.last = map;
     }
 
-    pub fn add(&mut self, p: [f32; 3], n: [f32; 3], weight: f32, colour: [f32; 3], shine: f32) {
+    pub fn add(&mut self, p: [f64; 3], n: [f64; 3], weight: f64, colour: [f64; 3], shine: f64) {
         self.weight += weight;
         self.shine += shine;
         for i in 0..3 {
@@ -135,14 +135,14 @@ impl Sums {
 
     pub fn mean(&self, size: f64) -> Point {
         let corner = self.key.corner(size);
-        let n = wide(self.n);
+        let n = self.n;
         let long = norm(n).max(1e-9);
-        let shine = f64::from(self.shine).max(1e-12);
+        let shine = self.shine.max(1e-12);
         Point {
-            p: [0, 1, 2].map(|i| corner[i] + f64::from(self.p[i]) / f64::from(self.weight)),
-            n: narrow(n.map(|v| v / long)),
+            p: [0, 1, 2].map(|i| corner[i] + self.p[i] / self.weight),
+            n: n.map(|v| v / long),
             weight: self.weight,
-            colour: narrow(wide(self.colour).map(|v| v / shine)),
+            colour: self.colour.map(|v| v / shine),
             maps: self.maps,
         }
     }
@@ -151,9 +151,9 @@ impl Sums {
 #[derive(Clone, Copy)]
 pub(crate) struct Point {
     pub p: V3,
-    pub n: [f32; 3],
-    pub weight: f32,
-    colour: [f32; 3],
+    pub n: [f64; 3],
+    pub weight: f64,
+    colour: [f64; 3],
     pub maps: u32,
 }
 
@@ -268,7 +268,7 @@ impl Fusion {
             for (i, ((samples, ends), _)) in made.iter().enumerate() {
                 for a in &samples[ends[s]..ends[s + 1]] {
                     let cell = table.entry(a.key, || Sums::new(a.key));
-                    cell.add(a.p, a.n, a.weight, a.colour.map(f32::from), a.shine);
+                    cell.add(a.p, a.n, a.weight, a.colour.map(f64::from), a.shine);
                     cell.seen_by(first + i as u32);
                 }
             }
@@ -316,11 +316,11 @@ impl Fusion {
         // Once more one point per cell: layers that now lie on each other become one.
         let again = Grid::gather(
             &lists,
-            |a| Key::facing(a.p, voxel, wide(a.n)),
+            |a| Key::facing(a.p, voxel, a.n),
             |k, _| Sums::new(k),
             |cell, a| {
                 let corner = cell.key.corner(voxel);
-                cell.add(narrow(sub(a.p, corner)), a.n, a.weight, a.colour, a.weight);
+                cell.add(sub(a.p, corner), a.n, a.weight, a.colour, a.weight);
                 cell.maps = cell.maps.saturating_add(a.maps);
             },
         );
@@ -362,7 +362,7 @@ impl Fusion {
         order.par_sort_unstable();
         let at = |&(_, s, i): &(Key, u32, u32)| &lists[s as usize][i as usize].1;
         cloud.points = order.par_iter().map(|o| at(o).p).collect();
-        cloud.normals = order.par_iter().map(|o| at(o).n).collect();
+        cloud.normals = order.par_iter().map(|o| narrow(at(o).n)).collect();
         cloud.colours = order.par_iter().map(|o| at(o).colour.map(|v| v.round_ties_even().clamp(0.0, 255.0) as u8)).collect();
         cloud.maps = order.par_iter().map(|o| at(o).maps.min(65535) as u16).collect();
         Ok(cloud)
@@ -377,7 +377,7 @@ fn samples(view: &View, voxel: f64) -> (Vec<Sample>, [usize; SHARDS + 1]) {
         let (p, n) = (pose.to_world(a.p), pose.rotate(a.n));
         let key = Key::facing(p, voxel, n);
         let (colour, shine) = view.picture.as_ref().and_then(|c| c.paint(p)).unwrap_or_default();
-        found.push(Sample { key, weight: a.weight as f32, p: narrow(sub(p, key.corner(voxel))), n: narrow(n), shine: shine as f32, colour });
+        found.push(Sample { key, weight: a.weight, p: sub(p, key.corner(voxel)), n, shine, colour });
     });
     // Stable: within a part the pixels keep their order.
     found.sort_by_cached_key(|a| a.key.shard() as u8);
@@ -403,14 +403,14 @@ fn in_a_house(lists: &[Vec<Point>]) -> Result<(), Error> {
 fn draw_together(lists: &mut [Vec<Point>]) {
     let surface = Grid::gather(
         lists,
-        |a| Key::facing(a.p, SURFACE, wide(a.n)),
+        |a| Key::facing(a.p, SURFACE, a.n),
         |key, _| Flat { key, weight: 0.0, p: [0.0; 3], n: [0.0; 3] },
         |flat, a| {
-            let w = f64::from(a.weight);
+            let w = a.weight;
             flat.weight += w;
             for i in 0..3 {
                 flat.p[i] += a.p[i] * w;
-                flat.n[i] += f64::from(a.n[i]) * w;
+                flat.n[i] += a.n[i] * w;
             }
         },
     );
@@ -437,16 +437,16 @@ fn draw_together(lists: &mut [Vec<Point>]) {
     };
     lists.par_iter_mut().flat_map(|l| l.par_chunks_mut(LUMP)).for_each(|lump| {
         for a in lump {
-            let n = wide(a.n);
+            let n = a.n;
             for round in 0..2 {
                 let (c, cn, w) = near(a.p, n);
-                if dot(cn, n) > 0.85 && w > f64::from(a.weight) {
+                if dot(cn, n) > 0.85 && w > a.weight {
                     let step = dot(sub(c, a.p), cn).clamp(-0.03, 0.03);
                     for (v, d) in a.p.iter_mut().zip(cn) {
                         *v += step * d;
                     }
                     if round == 1 {
-                        a.n = narrow(cn);
+                        a.n = cn;
                     }
                 }
             }
@@ -455,14 +455,14 @@ fn draw_together(lists: &mut [Vec<Point>]) {
 }
 
 fn piece_of<'a>(pieces: &'a Grid<Piece>, a: &Point) -> Option<&'a Piece> {
-    pieces.get(Key::facing(a.p, PIECE, wide(a.n)))
+    pieces.get(Key::facing(a.p, PIECE, a.n))
 }
 
 /// Puts the points together to pieces and says which of them were not really there.
 fn judge(lists: &[Vec<(Key, Point)>], witnesses: &[Arc<DepthMap>], streamed: bool) -> Grid<Piece> {
     let mut pieces = Grid::gather(
         lists,
-        |(_, a)| Key::facing(a.p, PIECE, wide(a.n)),
+        |(_, a)| Key::facing(a.p, PIECE, a.n),
         |key, _| Piece { key, p: [0.0; 3], points: 0, maps: 0, verdict: Verdict::Keep },
         |piece, (_, a)| {
             for i in 0..3 {
@@ -558,7 +558,7 @@ fn recolour(lump: &mut [(Key, Point)], best: &[Best]) {
         for ((_, a), top) in lump.iter_mut().zip(&mut top) {
             let eye = sub(camera.pose.place, a.p);
             let far = norm(eye);
-            let cos = dot(eye, wide(a.n)) / far;
+            let cos = dot(eye, a.n) / far;
             if !(far < FAR && cos > 0.2) {
                 continue;
             }
@@ -576,7 +576,7 @@ fn recolour(lump: &mut [(Key, Point)], best: &[Best]) {
                 let shows = shine * cos * root;
                 if shows > *top {
                     *top = shows;
-                    a.colour = colour.map(f32::from);
+                    a.colour = colour.map(f64::from);
                 }
             }
         }

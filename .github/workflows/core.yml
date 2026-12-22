@@ -1,13 +1,15 @@
 # Tests, and a wheel for each platform as an artifact of the run. Nothing is published.
 # Only Linux runners: the macOS wheel is cross-built with zig, and nobody has loaded it when this is green.
-# README.md, "The macOS wheel", says how to try it.
-name: ci
+# crates/README.md, "The macOS wheel", says how to try it.
+name: core
 
 on:
   push:
     branches: [main]
-    tags: ["v*"]
+    tags: ["core-*"]
+    paths: [crates/**, python/**, .github/workflows/core.yml]
   pull_request:
+    paths: [crates/**, python/**, .github/workflows/core.yml]
 
 permissions:
   contents: read
@@ -30,9 +32,12 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install $RUSTUP_TOOLCHAIN --no-self-update --profile minimal --component clippy,rustfmt
-      - run: cargo fmt --check
-      - run: cargo clippy --locked --release --all-targets -- -D warnings
-      - run: cargo test --locked --release
+      - working-directory: crates
+        run: cargo fmt --check
+      - working-directory: crates
+        run: cargo clippy --locked --release --all-targets -- -D warnings
+      - working-directory: crates
+        run: cargo test --locked --release
 
   wheel:
     strategy:

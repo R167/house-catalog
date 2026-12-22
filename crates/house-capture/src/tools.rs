@@ -61,8 +61,8 @@ impl Cells {
             |&i| Key::facing(points[i], size, normals[i]),
             |key, _| Sums::new(key),
             |cell, &i| {
-                let p = narrow(sub(points[i], cell.key.corner(size)));
-                cell.add(p, narrow(normals[i]), weights[i] as f32, [0.0; 3], 0.0);
+                let p = sub(points[i], cell.key.corner(size));
+                cell.add(p, normals[i], weights[i], [0.0; 3], 0.0);
                 cell.seen_by(time);
             },
         );
@@ -76,8 +76,8 @@ impl Cells {
         let means: Vec<_> = cells.par_iter().map(|c| c.mean(self.size)).collect();
         Means {
             points: means.iter().map(|m| m.p).collect(),
-            normals: means.iter().map(|m| m.n).collect(),
-            weights: means.iter().map(|m| m.weight).collect(),
+            normals: means.iter().map(|m| narrow(m.n)).collect(),
+            weights: means.iter().map(|m| m.weight as f32).collect(),
             times: means.iter().map(|m| m.maps).collect(),
         }
     }

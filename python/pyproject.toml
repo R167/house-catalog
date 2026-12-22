@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "house-capture"
 description = "Reads the LiDAR walk of a phone: many depth maps in, one clean point cloud out"
-readme = "../README.md"
+readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE"]

@@ -6,6 +6,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish = false
+workspace = "../crates"
 
 [lib]
 name = "house_capture"
