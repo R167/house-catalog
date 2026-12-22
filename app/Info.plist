@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+	<key>LoginAddress</key><string>https://$(LOGIN_HOST)</string>
+	<key>CatalogAddress</key><string>https://$(CATALOG_HOST)</string>
+	<key>NSCameraUsageDescription</key><string>Room Capture uses the camera and LiDAR to take photos and video and to measure the room.</string>
+	<key>NSMicrophoneUsageDescription</key><string>Room Capture records what you say about each item during a walk and turns it into text on your iPhone.</string>
+	<key>NSSpeechRecognitionUsageDescription</key><string>Room Capture turns what you say during a walk into text on your iPhone.</string>
+	<!-- Only https through the system, and hashes: see README.md, "Encryption". -->
+	<key>ITSAppUsesNonExemptEncryption</key><false/>
+	<key>UIFileSharingEnabled</key><true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key><true/>
+	<key>UIRequiredDeviceCapabilities</key><array><string>arkit</string></array>
+	<key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
+	<key>UILaunchScreen</key><dict/>
+</dict></plist>

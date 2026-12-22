@@ -1,0 +1,40 @@
+import SwiftUI
+
+/// Help, short enough to read standing up.
+struct HelpView: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Walks") {
+                    step("1.circle.fill", "Aim and tap Capture", "Stand a few feet away and put the circle on the item. Hold still until the second vibration.")
+                    step("2.circle.fill", "Say what it is", "For example, \u{201C}Outlet behind the nightstand, the lamp is plugged in here.\u{201D} Finish talking before the next capture.")
+                    step("checklist", "Capture everything you mention", "Include windows and doors. Items you only talk about have no exact location.")
+                    step("arrow.uturn.backward", "Undo a capture", "Say \u{201C}ignore that one.\u{201D}")
+                    step("text.bubble", "Comments about the room", "Say them at any time. They don\u{2019}t need a capture.")
+                    step("lightbulb", "Turn on the lights and walk slowly")
+                }
+                Section("Photos") {
+                    step("camera.viewfinder", "Fit the whole item in the photo", "Include some floor and wall around it, so it can be measured.")
+                }
+                Section("Volume buttons") {
+                    step("button.vertical.right.press", "Press a volume button to capture or take a photo")
+                }
+                Section("Captures") {
+                    step("folder", "View your walks and photos", "Keep the app open while one shows a spinner.")
+                    step("arrow.up.circle", "Upload to the house catalog", "Uploaded captures stay on this iPhone until you delete them. The number on the folder shows how many to upload.")
+                }
+                Section { NavigationLink("Welcome screen") { WelcomeView().navigationBarTitleDisplayMode(.inline) } }
+            }
+            .navigationTitle("Help").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { dismiss() } }
+        }
+    }
+
+    private func step(_ icon: String, _ title: String, _ text: String? = nil) -> some View {
+        Label {
+            VStack(alignment: .leading, spacing: 2) { Text(title).font(.headline); if let text { Text(text).font(.subheadline).foregroundStyle(.secondary) } }
+        } icon: { Image(systemName: icon).foregroundStyle(.orange) }
+    }
+}

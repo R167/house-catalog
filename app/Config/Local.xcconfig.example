@@ -1,0 +1,29 @@
+// Copy to Local.xcconfig, which git ignores, and fill in. The scripts read this file too: one NAME = value on each line, without quotes.
+
+// The app. Another bundle ID is another app to iOS: it starts with no captures and no sign-in.
+APP_BUNDLE_ID = com.example.roomcapture
+APP_TEAM_ID = ABCDE12345
+
+// The house catalog that captures are sent to, and the login page in front of it. Hosts only: both are used over https.
+LOGIN_HOST = login.example.com
+CATALOG_HOST = catalog.example.com
+
+// phone.sh and pull.sh: the iPhone's identifier, from `xcrun devicectl list devices`.
+PHONE_ID = 00000000-0000000000000000
+
+// Optional. Paths are absolute, or from the top of the repository.
+// Where pull.sh puts what it copies off the phone (default: captures, which git ignores):
+// CAPTURES = /somewhere/private/captures
+// The skill house-capture, which has the reader of the captures (default: ../../.claude/skills/house-capture):
+// HOUSE_CAPTURE = ../../.claude/skills/house-capture
+// The source of the catalog, from which catalog-api.sh copies the description of its API (default: ../../apps/catalog):
+// CATALOG_SOURCE = /somewhere/catalog
+// A command that publish.sh prints and runs after an upload, from the top of the repository. $BUILD and $VERSION become what was uploaded.
+// It sees the environment that publish.sh was started with.
+// AFTER_UPLOAD = ./give-to-testers.sh --build $BUILD --notes "$NOTES"
+// An App Store Connect API key for the upload, in place of the account that is signed in to Xcode. Set all three or none.
+// The key needs the role Admin if Xcode is to sign with a certificate that Apple keeps. Keep the file outside the repository, for your eyes only (chmod 600).
+// They can also be environment variables, for a file that exists only while publish.sh runs.
+// UPLOAD_KEY_PATH = /somewhere/private/AuthKey_ABCDE12345.p8
+// UPLOAD_KEY_ID = ABCDE12345
+// UPLOAD_KEY_ISSUER = 00000000-0000-0000-0000-000000000000

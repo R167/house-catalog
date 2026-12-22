@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <rect width="1024" height="1024" fill="#557086"/>
+  <path d="M0 0H320V690L0 850Z" fill="#123a4a"/>
+  <path d="M320 0H1024V971.6L320 690Z" fill="#1c5a70"/>
+  <!-- Lies in the right wall: the slope is that of the wall's lower edge -->
+  <g transform="matrix(0.92 0.368 0 1 650 455)">
+    <circle r="202" fill="none" stroke="#7fdcf5" stroke-width="84"/>
+    <circle r="78" fill="#7fdcf5"/>
+  </g>
+  <rect y="744" width="1024" height="280" fill="#101820"/>
+  <text x="512" y="958" text-anchor="middle" font-family="Helvetica" font-weight="bold" font-size="220" letter-spacing="24" fill="#ffffff">DEV</text>
+</svg>

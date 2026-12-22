@@ -1,0 +1,39 @@
+# What the app records shows the inside of a house. None of it belongs here.
+captures/
+sessions/
+*-walk/
+*-photo/
+*.zip
+*.ply
+*.heic
+*.jpg
+*.jpeg
+*.mov
+*.m4a
+*.caf
+
+# This Mac's own settings: Config/Local.xcconfig.example shows them.
+Config/Local.xcconfig
+.env
+*.env
+
+# Signing
+*.mobileprovision
+*.p8
+*.p12
+*.cer
+
+# Builds
+build/
+DerivedData/
+*.xcarchive
+*.ipa
+xcuserdata/
+*.xcuserstate
+.swiftpm/
+
+# Tools
+.venv/
+__pycache__/
+.DS_Store
+.claude/
