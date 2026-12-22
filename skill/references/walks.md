@@ -252,8 +252,12 @@ For all walls of a room at once, `faces` puts the model's own faces beside the s
 $PY -I $M faces house.json walk.npz walk2.npz --room kitchen
 ```
 
-`house.json` is what `model/build.py` writes. Each face has a line for each walk and source:
-model, scan, the difference in inches, points. Read the last lines first: where all faces of an
+`house.json` is what `model/build.py` writes, with `house.glb` beside it. The scan is compared with the foremost
+surface that is drawn at each face of a room, so a wall lining or a raised floor that is a part of its own counts as
+the wall or floor there. Give the `.glb` of further layers too, where furniture stands before a wall. Without a `house.glb`
+it knows only the outlines of the rooms, and says so. Each face has a line for each walk and source:
+model, scan, the difference in inches, points, and over what: `all of it`, or the stretch and height that is off
+so. Two numbers with places after that mean that the wall runs at a slight angle to the drawn one. Read the last lines first: where all faces of an
 axis are off by about the same, the walk lies there. A difference that stays, and that a
 second walk or the photo depth repeats, is one of the model. `also` names a second surface close
 by, such as a cabinet or a wall seen twice. It looks no farther than 9 in: a wall that is
