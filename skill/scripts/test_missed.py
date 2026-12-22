@@ -525,3 +525,143 @@ def test_a_walk_in_another_place_was_not_compared(find):
     w = cloud(*room())
     with pytest.raises(SystemExit, match="NOTHING WAS COMPARED"):
         find(w.P + 500, w.N)
+
+
+# ---- several walks
+
+@pytest.fixture
+def two_walks(monkeypatch):
+    """Captures and clouds that are not there; together.join is asked, and says that b lies 7 ft along x and c nowhere"""
+    import fusion
+    import made
+    import place
+    import roomcapture
+    import together
+    asked, photos = {}, made.capture(made.still("0003", picture=np.zeros((300, 400, 3))), made.still("0008", picture=np.zeros((300, 400, 3)))).stills
+
+    def join(walks, placed, same, never):
+        asked.update(names=[w.name for w in walks], placed=placed, same=same, never=never)
+        a, b, c = (together.alone(w, placed.get(w.name)) for w in walks[:3])
+        moved = together.Unit(b, 0, [7, 0, 0], fixed=bool(same))
+        moved.ask = "a", "b", place.Place(np.radians(90), [7, 0, .5]), (("stills/0003.jpg", 3., np.array([0, 0, -2.])), ("stills/0008.jpg", 61., np.array([.5, 0, -2])))
+        return [together.Unit(a, fixed=True), moved], [(c, "it looks through walls", [("a", "c", place.Place(0, [1, 2, 3]), None)])]
+    monkeypatch.setattr(missed.os.path, "exists", lambda f: True)
+    monkeypatch.setattr(roomcapture, "Session", lambda f: SimpleNamespace(info=dict(id="id-" + f[:-4]), main_world=lambda: "w", stills=photos))
+    monkeypatch.setattr(together, "walk", lambda s, name: SimpleNamespace(name=name, id=s.info["id"], world="w", p=np.zeros((9, 3)), n=np.zeros((9, 3)), air=np.zeros((0, 3))))
+    monkeypatch.setattr(together, "join", join)
+    monkeypatch.setattr(fusion, "kept", lambda s, world, say: dict(p=np.array([[1., 2, -3]]) * .3048, n=np.array([[0., 1, 0]])))
+    asked["real"] = missed.capture_id, place.load
+    monkeypatch.setattr(missed, "capture_id", lambda f: "id-" + f[:-4])
+    monkeypatch.setattr(place, "load", lambda f, s, w: place.Place(0, [0, 0, 0]))
+    return asked
+
+
+def test_join_writes_what_is_placed_and_names_the_rest(two_walks, monkeypatch, tmp_path, capsys):
+    import made
+    monkeypatch.setattr(missed.sys, "argv", ["missed.py", "join", str(tmp_path), "a.zip", "b.zip", "c.zip", "--place", "a.npz"])
+    missed.main()
+    said = capsys.readouterr().out
+    assert two_walks["names"] == ["a", "b", "c"] and list(two_walks["placed"]) == ["a"]
+    assert sorted(f.name for f in tmp_path.iterdir()) == ["a.npz", "b.npz", "compare-1.jpg"] and "NOT PLACED c: it looks through walls" in said
+    w = next(missed.clouds([str(tmp_path / "b.npz")]))                     # 1 to the right, 2 up, 3 ahead, and 7 along x
+    assert np.allclose(w.P, [[8, 3, 2]], atol=1e-5) and np.allclose(w.N, [[0, 0, 1]])
+    assert w.held == "z" and "catalog_apply" not in said and "FITS HERE, not confirmed" in said
+    (f, _, x), (_, _, y), _ = made.LENS                                # half a metre to the right, two ahead
+    assert f"a.zip stills/0003.jpg (second 3.0), pixel {x:.0f} {y:.0f}\n" in said and f"b.zip stills/0008.jpg (second 61.0), pixel {x + f / 4:.0f} {y:.0f}\n" in said and "Is the ring on the same spot" in said
+    assert "--same a b 90.00 7.00 0.00 0.50 " in said
+    assert "no photo can confirm this: a and c" in said and "--not a c 0.00 1.00 2.00 3.00" in said
+
+
+def test_answers_go_to_join_and_what_is_confirmed_is_for_the_catalog(two_walks, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(missed.sys, "argv", ["missed.py", "join", str(tmp_path), "a.zip", "b.zip", "c.zip", "--place", "a.npz", "--same", "a", "x/b.zip", "90", "7", "0", "-.5", "--not", "b", "c", "0", "-1", "2", "3"])
+    missed.main()
+    (a, b, p), = two_walks["same"]
+    (c, d, q), = two_walks["never"]
+    assert (a, b, c, d) == ("a", "b", "b", "c") and np.isclose(p.turn, np.pi / 2) and p.move.tolist() == [7, 0, -.5] and q.move.tolist() == [-1, 2, 3]
+    assert next(missed.clouds([str(tmp_path / "b.npz")])).held == "xyz" and "catalog_apply" in capsys.readouterr().out
+
+
+class Drifting:
+    """a capture that is put right for its drift, which works once"""
+    drift = None
+
+    def __init__(self, f):
+        import made
+        self.info, self.stills = dict(id="id-" + f[:-4]), made.capture(*(made.still(n, picture=np.zeros((300, 400, 3))) for n in ("0003", "0008"))).stills
+
+    def main_world(self):
+        return "w"
+
+    def bend(self, place):
+        assert self.drift is None, "put right already"
+        self.drift = place
+
+
+def test_a_placed_walk_that_drifted_is_put_right_once(two_walks, monkeypatch, tmp_path):
+    import place
+    import roomcapture
+    monkeypatch.setattr(roomcapture, "Session", Drifting)
+    monkeypatch.setattr(missed, "capture_id", two_walks["real"][0])
+    monkeypatch.setattr(place, "load", two_walks["real"][1])
+    drift = np.array([[0., 0, 0, 0, 0], [9, 1, 0, 0, 0]])
+    np.savez(tmp_path / "in.npz", th=0., t=np.zeros(3), held="xyz", capture="id-a", world="w", drift=drift)
+    monkeypatch.setattr(missed.sys, "argv", ["missed.py", "join", str(tmp_path / "out"), "a.zip", "b.zip", "c.zip", "--place", str(tmp_path / "in.npz")])
+    missed.main()
+    with np.load(tmp_path / "out" / "a.npz") as z:
+        assert np.array_equal(two_walks["placed"]["a"].drift, drift) and "drift" in z
+
+
+def test_what_the_placed_walk_says_goes_by_its_place(monkeypatch, tmp_path):
+    """the placed walk lies 30 ft off, turned by 40 degrees, and so does the place that is asked about: they agree. With its capture its drift is put right once"""
+    import roomcapture
+    import test_together as made_up
+    import together
+    first, second = made_up.walk("first", (6, 6), (11, 5)), made_up.walk("second", (12, 4), (18, 5), at=made_up.BEGAN)
+    there = together.places.Place(np.radians(40), [30, 0, 0])
+    q = together.on(there, made_up.BEGAN)
+    monkeypatch.setattr(roomcapture, "Session", Drifting)
+    monkeypatch.setattr(together, "walk", lambda s, name: second if s == "this" else first)
+    np.savez(tmp_path / "a.npz", th=there.turn, t=there.move, P=there.points(together.rot_back(first.p)), N=together.rot(first.n, there.turn), src=np.zeros(len(first.p), "u1"), held="xyz", capture="id-a", world="w", drift=np.zeros((1, 5)))
+    for its in ("a.zip", None):
+        (words, against), (_, other) = missed.seen_by(str(tmp_path / "a.npz"), its, "this", "w", [(1, q.turn, *q.move, None), (1, q.turn, *(q.move + [3, 0, 0]), None)])
+        assert against is None and "0.0% looked through" in words and "looks through" in other
+
+
+def test_without_a_place_the_walks_are_not_in_the_house(two_walks, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(missed.sys, "argv", ["missed.py", "join", str(tmp_path), "a.zip", "b.zip", "c.zip"])
+    missed.main()
+    said = capsys.readouterr().out
+    assert next(missed.clouds([str(tmp_path / "b.npz")])).held == "z" and "not in the house" in said and "catalog_apply" not in said
+
+
+@pytest.mark.parametrize("words, why", [(["a.zip"], "two captures at least"), (["a.zip", "x/a.zip"], "one name"), (["a.zip", "b.zip", "--place", "d.npz"], "is of none of these"), (["a.zip", "b.zip", "--same", "a", "d", "0", "0", "0", "0"], "--same: d is none of the captures"), (["a.zip", "b.zip", "--not", "a", "b", "0", "x", "0", "0"], "--not is A B DEG X Y Z")])
+def test_what_join_refuses(two_walks, monkeypatch, tmp_path, words, why):
+    monkeypatch.setattr(missed.sys, "argv", ["missed.py", "join", str(tmp_path), *words])
+    with pytest.raises(SystemExit, match=why):
+        missed.main()
+
+
+def test_answers_that_clash_place_nothing(two_walks, monkeypatch, tmp_path):
+    import together
+
+    def join(*_):
+        raise together.Clash("a made-up reason")
+    monkeypatch.setattr(together, "join", join)
+    monkeypatch.setattr(missed.sys, "argv", ["missed.py", "join", str(tmp_path / "out"), "a.zip", "b.zip"])
+    with pytest.raises(SystemExit, match="cannot all be right.*\n.*a made-up reason"):
+        missed.main()
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("against", [None, "a made-up reason"])
+def test_align_says_what_a_placed_walk_saw(files, align, monkeypatch, against):
+    """a place that the placed walk speaks against is not for the catalog"""
+    import drift
+    files["placed.npz"], asked = cloud(*room()), []
+    monkeypatch.setattr(missed, "seen_by", lambda placed, its, session, world, R: asked.append((placed, its, world, len(R))) or [("made-up words", against)] * len(R))
+    monkeypatch.setattr(drift, "say_heights", lambda *_: None)
+    monkeypatch.setattr(missed, "capture_of", lambda f: f[:-4])
+    monkeypatch.setattr(missed, "capture_id", lambda f: "its")
+    session = SimpleNamespace(floors=lambda w: [])
+    said, _ = align(cloud(*room(), surface(0, 1, 13., [10, 6, 0], [13, 9, 6])), "placed.npz", "its.zip", "walk.zip", init=[25, 12, 11], of=dict(capture="made-up", world="w-a", session=session))
+    assert asked == [("placed.npz", "its.zip", "w-a", 1)] and "both walks: made-up words" in said and ("NOT CERTAIN, so do not record it yet: a made-up reason" in said) == bool(against)

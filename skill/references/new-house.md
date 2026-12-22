@@ -156,7 +156,9 @@ Give a scan's distances within one walk, not its places in the house.
    the wrong place in the description looks the same.
 4. **A slip would not show**: nothing else says how long this is to better than an
    inch. Ask for a second reading there if it matters.
-5. **On no reading**: the face is where the description has it.
+5. **Each reading beside what all else says of it**: the middle and the worst difference when a reading is left
+   out and the rest of the fit has to say its length. This is how well the walls predict a length that nobody measured.
+6. **On no reading**: the face is where the description has it.
 
 Then the built model has to agree with every reading within 1/4 in, which is also
 what the catalog asks. One that cannot be measured in it has no wall there at any

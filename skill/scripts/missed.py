@@ -4,7 +4,9 @@
   face   where the surfaces in a box are, as numbers
          missed.py face WALK.npz... 'x+;X0,X1;Y0,Y1;Z0,Z1'... [--fit | --step FEET]
   align  place one fused cloud in the house frame, by the model or by walls that are known
-         missed.py align [MODEL.glb | PLACED.npz] [CAPTURE.zip] CLOUD.ply OUT.npz [--drift] [--floor Z] [--at X0 X1 Y0 Y1] [--face 'x+=12.5']... [--init DEG X Y]
+         missed.py align [MODEL.glb | PLACED.npz [ITS_CAPTURE.zip]] [CAPTURE.zip] CLOUD.ply OUT.npz [--drift] [--floor Z] [--at X0 X1 Y0 Y1] [--face 'x+=12.5']... [--init DEG X Y]
+  join   place several walks of one storey beside each other, by what they saw of the same rooms, without a model. For each place it names two photos to compare
+         missed.py join OUTDIR CAPTURE.zip CAPTURE2.zip... [--place WALK.npz]... [--same|--not A B DEG X Y Z]...
   faces  each wall, floor and ceiling of the model beside where the walks have it, and whether all of it is off or which part
          missed.py faces house.json [LAYER.glb...] WALK.npz... [--room SLUG]        (reads house.glb beside house.json)
   find   list flat patches of all walks that nothing explains, largest first
@@ -19,6 +21,7 @@ records' names. --drawn is a glTF of the house with the records in it, each node
 --floors gives the z of each level used in the rooms' geom.level. Needs numpy, scipy, trimesh, shapely, pillow.
 """
 import argparse,json,math,os,re,sys
+sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),'capture'))
 from types import SimpleNamespace
 import numpy as np
 F=3.280839895
@@ -160,7 +163,7 @@ def walk_of(capture,cloud):
     if N is None or len(P)<1000: stop(f'{cloud} '+('does not say which way its points look' if N is None else f'has only {len(P)} points')+': make the cloud with roomcapture.py fuse')
     if capture:
         from scipy.spatial import cKDTree
-        sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),'capture')); import roomcapture as rc, depthview
+        import roomcapture as rc, depthview
         if not os.path.exists(capture): stop(f'there is no capture {capture}')
         try: s=rc.Session(capture)
         except (OSError,ValueError,KeyError,__import__('zipfile').BadZipFile): stop(f'{capture} is no capture: give the zip of the walk, or leave it out')
@@ -299,11 +302,93 @@ def onto(known,P,N,th,t,steps):
             if e: t[a]+=np.mean(e)
     return t
 
+def capture_id(npz):
+    "which capture a placed walk is of"
+    try:
+        with np.load(npz) as z: return str(z['capture'])
+    except (OSError,KeyError,ValueError): return None
+
+def capture_of(f):
+    import roomcapture as rc
+    try: return str(rc.Session(f).info['id'])
+    except (OSError,ValueError,KeyError,__import__('zipfile').BadZipFile): stop(f'{f} is no capture: give the zip of the walk, or leave it out')
+
+def seen_by(placed,its,session,world,R):
+    "what a placed walk and this one say of each place that was found: [(words, None or what is against it)]. its: the capture of the placed one, whose cameras then speak too"
+    import roomcapture as rc, together, place as places
+    w=next(clouds([placed]))
+    if its:
+        s=rc.Session(its); at=places.load(placed,s,s.main_world())
+        a=together.alone(together.walk(s,placed),at)
+    else: a=together.alone(together.cloud(placed,w.P,w.N))
+    b=together.alone(together.walk(session,'this walk'))
+    return [together.said(together.Fit(a,b,r[1],np.array(r[2:5],float),max(1,len(b.p)//20000))) for r in R]
+
+def join(opt):
+    import roomcapture as rc, fusion, measure, place as places, together
+    names=[os.path.splitext(os.path.basename(f.rstrip('/')))[0] for f in opt.captures]
+    if len(set(names))<len(names): stop('two of the captures have one name, and each gives a file of its name: rename one')
+    if len(names)<2: stop('join takes two captures at least. For one walk there is align')
+    S={}
+    for n,f in zip(names,opt.captures):
+        if not os.path.exists(f): stop(f'there is no capture {f}')
+        try: S[n]=rc.Session(f)
+        except (OSError,ValueError,KeyError,__import__('zipfile').BadZipFile): stop(f'{f} is no capture: give the zip of the walk')
+    placed={}
+    for f in opt.place or []:
+        n=next((n for n in names if str(S[n].info['id'])==capture_id(f)),None)
+        if n is None: stop(f'{f} is of none of these captures: give the walk.npz that align wrote, and its capture too')
+        placed[n]=places.load(f,S[n],S[n].main_world())
+        if not {'x','y'}<=set(placed[n].held): stop(f'{f} has no place in the house itself: align it first')
+    walks=[together.walk(s,n) for n,s in S.items()]
+    if blind:=[w.name for w in walks if not len(w.p)]: stop(f"{', '.join(blind)}: no depth to go by. Leave it out")
+    def told(rows,what):
+        "the walks and the place of --same and --not"
+        for a,b,*v in rows or []:
+            a,b=(re.sub(r'\.zip$','',os.path.basename(n)) for n in (a,b))
+            if odd:=[n for n in (a,b) if n not in names]: stop(f"{what}: {odd[0]} is none of the captures given: {', '.join(names)}")
+            try: d,*move=map(float,v)
+            except ValueError: stop(f'{what} is A B DEG X Y Z, as join prints it')
+            yield a,b,places.Place(np.radians(d),move)
+    try: units,rest=together.join(walks,placed,list(told(opt.same,'--same')),list(told(opt.no,'--not')))
+    except together.Clash as e: stop(f'these answers cannot all be right, so nothing was placed:\n{e}\nLook at the photos of each again, and leave out the wrong one')
+    asked=[]
+    def look(q):
+        "what to compare, and how to give the answer back"
+        a,b,at,photos=q; n=together.answer(a,b,at)
+        if photos:
+            asked.append(out:=os.path.join(opt.out,f'compare-{len(asked)+1}.jpg')); cells=[]
+            for w,(f,second,p) in zip((a,b),photos):
+                t=next(t for t in S[w].stills.values() if t.row['photo']['file']==f)
+                *xy,far=t.cam.project(p); x,y=t.to_view(*xy); cells.append((measure.ringed(t,t.upright(t.photo()),x,y,far),f'{w} {t.id}'))
+                print(f"  {w}.zip {f} (second {second:.1f}), pixel {x:.0f} {y:.0f}")
+            rc.write_sheets(out,cells)
+            print('  Is the ring on the same spot of the same thing in both? Rooms that are alike look alike: a scratch, an outlet, a picture or what stands there decides, a bare wall does not')
+        else: print(f'  no photo can confirm this: {a} and {b} have no two that show the same thing. It stays open')
+        print(f"  {'if it is' if photos else 'if the owner knows it is right'}: --same {n}      if not: --not {n}")
+    os.makedirs(opt.out,exist_ok=True); print('\nFeet.')
+    for u in units:
+        for w,p in u.places():
+            out=os.path.join(opt.out,w.name+'.npz'); c=fusion.kept(S[w.name],w.world,say=lambda *_:None); p=places.Place(p.turn,p.move,'xyz' if placed and u.fixed else 'z',w.world,p.drift)
+            np.savez(out,th=p.turn,t=p.move,P=p.points(c['p']).astype('f4'),N=p.ways(c['n']).astype('f4'),src=np.zeros(len(c['p']),'u1'),held=p.held,**({} if p.drift is None else dict(drift=p.drift)),capture=w.id,world=w.world)
+            why='its place was given' if w.name in placed else 'confirmed, or of one ARKit world with a walk whose place is' if u.fixed and placed else 'the others are laid on this one, or it was confirmed beside it' if u.fixed else f'FITS HERE, not confirmed: {u.fit}'
+            print(f'{out}: turned {np.degrees(p.turn)%360:.2f} degrees, moved by x {p.move[0]:.2f}, y {p.move[1]:.2f}, z {p.move[2]:.2f}; {why}')
+            if u.fixed and w.name not in placed:
+                for line in places.record(p,'two photos were compared, or one ARKit world',places.elsewhere(S[w.name],w.world)): print(line)
+        if not u.fixed: look(u.ask)
+    for b,why,asks in rest:
+        print(f'NOT PLACED {b.name}: {why}')
+        for q in asks: look(q)
+    if any(not u.fixed for u in units) or any(asks for *_,asks in rest): print('Rooms of one shape cannot be told apart by their walls. Look at both photos of each place, not only at the ring, and run this again with all --same and --not that you have')
+    if not placed: print('These places hold among the walks, not in the house. Place one with align, then join again with --place')
+
 def align(opt):
     *files,out=opt.files; kinds=dict(model=('.glb','.gltf','.npz'),cloud=('.ply',)); got={k:[f for f in files if f.endswith(e)] for k,e in kinds.items()}; other=[f for f in files if f not in got['model']+got['cloud']]
-    if not out.endswith('.npz') or len(got['cloud'])!=1 or len(got['model'])>1 or len(other)>1: stop('align takes the model (.glb), or another walk that is placed (.npz), if there is one, the capture (.zip or its folder) if there is one, the cloud of roomcapture.py fuse (.ply), and last the file to write (.npz)')
+    its=next((f for f in other if capture_of(f)==capture_id(got['model'][0])),None) if len(other)==2 and len(got['model'])==1 and got['model'][0].endswith('.npz') else None
+    if its: other.remove(its)
+    if not out.endswith('.npz') or len(got['cloud'])!=1 or len(got['model'])>1 or len(other)>1: stop('align takes the model (.glb), or another walk that is placed (.npz, and its capture too if you have it), if there is one, the capture (.zip or its folder) if there is one, the cloud of roomcapture.py fuse (.ply), and last the file to write (.npz)')
     model,capture=(got['model'] or [None])[0],(other or [None])[0]; known=[known_of(f) for f in opt.face or []]
-    sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),'capture')); import place as places
+    import place as places
     if opt.drift and not (model and capture): stop('--drift needs the capture, and a model or another placed walk to lay it on')
     if opt.place and (model and not opt.drift or known or opt.init): stop('--place says where the walk lies: leave the model, --face and --init out. Only --drift takes a model beside it')
     if model and not opt.place and (opt.floor is None or not (opt.at or opt.init)): stop('with a model, align needs --floor, the height of the floor walked on, and --at, a box that holds the middle of the walk')
@@ -345,6 +430,12 @@ def align(opt):
     apart=lambda r: abs((np.degrees(r[1]-th)+180)%360-180)>5 or max(abs(r[2+i]-t[i]) for i in (0,1))>(.3 if model else .12)
     if second:=next((r for r in R[1:] if apart(r) and r[0]>.8*good),None):
         print(f"WARNING: a second placement fits nearly as well ({100*second[0]/good:.0f}% of the first): {init(second)}. Compare both in a cut, and choose with --init, or give a smaller --at or one more --face")
+    doubt=['NOT CERTAIN, so do not record it yet: settle the second placement'] if second else []
+    if session and model and model.endswith('.npz') and not there:
+        import together
+        for r,(words,bad) in zip([R[0]]+[second]*bool(second),seen_by(model,its,session,of['world'],[R[0]]+[second]*bool(second))):
+            print(f"{'the second placement' if r is second else 'both walks'}: {words}")
+            if bad and r is not second: print(f'WARNING: this place is not certain: {bad}. Look at it in a cut'); doubt.append('NOT CERTAIN, so do not record it yet: '+bad)
     if lost: print(f'NO PLACEMENT YET: {lost}. The file is written for a look at --init in a cut')
     pl=places.Place(th,t,''.join(sorted(held)),of.get('world')); slid=[]
     if session: import drift,fusion
@@ -363,7 +454,7 @@ def align(opt):
         else:
             H,HN,C,src=straight(moves); worst=np.linalg.norm(moves[:,1:4],axis=1).max(); slid=[f'the phone drifted by up to {worst:.1f} ft, which frame_moves puts right: {100*np.nanmean(before):.0f}% of the walls seen lay on the model without, {100*np.nanmean(after):.0f}% do with it']
             print("The walk is put right by these moves, without the phone's own mesh, which cannot be. Every command that takes this file as --place uses them.\nWHERE THE MODEL IS WRONG THE WALK IS NOW WRONG WITH IT: it was laid on the model. What it shows beside the model still counts, and photos of the place decide.")
-    if (not there or slid) and not lost: print('\n'.join(places.record(pl,', '.join(([f'{100*fit[1]:.0f}% of the cloud lies on the model, typically {12*fit[0]:.1f} in off'] if fit else [])+([f'known faces at most {max(off):.1f} in off'] if off else [])+['NOT CERTAIN, so do not record it yet: settle the second placement']*bool(second)+slid),others)))
+    if (not there or slid) and not lost: print('\n'.join(places.record(pl,', '.join(([f'{100*fit[1]:.0f}% of the cloud lies on the model, typically {12*fit[0]:.1f} in off'] if fit else [])+([f'known faces at most {max(off):.1f} in off'] if off else [])+doubt+slid),others)))
     np.savez(out,th=th,t=t,P=H.astype('f4'),N=HN.astype('f4'),src=src,**({} if C is None else dict(C=C.astype('u1'))),held=''.join(sorted(held)),**({} if pl.drift is None else dict(drift=pl.drift)),**of)
 
 def sides(room,openings):
@@ -668,12 +759,23 @@ def main():
   missed.py align CP-3.zip cloud.ply walk.npz --place cp3.json                                    where the catalog's record says it is
   missed.py align house.glb CP-3.zip cloud.ply walk.npz --place cp3.json --drift                  a long walk that slides: each few seconds by themselves
   missed.py align walk.npz CP-4.zip cloud4.ply walk4.npz --floor 0 --at 5 20 -20 -5               by another walk that is placed
+  missed.py align a.npz A.zip B.zip cloud.ply b.npz --floor 0 --at 5 20 -20 -5                 the same, and the cameras of both say whether they look through walls
   missed.py align CP-3.zip cloud.ply room.npz                                                      no place in the house: walls along x and y, z over the floor
 
 The files may come in any order, but for OUT.npz, which is last. Without the zip there is no phone mesh. With a model and --face, the model finds the place and the faces correct it.""")
-    a.add_argument('files',nargs='+',metavar='FILE',help='[MODEL.glb | PLACED.npz] [CAPTURE.zip] CLOUD.ply OUT.npz')
+    a.add_argument('files',nargs='+',metavar='FILE',help='[MODEL.glb | PLACED.npz [ITS_CAPTURE.zip]] [CAPTURE.zip] CLOUD.ply OUT.npz')
     a.add_argument('--floor',type=float,metavar='Z',help='height in the house of the floor walked on, in feet; needed with a model, else 0'); a.add_argument('--at',type=float,nargs=4,metavar=('X0','X1','Y0','Y1'),help='box in the house that holds the middle of the walk; needed with a model')
     a.add_argument('--face',action='append',metavar="'x+=12.5'",help='a surface whose place is known: axis, side it looks to, place in feet. May be given several times'); a.add_argument('--place',metavar='FILE',help="where the walk lies, if that is known: the capture's record from catalog_get as JSON with frame_x, frame_y, frame_z and frame_rotation, or a walk.npz. Then nothing is fitted"); a.add_argument('--init',type=float,nargs=3,metavar=('DEG','X','Y'),help='turn and move to begin with, as align prints them: no search'); a.add_argument('--drift',action='store_true',help='a long walk slides away from its place by inches, or by feet outdoors: moves each few seconds of it onto the model or the other walk by itself. Needs the capture')
+    a=s.add_parser('join',formatter_class=argparse.RawDescriptionHelpFormatter,help='several walks beside each other, without a model',description="""Places walks of one storey beside each other, and writes OUTDIR/CAPTURE.npz for each, as align does.
+
+  missed.py join placed A.zip B.zip C.zip                                       no place in the house: the largest walk lies along x and y
+  missed.py join placed A.zip B.zip C.zip --place a.npz                         A was placed by align, and the others go on it
+
+A walk fits where both saw the same walls in both directions, do not look through each other's, and nothing fits a second place. Rooms of one shape still look
+alike, so each place names two photos, with a ring on one spot in both: OUTDIR/compare-1.jpg and on. Answer with --same or --not, as printed, and run it again. Answers
+that contradict each other, or what the walks saw, are refused. All others are listed, with what would help. Walks of one ARKit world stay together. Two storeys are two runs: rooms above each other look alike.""")
+    a.add_argument('out',metavar='OUTDIR'); a.add_argument('captures',nargs='+',metavar='CAPTURE.zip'); a.add_argument('--place',action='append',metavar='WALK.npz',help='a walk that align placed in the house; its capture is one of those given. May be given several times')
+    for flag,what in (('--same','a place that two photos confirmed'),('--not','a place that they ruled out: the next one is looked for')): a.add_argument(flag,dest='no' if flag=='--not' else 'same',action='append',nargs=6,metavar=('A','B','DEG','X','Y','Z'),help=what+', as join printed it. May be given several times')
     a=s.add_parser('faces',formatter_class=argparse.RawDescriptionHelpFormatter,help='each wall, floor and ceiling of the model beside the scan',description="""Each wall, floor and ceiling of the model's rooms beside where the walks have it, one line for each walk and source.
 
   missed.py faces house.json walk.npz walk2.npz --room kitchen
@@ -704,7 +806,7 @@ Two lines with the same extent and an inch or two between them can be one wall t
     g.add_argument('--fit',action='store_true',help='the largest flat piece, tilted up to 60 degrees from the axis'); g.add_argument('--step',type=float,metavar='FEET',help='a table of medians over the box, one cell every FEET')
     for q in s.choices.values(): q._negative_number_matcher=re.compile(r'^-[\d.]')
     opt=p.parse_args()
-    try: dict(face=face,faces=faces,align=align,find=find,cut=cut)[opt.cmd](opt)
+    try: dict(face=face,faces=faces,align=align,join=join,find=find,cut=cut)[opt.cmd](opt)
     except BrokenPipeError: os.dup2(os.open(os.devnull,os.O_WRONLY),1)          # head has read enough
     except Exception as e:
         t=e.__traceback__

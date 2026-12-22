@@ -258,12 +258,17 @@ class Fit:
             self.equation(f"distance {q['from']} to {q['to']}", q["from"], q["to"], self.d.number(q["feet"]), q.get("give_in", 1) / 12)
         x, sure, off = self.solve()
         print("readings: what they measure, and how far the fitted walls are from them")
-        doubts = []
+        doubts, checked = [], []
         for r in sorted(self.readings, key=lambda r: -abs(off[f"reading {r.id}"][0])):
             miss, own = off[f"reading {r.id}"]  # own: how much of the answer for this length is the reading itself
             free = max(1 - own, 1e-9)
             doubts.append((abs(miss) / r.give / free ** .5, r, miss / free))  # against what all else says of this length, and how sure that is
-            print(f"  {r.id:22} {r.level} {r.a} to {r.b}: {r.feet * .3048:.3f} m, {miss * MM:+.1f} mm" + ", a slip would not show" * (r.give * (own / free) ** .5 * 12 > 1))
+            hidden = r.give * (own / free) ** .5 * 12 > 1
+            if not hidden:
+                checked.append((abs(miss / free), r.id))
+            print(f"  {r.id:22} {r.level} {r.a} to {r.b}: {r.feet * .3048:.3f} m, {miss * MM:+.1f} mm" + ", a slip would not show" * hidden)
+        if checked:
+            print(f"each reading beside what all else says of it: typically {np.median([m for m, _ in checked]) * MM:.1f} mm off, at most {max(checked)[0] * MM:.1f} mm ({max(checked)[1]}); {len(checked)} of {len(self.readings)} readings, nothing else is sure of the rest")
         for i, why in self.unused:
             print(f"  {i:22} NOT USED: {why}")
         doubts = sorted((d for d in doubts if d[0] > 4), key=lambda d: -d[0])
