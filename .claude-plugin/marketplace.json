@@ -1,0 +1,13 @@
+{
+  "name": "house-catalog",
+  "description": "The house-capture skill of the House Catalog",
+  "owner": {
+    "name": "The House Catalog authors"
+  },
+  "plugins": [
+    {
+      "name": "house-capture",
+      "source": "./skill"
+    }
+  ]
+}

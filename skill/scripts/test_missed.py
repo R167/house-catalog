@@ -1,0 +1,286 @@
+"""Places the invented walk of capture/synth.py in a house of its true size and compares what missed.py says with what is true: python -I test_missed.py   (under a minute)"""
+import contextlib
+import io
+import json
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import numpy as np
+from PIL import Image
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE / "capture")]
+import fusion
+import missed
+import roomcapture
+import synth
+
+F = 3.280839895
+X0, Y0 = 10., 20.                                   # where the corner a=0, b=0 of the invented room is in the house: x = 10 + a, y = 20 - b
+HOUSE = f"""[house]
+name = "Invented"
+slug = "invented"
+origin = "nowhere"
+[faces.main.x]
+W = {X0}
+E = {X0 + 4 * F}
+PW = {X0 + 4.12 * F}
+PE = {X0 + 7.12 * F}
+[faces.main.y]
+S = {Y0 - 5 * F}
+N = {Y0}
+[[level]]
+name = "main"
+floor = 0
+top = {2.5 * F}
+outline = [["W - .5", "S - .5"], ["PE + .5", "S - .5"], ["PE + .5", "N + .5"], ["W - .5", "N + .5"]]
+[[room]]
+slug = "a"
+name = "A"
+conf = "assumed"
+level = "main"
+ceiling = {2.5 * F}
+outline = [["W", "S"], ["E", "S"], ["E", "N"], ["W", "N"]]
+[[room]]
+slug = "b"
+name = "B"
+conf = "assumed"
+level = "main"
+ceiling = {2.5 * F}
+outline = [["PW", "S"], ["PE", "S"], ["PE", "N"], ["PW", "N"]]
+[[opening]]
+slug = "doorway"
+kind = "opening"
+level = "main"
+line = [["mid(E, PW)", {Y0 - .6 * F}], ["mid(E, PW)", {Y0 - 1.4 * F}]]
+z = [0, {2.03 * F}]
+rooms = ["a", "b"]
+conf = "assumed"
+[[opening]]
+slug = "window"
+kind = "window"
+level = "main"
+line = [[{X0 + 1.4 * F}, "N + .25"], [{X0 + 2.6 * F}, "N + .25"]]
+z = [{.9 * F}, {1.9 * F}]
+rooms = ["a"]
+conf = "assumed"
+"""
+
+
+def mesh(plain=synth.mesh):
+    """the invented phone mesh with each triangle turned to the camera, as a phone writes it"""
+    v, f, kinds = plain()
+    a, b, c = (v[f[:, i]] for i in range(3))
+    away = ((synth.world(synth.SHOTS[0][4]) - a) * np.cross(b - a, c - a)).sum(1) < 0
+    return v, np.where(away[:, None], f[:, ::-1], f).astype(f.dtype), kinds
+
+
+def run(*args):
+    """what a command prints; a refusal comes back as its one line"""
+    out, was, sys.argv = io.StringIO(), sys.argv, ["missed.py", *map(str, args)]
+    try:
+        with contextlib.redirect_stdout(out):
+            missed.main()
+    except SystemExit as e:
+        return str(e.code)
+    finally:
+        sys.argv = was
+    return out.getvalue()
+
+
+def lines(text, source):
+    """(position, points) of each surface that a source shows"""
+    return [(float(m[1]), int(m[2])) for m in re.finditer(rf"  {source} +(-?\d+\.\d\d) +(\d+) ", text)]
+
+
+class Missed(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        cls.at = pathlib.Path(cls.tmp.name)
+        folder = cls.at / "2030-01-01_100000-walk"
+        was, synth.walk, synth.mesh = synth.walk, lambda out: None, mesh       # photos and mesh are enough here, and the recording takes most of a minute to draw
+        synth.main(str(folder))
+        synth.walk = was
+        cls.zip, cls.ply, cls.walk, cls.glb = f"{folder}.zip", cls.at / "cloud.ply", cls.at / "walk.npz", cls.at / "house.glb"
+        fusion.write_cloud(cls.ply, fusion.fuse(roomcapture.Session(cls.zip), say=lambda *_: None))
+        (cls.at / "house.toml").write_text(HOUSE)
+        subprocess.run([sys.executable, "-B", "-I", str(HERE / "model" / "build.py"), str(cls.at)], check=True, capture_output=True)
+        cls.said = run("align", cls.glb, cls.zip, cls.ply, cls.walk, "--floor", 0, "--at", 12, 24, 5, 18)
+        # a slope of 6 in 12 toward y, a flight of steps and a few strays, in a file of their own
+        r = np.random.default_rng(1)
+        q = np.c_[r.uniform(0, 4, 9000), r.uniform(0, 8, 9000), np.zeros(9000)]
+        slope = q + np.c_[np.zeros((9000, 2)), 5 + .5 * q[:, 1] + r.normal(0, .01, 9000)]
+        tread = q * [1, .5, 0] + np.c_[np.full(9000, 20.), np.zeros(9000), np.floor(q[:, 1] / 2) * .6 + r.normal(0, .01, 9000)]
+        n = np.r_[np.tile(np.array([0, .5, -1]) / np.hypot(.5, 1), (9000, 1)), np.tile([0, 0, 1.], (9000, 1)), np.tile([0, 0, 1.], (12, 1))]
+        p = np.r_[slope, tread, r.uniform(40, 41, (12, 3))]
+        cls.made = cls.at / "other" / "walk.npz"
+        cls.made.parent.mkdir()
+        np.savez(cls.made, P=p.astype("f4"), N=n.astype("f4"), src=np.zeros(len(p), "u1"))
+
+    def surfaces(self, box, *want, within=.03, sources=("photo", "mesh")):
+        said = run("face", self.walk, box)
+        for source in sources:
+            got = lines(said, source)
+            self.assertEqual(len(got), len(want), said)
+            for (at, _), w in zip(got, want):
+                self.assertAlmostEqual(at, w, delta=within, msg=said)
+
+    def test_face_walls(self):
+        """each face where it is, from the side it looks to"""
+        self.surfaces("x+;9,11;5,18;1,7", X0)
+        self.surfaces("x-;22,24;5,14;1,7", X0 + 4 * F, sources=["mesh"])              # no photo looks that way
+        self.surfaces("y-;10.5,14;19,21;1,7", Y0)
+        self.assertIn("too few points", run("face", self.walk, "x-;9,11;5,18;1,7"))
+
+    def test_face_several(self):
+        """floor, bed and table are three surfaces in one box"""
+        self.surfaces("z+;10,18;5,16;-1,3", 0, .55 * F, .6 * F)
+
+    def test_face_steps(self):
+        got = lines(run("face", self.made, "z+;19,25;-1,5;-1,3"), "photo")
+        self.assertEqual([round(z, 1) for z, _ in got], [0, .6, 1.2, 1.8])
+        self.assertEqual(sum(n for _, n in got), 9000)
+
+    def test_face_fit(self):
+        said = run("face", self.made, "z-;0,4;0,8;4,10", "--fit")
+        self.assertRegex(said, r"\+6\.0\d in per ft of y")
+        self.assertRegex(said, r"tilt 26\.[56] degrees from z-")
+        self.assertIn("residual 0.11 in", said)
+
+    def test_face_table(self):
+        said = run("face", self.made, "z-;-2,4;0,8;4,10", "--step", 2)
+        rows = {r[:9].strip(): r[9:] for r in said.splitlines() if re.match(r" +\d+\.\d\d ", r)}
+        self.assertEqual(rows["1.00"].split(), ["5.50", "5.50"], said)
+        self.assertRegex(rows["7.00"], r"^ {8}(    8\.(49|50|51)){2}$", said)
+
+    def test_face_walks_of_one_name(self):
+        said = run("face", self.walk, self.made, "x+;9,11;5,18;1,7")
+        self.assertIn("other/walk.npz", said)
+        self.assertRegex(said, r"other/walk.npz +photo +too few points \(0\)")
+
+    def picture(self, *args):
+        said = run("cut", self.at / "cut.png", *args)
+        self.assertIn("cut.png: ", said)
+        return said, np.asarray(Image.open(self.at / "cut.png")).astype(int)
+
+    def test_cut_colours(self):
+        """the bed is red in the photos' colours, and the higher of two surfaces is red by height"""
+        q = 620 / 10                                                          # pixels per foot of a cut 11 wide and 10 high
+        at = lambda im, x, y: im[int((16 - y) * q), int((x - 10) * q)]
+        plan = f"{self.walk};z;1;1.2;10,21;6,16"
+        _, im = self.picture(plan, "--color", "photo")
+        r, g, b = at(im, 14.5, 11.5)
+        self.assertGreater(r, 150)
+        self.assertGreater(r - g, 90)
+        _, im = self.picture(plan, "--color", "height")
+        self.assertGreater(at(im, 14.5, 11.5)[0], 200)                        # the bed, 1.8 of -.2..2.2
+        self.assertGreater(at(im, 18.55, 9.45)[2], 150)                       # the floor
+        _, im = self.picture(plan)
+        self.assertGreater((im[..., 2] - im[..., 0] > 60).sum(), 500)         # blue for the depth of photos, as it was
+
+    def test_cut_model(self):
+        """the model's lines are there only with a model"""
+        plan = f"{self.walk};z;4;.15;9,24;3,21"
+        red = lambda im: ((im[..., 0] == 210) & (im[..., 1] == 0)).sum()
+        self.assertEqual(red(self.picture(plan)[1]), 0)
+        run("cut", self.glb, self.at / "cut.png", plan)
+        self.assertGreater(red(np.asarray(Image.open(self.at / "cut.png")).astype(int)), 500)
+
+    def test_cut_ply(self):
+        """a cloud that is not placed says its frame, and the floor is where the invented phone began over it"""
+        said, _ = self.picture(f"{self.ply};z;0;9;-15,15;-15,15", "--color", "photo")
+        self.assertIn("not placed in the house. Feet, z up", said)
+        said, _ = self.picture(f"{self.ply};z;50;1;-15,15;-15,15")
+        self.assertIn("0 points. None in this cut; the cloud spans", said)
+        said = run("face", self.ply, "z+;-20,20;-20,20;-6,-4")
+        self.assertAlmostEqual(lines(said, "photo")[0][0], synth.FLOOR * F, delta=.03, msg=said)
+
+    WALLS = ("--face", f"x+={X0}", "--face", f"x-={X0 + 4 * F}", "--face", f"y-={Y0}", "--face", f"y+={Y0 - 5 * F}")
+
+    def test_align_model(self):
+        """the walk lies where it is true, and the room, the same when turned half round, is said to fit twice"""
+        self.assertRegex(self.said, r"turned (25\.0\d|24\.9\d) degrees")
+        self.assertIn("held by surfaces across", self.said)
+        self.assertNotIn("nothing held", self.said)
+        self.assertRegex(self.said, r"a second placement fits nearly as well \(\d+% of the first\): --init (204\.9|205\.0)")
+        z = np.load(self.walk)
+        self.assertEqual((str(z["capture"]), str(z["world"]), str(z["held"])), ("2030-01-01_100000-walk", "w-a", "xyz"))
+        p = z["P"][z["src"] == 0]
+        true = lambda q: np.c_[X0 + q[:, 0], Y0 - q[:, 2], q[:, 1]]
+        raw, _, _ = missed.ply(self.ply)
+        world = np.c_[raw[:, 0], raw[:, 2], -raw[:, 1]] / F
+        self.assertLess(np.abs(p - true((world - synth.ORIGIN) @ synth.M * F)).max(), .06)
+
+    def test_align_faces(self):
+        """walls that are known place it as well as the model does; a wrong one is said to be off"""
+        out = self.at / "faces.npz"
+        said = run("align", self.zip, self.ply, out, *self.WALLS)
+        self.assertRegex(said, r"known face y-=20: .*mesh 20\.00, [+-]0\.0 in")
+        self.assertIn("a second placement fits nearly as well", said)
+        said = run("align", self.zip, self.ply, out, *self.WALLS, "--init", 25, 16.5, 11.8)
+        self.assertNotIn("WARNING", said)
+        self.assertAlmostEqual(lines(run("face", out, "z+;11,16;10.5,14;1,1.9"), "photo")[0][0], .55 * F, delta=.03)          # the bed is where it is true
+        said = run("align", self.zip, self.ply, out, *self.WALLS[:2], "--face", f"x-={X0 + 4 * F + .2}", *self.WALLS[4:], "--init", 25, 16.5, 11.8)
+        off = [float(v) for v in re.findall(r"known face x.*?mesh \S+ ([+-]\d+\.\d) in", said)]
+        self.assertEqual(len(off), 2, said)
+        self.assertAlmostEqual(off[0] - off[1], 2.4, delta=.2, msg=said)
+
+    def test_align_alone(self):
+        """without a model, a face or the zip the walls run along the axes, and it is said that nothing holds x and y"""
+        out = self.at / "alone.npz"
+        said = run("align", self.ply, out)
+        self.assertEqual(len(re.findall("WARNING: nothing held [xy]: its 0 is where the phone began", said)), 2, said)
+        self.assertEqual(str(np.load(out)["held"]), "z")
+        self.assertAlmostEqual(lines(run("face", out, "z+;-20,20;-20,20;-1,1"), "photo")[0][0], 0, delta=.03)
+        said = run("align", self.ply, out, "--face", f"y-={Y0}")
+        self.assertRegex(said, "nothing held x")
+        self.assertNotIn("nothing held y", said)
+
+    def test_faces(self):
+        """the true model is off by nothing, and a wall moved in it by .2 ft is off by that"""
+        house = json.loads((self.at / "house.json").read_text())
+        off = lambda said: {(m[1], m[2]): float(m[3]) for m in re.finditer(r"^  ([xyz][+-]) .*  (photo|mesh) +-?\d+\.\d\d +([+-]\d+\.\d) in", said, re.M)}
+        got = off(run("faces", self.at / "house.json", self.walk, "--room", "a"))
+        self.assertEqual({k for k, s in got if s == "mesh"}, {"x+", "x-", "y+", "y-", "z+", "z-"})
+        self.assertLess(max(abs(v) for v in got.values()), .35, got)
+        a = next(r for r in house["places"] if r["slug"] == "a")
+        a["polygon_ft"] = [[x + .2 if x < X0 + 1 else x, y] for x, y in a["polygon_ft"]]
+        (self.at / "moved.json").write_text(json.dumps(house))
+        got = off(run("faces", self.at / "moved.json", self.walk))
+        self.assertAlmostEqual(got["x+", "mesh"], -2.4, delta=.35)
+        self.assertLess(abs(got["x-", "mesh"]), .35)
+        alone = self.at / "nowhere.npz"
+        run("align", self.ply, alone)
+        for args, want in (((self.at / "house.json", alone), "no place in the house"), ((self.at / "house.toml", self.walk), "is no house.json"), ((self.at / "house.json", self.walk, "--room", "c"), "There are a, b")):
+            self.assertIn(want, run("faces", *args))
+
+    def test_refusals(self):
+        """one line that says what to do"""
+        for args, want in (((self.ply,), "last the file to write"), ((self.glb, self.ply, "w.npz"), "needs --floor"), (("none.zip", self.ply, "w.npz"), "no capture none.zip"), ((self.ply, "w.npz", "--face", "x=3"), "cannot read the face"),
+                           ((self.glb, self.ply, "w.npz", "--floor", 0, "--at", 500, 510, 0, 9), "make the box larger"), ((self.glb, self.ply, "w.npz", "--floor", 90, "--at", 0, 50, 0, 50), "nothing near a floor")):
+            said = run("align", *args)
+            self.assertIn(want, said)
+            self.assertNotIn("Traceback", said)
+        plan = f"{self.walk};z;4;.15;9,24;3,21"
+        for args, want in (((plan,), "name the picture"), (("cut.png", f"{self.walk};z;4;9,24;3,21"), "cannot read the cut"), (("cut.gif", plan), "end in .png"), (("none.glb", "cut.png", plan), "no file none.glb"),
+                           ((self.at / "house.toml", "cut.png", plan), "is no model"), (("cut.png", f"{self.at / 'house.toml'};z;4;.15;9,24;3,21"), "is no placed walk"), (("none/cut.png", plan), "cannot write"),
+                           (("cut.png", f"{self.made};z;4;.15;9,24;3,21", "--color", "photo"), "has no colours")):
+            said = run("cut", *args)
+            self.assertIn(want, said)
+            self.assertNotIn("\n", said)
+        box = "x+;9,11;5,18;1,7"
+        for args, want in (((self.walk,), "name a walk and a box"), ((self.walk, "x;9,11;5,18;1,7"), "cannot read the box"), ((self.walk, "x+;11,9;5,18;1,7"), "smaller number first"), (("none.npz", box), "no file none.npz"),
+                           ((self.at / "house.toml", box), "missed.py align"), ((self.walk, box, "--step", 0), "length in feet"), ((self.walk, box, "--step", .001), "larger --step")):
+            said = run("face", *args)
+            self.assertIn(want, said)
+            self.assertNotIn("\n", said)
+
+
+if __name__ == "__main__":
+    unittest.main()

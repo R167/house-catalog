@@ -1,0 +1,9 @@
+id,from,to,distance,unit,approx,note
+U1,uW,uLE,3.741,m,,
+U2,uS,uN,5.729,m,,
+U3,uHS,uN,4.413,m,,
+U4,uHW,uHE,2.209,m,,
+U5,uRW,uRE,1.975,m,,
+U6,uRN,uS,3.149,m,,
+U7,uBS,uN,2.458,m,,
+U8,uHW,uRE,4.312,m,yes,over the doors

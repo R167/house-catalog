@@ -1,0 +1,8 @@
+# What the fit knows besides the readings.
+
+[[distance]]           # from a scan, for what no reading reaches
+from = "uCN"
+to = "uHS"
+feet = 0.4
+give_in = 0.5
+why = "thickness of the closet's wall at its door, scan"

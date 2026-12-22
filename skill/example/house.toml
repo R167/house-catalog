@@ -1,0 +1,543 @@
+# An invented house: two floors, a stair that turns, a gable roof with sloped ceilings under it, and a kitchen wing with its own roof.
+# Feet. x to the right along the front, y from the front to the back, z up. references/building.md says what each table takes.
+
+[house]
+name = "Example house"
+slug = "example"
+origin = "outside front left corner, at the main finished floor"
+x = "along the front, to the right for somebody who looks at the house from the street"
+y = "from the street wall to the back"
+
+# ---- wall faces: one number for each, used by everything that touches it. These are off a plan.
+[faces.main.x]
+W = 0.5        # inside of the left outside wall
+LE = 13.0      # living room, hall side
+HW = 13.4      # hall, living room side
+HE = 20.4      # hall, right side
+DW = 20.8      # dining room and bath, hall side
+DE = 27.5      # dining room and bath, right side
+KW = 27.9      # kitchen, dining room side
+KE = 39.5      # inside of the right outside wall
+
+[faces.main.y]
+S = 0.5        # inside of the street wall
+DN = 10.8      # dining room, bath side
+BS = 11.2      # bath, dining room side
+KN = 12.5      # inside of the kitchen's back wall
+N = 19.5       # inside of the back wall
+
+[faces.upper.x]
+uW = 0.5
+uLE = 13.0     # left bedroom, landing side
+uHW = "HW"     # landing and stairwell, left side: one wall on both floors
+uHE = 20.4     # landing, right side
+uRW = 20.8     # right bedroom and bath, landing side
+uRE = 27.5
+
+[faces.upper.y]
+uS = 0.5
+uCN = 4.6      # closet, landing side
+uHS = 5.0      # landing, closet side
+uRN = 10.8     # right bedroom, bath side
+uBS = 11.2     # bath, bedroom side
+uN = 19.5
+
+[numbers]
+OPEN = "HW + 3.0"   # the open side of the stairs
+TURN = "N - 3.0"    # where they begin to turn
+WELL = 9.4          # the front edge of the stairwell in the upper floor
+
+# ---- levels, lowest first
+[[level]]
+name = "main"
+floor = 0
+top = 8.5           # its walls end where the structure of the next floor begins
+foundation = -5.5   # the ground falls to the back
+outline = [[0, 0], [40, 0], [40, 13], [28, 13], [28, 20], [0, 20]]
+conf = "datum"
+
+[[level]]
+name = "upper"
+floor = 9.2
+under = 8.5
+top = 25            # no flat end: the roofs cut these walls, so the gables come by themselves
+roofs = ["roof_front", "roof_back"]
+outline = [[0, 0], [28, 0], [28, 20], [0, 20]]
+conf = "assumed"
+why = "14 risers of 7.9 in, counted on the stairs"
+
+[[hole]]            # the stairwell: no structure, floor or ceiling there
+level = "upper"
+outline = [["uHW", "WELL"], ["OPEN", "WELL"], ["OPEN", "uN"], ["uHW", "uN"]]
+
+# ---- rooms: inside faces
+[[room]]
+slug = "main-living-room"
+name = "Living Room"
+level = "main"
+outline = [["W", "S"], ["LE", "S"], ["LE", "N"], ["W", "N"]]
+ceiling = 8.3
+conf = "plan"
+
+[[room]]
+slug = "main-hall"
+name = "Hall"
+level = "main"
+kind = "hall"
+outline = [["HW", "S"], ["HE", "S"], ["HE", "N"], ["HW", "N"]]
+ceiling = 8.3
+conf = "plan"
+
+[[room]]
+slug = "main-dining-room"
+name = "Dining Room"
+level = "main"
+outline = [["DW", "S"], ["DE", "S"], ["DE", "DN"], ["DW", "DN"]]
+ceiling = 8.3
+conf = "plan"
+
+[[room]]
+slug = "main-bath"
+name = "Bath (main)"
+level = "main"
+outline = [["DW", "BS"], ["DE", "BS"], ["DE", "N"], ["DW", "N"]]
+ceiling = 8.3
+raised = 0.06       # its tile lies this much over the hall's floor
+material = "tile"
+conf = "plan"
+
+[[room]]
+slug = "main-kitchen"
+name = "Kitchen"
+level = "main"
+outline = [["KW", "S"], ["KE", "S"], ["KE", "KN"], ["KW", "KN"]]
+ceiling = 8.3
+material = "tile"
+conf = "plan"
+
+[[room]]
+slug = "upper-bedroom-left"
+name = "Bedroom (left)"
+level = "upper"
+outline = [["uW", "uS"], ["uLE", "uS"], ["uLE", "uN"], ["uW", "uN"]]
+ceiling = 8.0       # at its highest
+slope = {axis = "y", at = [[0.5, 5.9], [4, 8], [16, 8], [19.5, 5.9]]}
+material = "carpet"
+conf = "plan"
+
+[[room]]
+slug = "upper-closet"
+name = "Closet (upper)"
+level = "upper"
+kind = "closet"
+outline = [["uHW", "uS"], ["uHE", "uS"], ["uHE", "uCN"], ["uHW", "uCN"]]
+ceiling = 8.0
+slope = {axis = "y", at = [[0.5, 5.9], [4, 8], [5, 8]]}
+conf = "plan"
+
+[[room]]
+slug = "upper-landing"
+name = "Landing"
+level = "upper"
+kind = "hall"
+outline = [["uHW", "uHS"], ["uHE", "uHS"], ["uHE", "uN"], ["OPEN", "uN"], ["OPEN", "TURN"], ["OPEN + .4", "TURN"], ["OPEN + .4", "WELL - .4"], ["uHW", "WELL - .4"]]
+ceiling = 8.0
+slope = {axis = "y", at = [[4, 8], [16, 8], [19.5, 5.9]]}
+conf = "plan"
+
+[[room]]
+slug = "upper-stairwell"
+name = "Stairwell"
+level = "upper"
+kind = "stair"
+outline = [["uHW", "WELL"], ["OPEN", "WELL"], ["OPEN", "uN"], ["uHW", "uN"]]
+floor = false
+ceiling = 8.0
+slope = {axis = "y", at = [[4, 8], [16, 8], [19.5, 5.9]]}
+conf = "plan"
+
+[[room]]
+slug = "upper-bedroom-right"
+name = "Bedroom (right)"
+level = "upper"
+outline = [["uRW", "uS"], ["uRE", "uS"], ["uRE", "uRN"], ["uRW", "uRN"]]
+ceiling = 8.0
+slope = {axis = "y", at = [[0.5, 5.9], [4, 8], [11, 8]]}
+material = "carpet"
+conf = "plan"
+
+[[room]]
+slug = "upper-bath"
+name = "Bath (upper)"
+level = "upper"
+outline = [["uRW", "uBS"], ["uRE", "uBS"], ["uRE", "uN"], ["uRW", "uN"]]
+ceiling = 8.0
+slope = {axis = "y", at = [[11, 8], [16, 8], [19.5, 5.9]]}
+material = "tile"
+conf = "plan"
+
+# ---- stairs: ten straight steps to the back, then three that turn to the right and end at the landing
+[[stair]]
+slug = "stairs-main-upper"
+level = "main"
+to = 9.2
+risers = 14
+tread = {thick = 0.09, nose = 0.1}
+under = 1.0         # the plaster below climbs along, this far under the edges of the treads
+boards = {high = 0.35, lines = [[["HW", "TURN - 8.4"], ["HW", "N"]], [["HW", "N"], ["OPEN", "N"]]]}
+conf = "assumed"
+
+[[stair.flight]]
+outline = [["HW", 8.0], ["OPEN", 8.0], ["OPEN", "TURN"], ["HW", "TURN"]]
+edges = [{first = [["OPEN", "TURN - 8.5"], ["HW", "TURN - 8.5"]], step = [0, 0.85], count = 10}]
+
+[[stair.flight]]
+outline = [["HW", "TURN"], ["OPEN", "TURN"], ["OPEN", "N"], ["HW", "N"]]
+edges = [
+  [["OPEN", "TURN"], ["HW", "TURN"]],
+  [["OPEN", "TURN"], ["HW", "TURN + 1.732"]],
+  [["OPEN", "TURN"], ["OPEN - 1.732", "N"]],
+]
+
+[[add]]             # the low wall around the stairwell
+to = ["walls_upper_interior"]
+solid = [{box = ["OPEN", "OPEN + .4", "WELL - .4", "TURN", 9.18, 12.2]}, {box = ["uHW", "OPEN + .4", "WELL - .4", "WELL", 9.18, 12.2]}]
+
+[[cut]]             # and what the builder filled over it, where no room is
+from = ["walls_upper_interior"]
+solid = [{box = ["OPEN", "OPEN + .4", "WELL - .4", "TURN", 12.2, 25]}, {box = ["uHW", "OPEN + .4", "WELL - .4", "WELL", 12.2, 25]}]
+
+[[part]]            # the ceiling goes on over that wall
+name = "feature_stairwell-ceiling"
+parent = "level_upper"
+
+[[part]]
+name = "ceil_stairwell-edge"
+parent = "feature_stairwell-ceiling"
+material = "ceiling"
+solid = [
+  {box = ["uHW", "OPEN + .4", "WELL - .4", "WELL", 17.2, 17.22]},
+  {box = ["OPEN", "OPEN + .4", "WELL", 16, 17.2, 17.22]},
+  {across = "x", outline = [[16, 17.2], ["TURN", 16.9], ["TURN", 16.92], [16, 17.22]], span = ["OPEN", "OPEN + .4"]},
+]
+
+[[fireplace]]       # in the living room, on the left wall; its firebox goes on into the wall
+slug = "living-fireplace"
+level = "main"
+face = [["W + 1.1", 18.5], ["W + 1.1", 13.5]]
+deep = 1.1
+top = 4.4
+firebox = [[1.2, 0], [1.6, 1.4], [3.4, 1.4], [3.8, 0]]
+high = 2.5
+lintel = 0.7        # bricks on end over the opening
+cap = 0.35          # and along the top
+cut = ["walls_main_exterior"]
+conf = "assumed"
+
+[[part]]
+name = "feature_living-mantel"
+parent = "feature_living-fireplace"
+material = "wood"
+solid = [{box = ["W + .01", "W + 1.4", 13.3, 18.7, 4.401, 4.6]}]
+conf = "assumed"
+
+[[part]]
+name = "feature_living-hearth"
+parent = "feature_living-fireplace"
+material = "brick"
+solid = [{box = ["W + 1.101", "W + 2.6", 13.5, 18.5, 0.001, 0.03]}]
+conf = "assumed"
+
+[[part]]
+name = "chimney"
+parent = "roof"
+material = "brick"
+solid = [{box = [-1.3, -0.01, 14.6, 17.4, -5, 21]}]
+conf = "assumed"
+
+[[cut]]             # a niche for a telephone in the hall's right wall
+from = ["walls_main_interior"]
+solid = [{box = ["HE - .1", "HE + .3", 6.0, 7.2, 3.2, 4.8]}]
+
+# ---- doors, windows and openings: the line is along the middle of the wall
+[[opening]]
+slug = "main-front-door"
+kind = "door"
+level = "main"
+line = [[17.0, "mid(0, S)"], [20.0, "mid(0, S)"]]
+z = [0, 6.7]
+rooms = ["ext-porch", "main-hall"]
+material = "wood"
+conf = "plan"
+
+[[opening]]
+slug = "main-living-opening"
+kind = "opening"
+level = "main"
+line = [["mid(LE, HW)", 1.5], ["mid(LE, HW)", 6.5]]
+z = [0, 7.0]
+rooms = ["main-hall", "main-living-room"]
+conf = "plan"
+
+[[opening]]
+slug = "main-dining-door"
+kind = "door"
+level = "main"
+line = [["mid(HE, DW)", 2.0], ["mid(HE, DW)", 4.7]]
+z = [0, 6.7]
+rooms = ["main-hall", "main-dining-room"]
+conf = "plan"
+
+[[opening]]
+slug = "main-bath-door"
+kind = "door"
+level = "main"
+line = [["mid(HE, DW)", 12.0], ["mid(HE, DW)", 14.5]]
+leaf_out = -0.1   # its leaf sits near the bath's side of the wall, to the right of the line
+z = [0, 6.7]
+rooms = ["main-bath", "main-hall"]
+conf = "plan"
+
+[[opening]]
+slug = "main-kitchen-opening"
+kind = "opening"
+level = "main"
+line = [["mid(DE, KW)", 3.0], ["mid(DE, KW)", 7.5]]
+z = [0, 7.0]
+rooms = ["main-dining-room", "main-kitchen"]
+conf = "plan"
+
+[[opening]]
+slug = "main-deck-door"
+kind = "door"
+level = "main"
+line = [[4.0, "mid(N, 20)"], [7.0, "mid(N, 20)"]]
+z = [0, 6.7]
+rooms = ["main-living-room", "ext-deck"]
+conf = "plan"
+
+[[opening]]
+slug = "main-living-window"
+kind = "window"
+level = "main"
+line = [[0.35, "mid(0, S)"], [8.0, "mid(0, S)"]]
+z = [2.2, 6.8]
+panes = 3
+rooms = ["main-living-room"]
+corner = "main-living-window-side"   # the two meet at the corner of the house, with only a post between them
+conf = "plan"
+
+[[opening]]
+slug = "main-living-window-side"
+kind = "window"
+level = "main"
+line = [["mid(0, W)", 0.35], ["mid(0, W)", 3.5]]
+z = [2.2, 6.8]
+rooms = ["main-living-room"]
+conf = "plan"
+
+[[opening]]
+slug = "main-dining-window"
+kind = "window"
+level = "main"
+line = [[22.0, "mid(0, S)"], [26.5, "mid(0, S)"]]
+z = [2.8, 6.8]
+rooms = ["main-dining-room"]
+conf = "plan"
+
+[[opening]]
+slug = "main-bath-window"
+kind = "window"
+level = "main"
+line = [[23.0, "mid(N, 20)"], [25.0, "mid(N, 20)"]]
+z = [4.0, 6.8]
+rooms = ["main-bath"]
+conf = "plan"
+
+[[opening]]
+slug = "main-kitchen-window"
+kind = "window"
+level = "main"
+line = [["mid(KE, 40)", 4.0], ["mid(KE, 40)", 9.0]]
+z = [3.6, 6.8]
+rooms = ["main-kitchen"]
+conf = "plan"
+
+[[opening]]
+slug = "upper-bedroom-left-door"
+kind = "door"
+level = "upper"
+line = [["mid(uLE, uHW)", 5.6], ["mid(uLE, uHW)", 8.3]]
+z = [0, 6.7]
+rooms = ["upper-landing", "upper-bedroom-left"]
+conf = "plan"
+
+[[opening]]
+slug = "upper-closet-door"
+kind = "door"
+level = "upper"
+line = [[15.5, "mid(uCN, uHS)"], [18.0, "mid(uCN, uHS)"]]
+z = [0, 6.7]
+rooms = ["upper-landing", "upper-closet"]
+conf = "plan"
+
+[[opening]]
+slug = "upper-bedroom-right-door"
+kind = "door"
+level = "upper"
+line = [["mid(uHE, uRW)", 6.0], ["mid(uHE, uRW)", 8.7]]
+z = [0, 6.7]
+rooms = ["upper-landing", "upper-bedroom-right"]
+conf = "plan"
+
+[[opening]]
+slug = "upper-bath-door"
+kind = "door"
+level = "upper"
+line = [["mid(uHE, uRW)", 12.0], ["mid(uHE, uRW)", 14.5]]
+z = [0, 6.7]
+rooms = ["upper-landing", "upper-bath"]
+conf = "plan"
+
+[[opening]]
+slug = "upper-bedroom-left-window"
+kind = "window"
+level = "upper"
+line = [["mid(0, uW)", 7.5], ["mid(0, uW)", 12.5]]
+z = [2.5, 6.8]
+rooms = ["upper-bedroom-left"]
+conf = "plan"
+
+[[opening]]
+slug = "upper-bath-window"
+kind = "window"
+level = "upper"
+line = [["mid(uRE, 28)", 14.0], ["mid(uRE, 28)", 16.5]]
+z = [4.2, 6.8]
+rooms = ["upper-bath"]
+conf = "plan"
+
+# ---- roofs: each is a flat slope, given by two places of (y or x, height of its top)
+[[roof]]
+slug = "roof_front"
+outline = [[-0.8, -0.9], [28.8, -0.9], [28.8, 10], [-0.8, 10]]
+slope = [[0, 15.6], [10, 22.1]]
+conf = "assumed"
+
+[[roof]]
+slug = "roof_back"
+outline = [[-0.8, 10], [28.8, 10], [28.8, 20.9], [-0.8, 20.9]]
+slope = [[10, 22.1], [20, 15.6]]
+conf = "assumed"
+
+[[roof]]            # over the kitchen; it goes 0.1 ft into the wall of the upper floor, never only up to it
+slug = "roof_kitchen"
+axis = "x"
+outline = [[27.9, -0.7], [40.8, -0.7], [40.8, 13.7], [27.9, 13.7]]
+slope = [[28, 12.4], [40, 9.2]]
+conf = "assumed"
+
+[[attic]]           # the walls between the kitchen's flat ceiling and that roof
+name = "kitchen"
+outline = [[28, 0], [40, 0], [40, 13], [28, 13]]
+base = 8.5
+roofs = ["roof_kitchen"]
+gables = [{name = "gable_kitchen-front", x = [27, 41], y = [-1, 0.5]}, {name = "gable_kitchen-back", x = [27, 41], y = [12.5, 14]}]
+
+# ---- outdoors
+[[outdoor]]
+slug = "ext-porch"
+name = "Porch"
+level = "main"
+outline = [[15, -6], [22, -6], [22, 0], [15, 0]]
+z = -0.3
+sheet = {x = [15, 22], y = [-6, 0.1], z = [[-0.45, -0.45], [-0.25, -0.25]], thick = 1.0}   # it falls away from the house
+conf = "assumed"
+
+[[outdoor]]
+slug = "ext-deck"
+name = "Deck"
+level = "main"
+outline = [[1, 20], [12, 20], [12, 29], [1, 29]]
+z = -0.2
+thick = 0.12
+material = "deck"
+conf = "assumed"
+
+[[deck]]            # what carries it, and its rails; the gap in them is for the steps
+of = "ext-deck"
+joists = {at = {from = 1.0, apart = 1.333}, under = -0.9}
+boards = {from = 20.0, apart = 0.48, gap = 0.03, material = "deck"}
+beam = {lines = [[[1.2, 28.2], [11.8, 28.2]]], wide = 0.3, under = -1.5}
+posts = {at = [[1.5, 28.2], [6.5, 28.2], [11.5, 28.2]], wide = 0.3, z = [-2.6, -1.501]}
+rail = {lines = [[[1.2, 20.3], [1.2, 28.8], [11.8, 28.8], [11.8, 26.3]], [[11.8, 23.2], [11.8, 20.3]]], high = 3.2, bars = [0.5, 1.0, 1.5, 2.0, 2.5]}
+conf = "assumed"
+
+[[stair]]   # from the deck to the yard: no outline, so each tread is the four corners of its edge and the next, and the last edge is the deck's
+slug = "steps-deck"
+node = "steps_deck"
+parent = "site"
+level = "main"
+from = -1.72
+to = -0.2
+risers = 3
+deep = 0.9
+material = "wood"
+conf = "assumed"
+
+[[stair.flight]]
+edges = [[[14.0, 23.0], [14.0, 26.5]], [[13.0, 23.3], [13.0, 26.2]], [[12.0, 23.5], [12.0, 26.0]]]
+
+[[outdoor]]         # it falls from the street to the wall of the kitchen, less at its right edge, and is wider at the street
+slug = "ext-driveway"
+name = "Driveway"
+level = "main"
+outline = [[29, -20], [41, -20], [38, -15], [38, -0.5], [29, -0.5]]
+z = -1.6
+sheet = {x = [29, 38, 41], y = [-20, -10, -0.5], z = [[0.2, 0.6, 0.6], [-0.7, -0.3, -0.2], [-1.6, -1.3, -1.2]], thick = 0.3}
+trim = true
+conf = "assumed"
+
+[[stair]]           # beside the kitchen, down to the yard behind it, with a turn
+slug = "steps-side"
+node = "steps_side"
+parent = "site"
+level = "main"
+from = -4.7
+to = -1.2
+risers = 7
+deep = 1.1
+material = "concrete"
+conf = "assumed"
+
+[[stair.flight]]
+edges = [[[39.5, 18.0], [38.5, 21.0]], [[40.6, 17.6], [40.0, 20.7]], [[41.3, 16.5], [43.0, 19.6]], [[41.4, 15.4], [44.4, 16.9]], [[41.4, 14.4], [44.4, 14.4]], [[41.4, 13.2], [44.4, 13.2]], [[41.4, 12.0], [44.4, 12.0]]]
+
+[[ground]]          # high at the street, low behind the house
+name = "terrain_yard"
+at = [
+  [-12, -20, 0.2], [14, -20, 0.2], [52, -20, 0.6], [-12, 0, -0.9], [0, 0, -0.9], [14, -7, -0.6], [23, -7, -0.6], [28, 0, -0.9], [39.5, 0, -1.2], [52, 0, -1.2], [46, 11, -1.3], [40.5, 11, -1.3],
+  [-12, 20, -1.7], [0, 20, -1.7], [13, 20, -1.7], [28, 14, -2.6], [28, 20, -3.4], [40, 13.5, -3.0], [52, 16, -2.6],
+  [-12, 36, -2.6], [14, 36, -3.6], [34, 24, -4.7], [34, 36, -4.7], [52, 36, -4.7], [52, 24, -4.2],
+]
+follow = ["steps-side", "steps-deck", "ext-driveway"]
+bottom = -8
+less = [{prism = "level main", z = [-8.1, 1]}]
+conf = "assumed"
+
+[[fence]]           # along the street, with a gate on the way to the porch: level from post to post, stepping up with the ground; then down along the driveway
+name = "front"
+from = [-10, -18]
+side = "right"      # its boards face the street
+bays = [
+  {to = [-2, -18], top = 4.2, bottom = 0.2},
+  {to = [6, -18], top = 4.2, bottom = 0.2},
+  {to = [16, -18], top = 4.4, bottom = 0.2},
+  {to = [20, -18], top = 3.8, bottom = 0.3, kind = "gate"},
+  {to = [27.5, -18], top = 4.6, bottom = 0.2},
+  {to = [27.5, -11], top = [4.2, 3.7], bottom = [0.1, -0.5]},
+]
+boards = {gap = 0.08}
+rail = {}
+cap = {gap = 0.3}   # open between the cap and the rail
+conf = "assumed"

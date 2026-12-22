@@ -1,0 +1,6 @@
+{
+  "name": "house-capture",
+  "description": "Turn iPhone LiDAR walks, photos and laser readings into a measured 3D model of a house and records of what is in it",
+  "license": "Apache-2.0",
+  "repository": "https://github.com/R167/house-catalog"
+}

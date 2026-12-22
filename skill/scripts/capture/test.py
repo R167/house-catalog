@@ -1,0 +1,711 @@
+"""Makes the invented capture and compares what the reader says of it with what is true: test.py [--keep FOLDER] [PART ...]
+
+Without a PART all of them, in about three minutes. PARTS at the end has their names. --keep makes the capture once, in that folder, and uses it again."""
+import argparse
+import json
+import os
+import pathlib
+import shutil
+import sys
+import types
+import subprocess
+import tempfile
+import tomllib
+import zipfile
+import zlib
+
+import numpy as np
+from PIL import Image
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import checked
+import depthview
+import fusion
+import roomcapture as rc
+import synth
+import walls
+
+bad = 0
+
+
+def check(name, got, want, tol):
+    global bad
+    ok = got is not None and abs(got - want) <= tol
+    bad += not ok
+    print(f"  {'ok  ' if ok else 'FAIL'} {name:34} {'-' if got is None else format(got, '.3f')}  want {want:.3f} +-{tol}")
+
+
+def yes(name, cond):
+    global bad
+    bad += not cond
+    print(f"  {'ok  ' if cond else 'FAIL'} {name}")
+
+
+# Worked by hand, so it does not share the generator's code: a camera at the origin looking along -z.
+c = rc.Camera([[100, 0, 50], [0, 100, 40], [0, 0, 1]], np.eye(4), 101, 81)
+yes("pixel right of centre is +x, below is -y", np.allclose(c.unproject(150, 140, 2.0), [2, -2, -2]))
+yes("projection inverts it", np.allclose(c.project([2, -2, -2]), (150, 140, 2)))
+
+
+def reads(path, truth):
+    s = rc.Session(str(path))
+    for id, st in s.stills.items():
+        t = truth[id]
+        what = t["what"]
+        print(f"still {id}: {what}, turned {t['hold']}")
+        px = np.array(t["px"])
+        vx, vy = st.to_view(px[:, 0], px[:, 1])
+        im = np.asarray(st.view()).astype(int)
+        yes("view is upright (portrait shots are tall)", (im.shape[0] > im.shape[1]) == (t["hold"] in (90, 270)))
+        x0, y0, x1, y1 = vx.min(), vy.min(), vx.max(), vy.max()
+        h, w = im.shape[:2]
+        if what == "window":
+            yes("corners read top-left first in the view", vx[0] < vx[1] and vy[0] < vy[3])
+            ctr = im[int(vy.mean()), int(vx.mean())]
+            yes("window is blue where the box says it is", ctr[2] > ctr[0] + 60)
+            for how, r in (("box", st.measure_box(x0, y0, x1, y1)), ("quad", st.measure_quad(list(zip(vx, vy))))):
+                yes(f"{how}: seen as flat on a wall", r.get("shape") == "flat on a wall")
+                check(f"{how} width", r.get("width"), 1.2, 0.04 if how == "quad" else 0.06)
+                check(f"{how} height", r.get("height"), 1.0, 0.04 if how == "quad" else 0.10)
+                check(f"{how} sill above floor", r.get("bottom_above_floor"), 0.9, 0.04 if how == "quad" else 0.06)
+                if s.walls(st.world) and how == "quad":
+                    d = min((v["distance"] for v in r["walls"]), default=None)
+                    check("quad to the side wall", d, 1.4, 0.05)
+            continue
+        lo, hi = synth.BED if what == "bed" else synth.TABLE
+        size = hi - lo
+        r = st.measure_box(max(0, x0 - 20), max(0, y0 - 20), min(w, x1 + 20), min(h, y1 + 20))
+        if "error" in r:
+            yes(r["error"], False); continue
+        got = sorted([r["width"], r["depth"]])
+        check("long side", got[1], max(size[0], size[2]), 0.07)
+        check("short side", got[0], min(size[0], size[2]), 0.07)
+        check("top above floor", r.get("top_above_floor"), size[1], 0.04)
+        if id == "0007":
+            yes("flagged as not trusted for placement, other world", not r["placement_trusted"] and r["world"] == "w-b")
+            continue
+        check("gap to the wall at its head", min(v["distance"] for v in r["walls"]), lo[0], 0.06)
+        off = np.linalg.norm((r["center"] - synth.world((lo + hi) / 2))[[0, 2]])
+        check("centre, horizontal error", off, 0, 0.06)
+        p = st.measure_point((w - 1) / 2, (h - 1) / 2)
+        check("centre pixel to true surface point", float(np.linalg.norm(p["position"] - np.array(t["center_hit"]))), 0, 0.03)
+
+    m = s.marks()
+    yes("7 marks", len(m) == 7)
+    yes("speech around the bed mark", "this here [HERE] is the bed" in m[0]["speech"].replace("so ", "") or "[HERE]" in m[0]["speech"] and "bed" in m[0]["speech"])
+    yes("no speech leaks between marks", "window" in m[2]["speech"] and "bed" not in m[2]["speech"])
+    print("   ", m[0]["speech"])
+    e = rc.convention_error(s)
+    if e is not None:
+        check("axes check, px", e, 0, 1)
+
+    if "frames.jsonl" in s.names:
+        print("the recording of every frame")
+        st = fusion.Stream(s)
+        film, deep = [r for r in st.rows if r.get("video") is not None], [r for r in st.rows if r.get("depth")]
+        yes(f"{len(st.rows)} rows, {len(film)} with video, {len(deep)} with depth", len(deep) == 340 and len(st.rows) == 1020 and len(film) in (0, 340))
+        yes("K is written once, not in every row", sum("K" in json.loads(l) for l in s.read("frames.jsonl").splitlines() if l.endswith(b"}")) == 1)
+        z, conf = st.depth(deep[0])
+        r0 = deep[0]
+        true, _, kind = synth.render(st.camera(r0, 256, 192).K, st.fix(r0) @ np.array(r0["T"]), 256, 192, [synth.visitor(r0["t"])])
+        yes("a depth map comes back as it was, not a number included", np.isnan(z[0, 0]) and np.nanmedian(abs(z - true)[conf == 2]) < .01 and set(np.unique(conf)) <= {0, 1, 2})
+        n = [len(list(fusion.stream_maps(s, "w-a", rate=k))) for k in (None, 5)]
+        yes(f"half the maps on request ({n[1]} of {n[0]})", .4 < n[1] / n[0] < .6)
+        if film:
+            times = fusion.video_times(s.url("video/000.mov"))
+            yes(f"every picture has its row, to the microsecond ({len(times)} pictures)", len(times) == len(film) and abs(times - [r["pts"] for r in film]).max() <= 1)
+            off = [np.median(abs(rgb.astype(float) - synth.render(np.array(r["K"], float), st.camera(r).T, *r["size"], [synth.visitor(r["t"])])[1])) for r, rgb in st.pictures(film[::40])]
+            yes(f"pictures show what their own pose sees (colour off by {max(off or [99]):.1f})", len(off) > 6 and max(off) < 12)
+            with tempfile.TemporaryDirectory() as d:
+                made = fusion.save_frames(s, d, [17.0, 18.5])
+                yes("frames: two upright files near the times asked for", len(made) == 2 and all(abs(m["t"] - m["asked"]) <= .26 and Image.open(m["file"]).size == (240, 320) for m in made))
+        c = fusion.fuse(s, "w-a", say=lambda *_: None)
+        p, n = (c["p"] - synth.ORIGIN) @ synth.M, c["n"] @ synth.M
+        name = "fused"
+        for axis, length in ((0, 4.0), (1, 2.5), (2, 5.0)):
+            o = [i for i in range(3) if i != axis]
+            mid = (abs(n[:, axis]) > .97) & (p[:, o[0]] > .3) & (p[:, o[0]] < synth.ROOM[o[0]] - .3) & (p[:, o[1]] > .3) & (p[:, o[1]] < synth.ROOM[o[1]] - .3)
+            lo, hi = p[mid & (abs(p[:, axis]) < .1)][:, axis], p[mid & (abs(p[:, axis] - length) < .1)][:, axis]
+            check(f"{name}: {'length height width'.split()[axis]}", np.median(hi) - np.median(lo), length, .006)
+        yes(f"{name}: walls are thin ({1000 * np.std(hi):.1f} mm)", np.std(hi) < .004)
+        body = (p[:, 2] > 3.55) & (p[:, 2] < 4.0) & (p[:, 0] > .6) & (p[:, 0] < 3.9) & (p[:, 1] > .7) & (p[:, 1] < 1.65)
+        yes(f"who walked through is gone ({body.sum()} points left of {len(p)})", body.sum() < .001 * len(p))
+        bed = (abs(p[:, 1] - .55) < .02) & (p[:, 0] > .3) & (p[:, 0] < 1.9) & (p[:, 2] > 1.7) & (p[:, 2] < 2.8)
+        yes("the bed is red and faces up", bed.sum() > 1000 and np.median(n[bed, 1]) > .98 and (np.median(c["c"][bed], 0) @ [1, -1, 0]) > 90)
+    elif s.stills["0001"].row.get("depth"):
+        c = fusion.fuse(s, "w-a", say=lambda *_: None)
+        yes(f"fuse works on photos alone ({len(c['p'])} points)", len(c["p"]) > 20000)
+
+
+HOUSE = """# the two rooms, with walls up to 3 in from where the capture has them, in a frame of its own
+[house]
+name = "Test house"
+slug = "test"
+origin = "nowhere"
+[faces.main.x]
+W = 10.0
+E = 23.3
+PW = 23.7
+PE = 33.2
+[faces.main.y]
+S = -20.0
+N = -3.8
+[[level]]
+name = "main"
+floor = 0
+top = 8.2
+outline = [[9.5, -20.5], [33.7, -20.5], [33.7, -3.3], [9.5, -3.3]]
+[[room]]
+slug = "a"
+name = "A"
+conf = "assumed"
+level = "main"
+outline = [["W", "S"], ["E", "S"], ["E", "N"], ["W", "N"]]
+[[room]]
+slug = "b"
+name = "B"
+conf = "assumed"
+level = "main"
+outline = [["PW", "S"], ["PE", "S"], ["PE", "N"], ["PW", "N"]]
+"""
+
+
+def walls_of(zip_, tmp):
+    """walls.py from end to end, with the names of a described house"""
+    folder, out = pathlib.Path(tmp) / "house", pathlib.Path(tmp) / "walls"
+    folder.mkdir()
+    (folder / "house.toml").write_text(HOUSE)
+    run = subprocess.run([sys.executable, "-B", "-I", str(pathlib.Path(__file__).with_name("walls.py")), zip_, str(out), "--house", str(folder), "--level", "main"], capture_output=True, text=True)
+    yes("walls.py runs" + run.stderr[-300:], run.returncode == 0)
+    if run.returncode:
+        return
+    yes("and is certain where the capture is in the house", "NOT CERTAIN" not in run.stdout)
+    d = json.loads((out / "walls.json").read_text())
+    at = {f["face"]: f["at"] * .3048 for f in d["faces"] if "face" in f}
+    yes("finds the six walls and nothing else", len(d["faces"]) == 6 and set(at) == {"W", "E", "PW", "PE", "S", "N"})
+    for a, b, true in (("W", "E", 4.0), ("E", "PW", synth.WALL), ("PW", "PE", 3.0), ("S", "N", 5.0)):
+        check(f"{a} to {b}", at[b] - at[a], true, .012)
+    check("height of the ceiling", d["ceilings"][0]["z"] * .3048, 2.5, .012)
+    yes("finds the doorway from both sides and the window, and nothing else", sorted(o["kind"] for o in d["openings"]) == ["door or doorway"] * 2 + ["window or mirror"])
+    for o in d["openings"]:
+        door = o["kind"] == "door or doorway"
+        check(f"{o['kind']}: width", o["width"] * .3048, .8 if door else 1.2, .01 if all(o["jambs_seen"]) else .06)
+        check(f"{o['kind']}: head", o["head"] * .3048, 2.03 if door else 1.9, .05)
+        check(f"{o['kind']}: sill", o["sill"] * .3048, 0 if door else .9, .05)
+    rows = tomllib.loads((out / "distances.toml").read_text())["distance"]
+    (folder / "fit.toml").write_text((out / "distances.toml").read_text())
+    run = subprocess.run([sys.executable, "-B", "-I", str(pathlib.Path(__file__).resolve().parents[1] / "model" / "fit.py"), str(folder)], capture_output=True, text=True)
+    yes("the fit takes them" + (run.stdout + run.stderr)[-300:] * bool(run.returncode), run.returncode == 0)
+    if run.returncode == 0:
+        v = json.loads((folder / "fitted.json").read_text())["faces"]
+        for a, b, true in (("W", "E", 4.0), ("PW", "PE", 3.0), ("S", "N", 5.0)):
+            check(f"{a} to {b}, after the fit on the scan alone", (v[b] - v[a]) * .3048, true, .04)
+    yes("and gives a row for each pair of walls", {(r["from"], r["to"]) for r in rows} == {("W", "E"), ("E", "PW"), ("PW", "PE"), ("S", "N")})
+
+
+def depth_of(path, out, streamed):
+    """roomcapture.py depth on the two rooms"""
+    run = subprocess.run([sys.executable, "-B", "-I", str(pathlib.Path(__file__).with_name("roomcapture.py")), "depth", str(path), str(out)], capture_output=True, text=True)
+    yes("depth runs" + run.stderr[-300:], run.returncode == 0)
+    if run.returncode:
+        return
+    d = json.loads((out / "depth.json").read_text())
+    yes("every picture is there, and the overview is small enough to look at", {"overview.png", "raw.png", "above-1.png", "ceiling-1.png", "section-A.png", "section-B.png"} <= set(d["files"]) and max(Image.open(out / "overview.png").size) <= 2010)
+    yes("and the words say the same", "ceiling mostly 2.5" in (out / "depth.txt").read_text())
+    first = d["parts"][0]
+    check("height of the ceiling", first["ceiling_over_floor"], 2.5, .03)
+    to = np.array(d["plan_to_world"])
+    p = (to @ [2, 1, 0, 1])[:3]
+    check("plan_to_world puts z 0 on the floor", p[1], synth.FLOOR, .02)
+    if not streamed:
+        return yes("what only the mesh shows is told apart", first["cover"]["ceiling"]["mesh"] > .5 and first["cover"]["floor"]["sure"] > .2)
+    yes("the doorway parts the two rooms", len(d["parts"]) == 2 and not any(x["stairs"] for x in d["parts"]))
+    yes("each has a section along and one across", all({s["along"] for s in x["sections"]} == {"x", "y"} for x in d["parts"]))
+    check("free ground of the two, m2", sum(x["free_ground_square_m"] for x in d["parts"]), 35, 6)
+    yes("sure depth covers nearly all of the walls", all(x["cover"]["walls"]["sure"] > .75 for x in d["parts"]))
+    panes = [h for x in d["parts"] for h in x["holes"] if h["covered_by"] == "only unsure depth" and h["in"] == "walls"]
+    yes("the window is the place that only unsure depth shows", len(panes) == 1)
+    for h in panes:
+        check("its size, m2", h["square_m"], .9, .3)          # 1.2 less its edge, where the wall beside it is sure
+        check("its sill", h["above_floor"][0], .9, .15)
+        mid = (np.array([*h["middle"], 1.4, 1]) @ to.T)[:3]
+        check("how far it is from where the window is", abs(((mid - synth.ORIGIN) @ synth.M)[2]), 0, .3)
+
+
+def several_floors(tmp):
+    """Things on floors of other heights: each is measured from the one under it, whatever else the walk saw."""
+    grey, red = [150, 150, 150], [200, 60, 70]
+    room = lambda a0, b0, a1, b1: [(a0, b0), (a1, b0), (a1, b1), (a0, b1)]
+    bed, table = (synth.BED[0], synth.BED[1]), (synth.TABLE[0], synth.TABLE[1])
+    U = [(0, 0), (4, 0), (4, 5), (0, 5), (0, 3.2), (2.3, 3.2), (2.3, 1.3), (0, 1.3)]          # an outline that goes around the bed
+    walls_ = [((-.2, -4, -.2), (0, 2.5, 6), grey, 0), ((0, -4, -.2), (12, 2.5, 0), grey, 0)]
+    upper, lower, landing = ((0, -.2, 0), (4, 0, 5), grey, 0), ((0, -3.1, 0), (12, -2.9, 6), grey, 0), ((4, -1.65, 0), (5.4, -1.45, 1.4), grey, 0)
+    beside = ((4, -.4, 0), (12, -.18, 6), grey, 0)
+    under, on_landing, next_to = ((1.0, -2.9, 1.5), (2.0, -2.3, 2.7)), ((4.4, -1.45, .3), (5.0, -.95, .8)), ((4.5, -.18, 2.0), (5.3, .42, 3.0))
+    from_up, from_down = ((3.4, 1.45, 4.5), (1.1, .3, 2.3)), ((3.6, -1.45, 4.8), (1.5, -2.6, 2.1))
+    storeys, step = [upper, lower, landing], [upper, beside]
+    p_up, p_low, p_land, p_step = (0, room(0, 0, 4, 5)), (-2.9, room(0, 0, 12, 6)), (-1.45, room(4, 0, 5.4, 1.4)), (-.18, room(4, 0, 12, 6))
+    #        what, solids, floors seen (height, outline), the thing, eye and target, the number of its floor, whether that is in doubt
+    cases = [("one floor", [upper], [p_up], bed, from_up, None, False),
+             ("a bed, a larger floor 2.9 m under it", storeys, [p_up, p_low], bed, from_up, 2, False),
+             ("the same, its floor seen around it only", storeys, [(0, U), p_low], bed, from_up, 2, False),
+             ("a box on the lower floor", storeys, [p_up, p_low], under, from_down, 1, False),
+             ("a box on a landing", storeys, [p_up, p_low, p_land], on_landing, ((6.6, -.1, 3.0), (4.7, -1.2, .5)), 2, False),
+             ("a landing that nothing calls a floor", storeys, [p_up, p_low, (*p_land, None)], on_landing, ((6.6, -.1, 3.0), (4.7, -1.2, .5)), None, True),
+             ("a bed, a larger floor one step lower", step, [p_up, p_step], bed, from_up, 2, False),
+             ("the same, the lower one said to go on under it", step, [p_up, (-.18, room(0, 0, 12, 6))], bed, from_up, 2, False),
+             ("the same, and its own seen around it only", step, [(0, U), (-.18, room(0, 0, 12, 6))], bed, from_up, 2, True),
+             ("a box on the lower side of a step", step, [p_up, p_step], next_to, ((7.6, 1.3, 4.8), (4.9, .1, 2.5)), 1, False)]
+    W, H, w, h = 640, 480, 256, 192
+    K = np.array([[470., 0, 319.5], [0, 470., 239.5], [0, 0, 1]])
+    k = np.array([[188., 0, 127.5], [0, 188., 95.5], [0, 0, 1]])
+    seen, was = {}, synth.SOLIDS
+    for n, (what, solids, floors, thing, look, number, doubt) in enumerate(cases):
+        print(what)
+        to = pathlib.Path(tmp) / f"floors-{n}"
+        (to / "stills").mkdir(parents=True)
+        lo, hi = (np.array(x, float) for x in thing)
+        synth.SOLIDS = [(np.array(a, float), np.array(b, float), c, q) for a, b, c, q in (*walls_, *solids, (lo, hi, red, 1))]
+        T = synth.pose(*look, 0)
+        Image.fromarray(np.clip(synth.render(K, T, W, H)[1], 0, 255).astype("u1")).save(to / "stills/0001.jpg")
+        z = synth.render(k, T, w, h)[0]
+        synth.SOLIDS = was
+        bend = lambda ax: abs(np.roll(z, 1, ax) + np.roll(z, -1, ax) - 2 * z) > .08
+        np.where(bend(0) | bend(1) | (z > 7), 0, 2).astype("u1").tofile(to / "stills/0001.conf")
+        z = z * (1 + np.random.default_rng(1).normal(0, .003, z.shape))
+        z.astype("<f4").tofile(to / "stills/0001.depth")
+        (to / "stills/0001.json").write_text(json.dumps(dict(
+            id="0001", kind="mark", t=1., world="w-a", placement_trusted=True, tracking=dict(state="normal"), turn_rps=0, upright_cw_deg=0,
+            hit=dict(position=synth.world(((lo + hi) / 2 * [1, 0, 1]) + [0, hi[1], 0]).tolist(), distance=2.),
+            photo=dict(file="stills/0001.jpg", width=W, height=H, source="highres", K=K.tolist(), T=T.tolist()),
+            depth=dict(file="stills/0001.depth", confidence="stills/0001.conf", shape=[h, w], K=k.tolist(), T=T.tolist()))))
+        rows = [(y, line, *(name or ["floor"]), (0, 1, 0)) for y, line, *name in floors]
+        planes = [dict(id=f"p{i}", world="w-a", surface=name, center=synth.world((*line[0][:1], y, line[0][1])).tolist(), normal=[0, 1, 0],
+                       boundary=[synth.world((a, y, b)).tolist() for a, b in line]) for i, (y, line, name, _) in enumerate(rows)]
+        for i, (axis, line) in enumerate(((0, [(0, -3, 0), (0, 2.5, 0), (0, 2.5, 5), (0, -3, 5)]), (2, [(0, -3, 0), (12, -3, 0), (12, 2.5, 0), (0, 2.5, 0)]))):
+            planes.append(dict(id=f"w{i}", world="w-a", surface="wall", center=synth.world(line[0]).tolist(), normal=(synth.M @ np.eye(3)[axis]).tolist(), boundary=[synth.world(q).tolist() for q in line]))
+        (to / "planes.json").write_text(json.dumps(planes))
+        (to / "session.json").write_text(json.dumps(dict(format=1, id=to.name, mode="walk", device="synthetic", os="0", worlds=[dict(index=0, id="w-a", t=0, reason="app_start")], files=[])))
+        s = rc.Session(str(to))
+        st = s.stills["0001"]
+        x, y, _ = st.cam.project(synth.world([(a, b, c) for a in (lo[0], hi[0]) for b in (lo[1], hi[1]) for c in (lo[2], hi[2])]))
+        r = st.measure_box(max(0, x.min() - 12), max(0, y.min() - 12), min(W, x.max() + 12), min(H, y.max() + 12))
+        if "error" in r:
+            yes(r["error"], False)
+            continue
+        if what.startswith("a landing"):
+            yes(f"said: {r.get('floor_doubt')}", "landing" in r.get("floor_doubt", ""))
+            continue
+        got, want = sorted([r["width"], r["depth"]]), sorted((hi - lo)[[0, 2]])
+        check("long side", got[1], want[1], .07)
+        check("short side", got[0], want[0], .07)
+        check("top above its floor", r["top_above_floor"], hi[1] - lo[1], .04)
+        check("bottom above its floor", r["bottom_above_floor"], 0, .06)
+        yes(f"stands on floor {r.get('floor')}", r["stands_on_floor"] and (r.get("floor") or {}).get("number") == number)
+        yes(f"doubt: {r.get('floor_doubt')}", ("floor_doubt" in r) == doubt)
+        x, y, _ = st.cam.project(synth.world([((lo + hi) / 2 * [1, 0, 1]) + [0, hi[1], 0]]))
+        p = st.measure_point(x[0], y[0])
+        if doubt:                                               # a point on its top says nothing of where the thing stands
+            yes(f"a point on it: {p.get('floor_doubt')}", "0.18 m higher" in p.get("floor_doubt", ""))
+        else:
+            check("a point on it above its floor", p["above_floor"], hi[1] - lo[1], .03)
+        seen[what] = r
+    a, b = (seen.get(x[0]) for x in cases[:2])
+    yes("another floor changes no number of what is on this one", a and b and all(abs(a[x] - b[x]) < 1e-9 for x in ("width", "depth", "height", "top_above_floor", "bottom_above_floor")))
+
+
+def hard_floors(tmp):
+    """Where the floor is not clear: what is said of it, by the phone's surfaces alone."""
+    def said(name, level, pts, low, phone=1.4, stands=False):
+        """level: (height, a0, b0, a1, b1, surface); the answer is a height over the floor and the doubt"""
+        to = pathlib.Path(tmp) / f"hard-{name}"
+        to.mkdir()
+        row = lambda i, y, a0, b0, a1, b1, surface="floor": dict(id=f"p{i}", world="w-a", surface=surface, center=[a0, y, b0], normal=[0, 1, 0], boundary=[[a0, y, b0], [a1, y, b0], [a1, y, b1], [a0, y, b1]])
+        (to / "planes.json").write_text(json.dumps([row(i, *x) for i, x in enumerate(level)]))
+        (to / "session.json").write_text(json.dumps(dict(format=1, id="hard", mode="walk", device="synthetic", os="0", worlds=[dict(index=0, id="w-a", t=0, reason="app_start")], files=[])))
+        y, more = rc.Session(str(to)).floor_under("w-a", np.array([[a, low, b] for a, b in pts], float), low, np.array([pts[0][0], phone, pts[0][1] + 1.]), stands)
+        print(f"{name}: {low - y:.2f} m over floor {(more.get('floor') or {}).get('number')}, {more.get('floor_doubt')}")
+        return y, more.get("floor_doubt", "")
+    path, bed_far = (0., 0, 0, 5, 5), (-.45, 14, 0, 15, 1)
+    y, doubt = said("drain", [path, bed_far], [(2, 2)], -.15)
+    yes("a drain is under the path that it lies in, not over a bed 12 m off", y == 0 and "0.15 m lower than this floor, which was seen around it" in doubt)
+    y, doubt = said("drain-beside", [path, bed_far], [(5.4, 2)], -.15)
+    yes("also just beside the path", y == 0 and "0.4 m beside it" in doubt)
+    y, doubt = said("drain-lowest", [path, (.5, 14, 0, 18, 3)], [(2, 2)], -.15)
+    yes("also where it is lower than all floors", y == 0 and "lower than this floor" in doubt)
+    y, doubt = said("storey", [path, (-2.7, 6.5, 0, 12, 5)], [(5.4, 2)], -2.5)
+    yes("what is a storey lower stays over the lower floor", y == -2.7 and "nearest is 1.1 m away" in doubt)
+    y, doubt = said("step", [(0., 0, 0, 6, 6), (.2, 6, 2, 7, 3)], [(6.5, 2.5)], 1.2)
+    yes("over a small step it is said how much lower the ground is", y == .2 and "0.20 m lower" in doubt)
+    y, doubt = said("deck", [(0., 0, 0, 6, 6), (.4, 6, 2, 9, 5)], [(7.5, 3.5)], 1.2)
+    yes("over a large deck there is nothing to say", y == .4 and not doubt)
+    y, doubt = said("on-step", [(0., 0, 0, 6, 6), (.2, 6, 2, 7, 3)], [(6.5, 2.5)], .21, stands=True)
+    yes("nor of what stands on the step", y == .2 and not doubt)
+    y, doubt = said("unnamed", [(0., 0, 0, 6, 6), (.2, 2, 2, 5, 5, None)], [(3, 3)], 1.2)
+    yes("a step that nothing calls a floor", y == 0 and "0.20 m over this floor" in doubt)
+    hall, flight = (0., 0, 0, 5, 5), [(.18 * n, 1 + .27 * n, 1, 1.27 + .27 * n, 2.3, None) for n in (1, 2, 4, 5, 7)]
+    y, doubt = said("stairs", [hall, *flight], [(2.4, 1.5)], 1.9)
+    yes("over stairs", y == 0 and "over stairs" in doubt and "0.90 m higher" in doubt)
+    y, doubt = said("stairs-beside", [hall, *flight], [(4.4, 4)], 1.2)
+    yes("not in the hall beside them", y == 0 and not doubt)
+    y, doubt = said("stairs-named", [hall, *[(*x[:5], "floor") for x in flight]], [(2.5, 1.5)], 1.9)
+    yes("a step that is called a floor", y > .7 and "one step of stairs" in doubt)
+    y, doubt = said("furniture", [hall, (.45, 1, 1, 1.5, 1.5, None), (.75, 1.6, 1, 2.6, 2, None), (.9, 2, 3, 2.6, 4, None)], [(2, 1.5)], 1.2)
+    yes("a stool, a table and a counter are no stairs", y == 0 and not doubt)
+
+
+def stairwell(tmp):
+    """Ten steps under a sloped ceiling that the phone is never sure of, with points in the air and a shiny floor that shows depth under it."""
+    to = pathlib.Path(tmp) / "2030-01-02_100000-walk"
+    to.mkdir()
+    o, rise, run_, wide = .2, .18, .27, 1.
+    top, long = 10 * rise, 1.2 + 10 * run_ + 1.2
+    over = lambda a: 2.4 + np.clip(a - 1.2, 0, 10 * run_) * rise / run_                       # the ceiling over the lower floor
+    rows = [((-o, -o, 0), (long + o, 0, wide), [99] * 3, 0), ((-o, 0, -o), (long + o, 6, 0), [99] * 3, 0), ((-o, 0, wide), (long + o, 6, wide + o), [99] * 3, 0),
+            ((-o, 0, 0), (0, 6, wide), [99] * 3, 0), ((long, 0, 0), (long + o, 6, wide), [99] * 3, 0)]
+    rows += [((1.2 + i * run_, 0, 0), (long, (i + 1) * rise, wide), [99] * 3, 0) for i in range(10)]
+    rows += [((a, over(a + .015), 0), (a + .03, 7, wide), [99] * 3, 5) for a in np.arange(0, long, .03)]
+    was, synth.SOLIDS = synth.SOLIDS, [(np.array(a, float), np.array(b, float), c, k) for a, b, c, k in rows]
+    rng, lines, blocks, at = np.random.default_rng(5), [], [], 0
+    k = np.array([[188., 0, 127.5], [0, 188., 95.5], [0, 0, 1]])
+    for i in range(150):
+        t = i / 10
+        a = .6 + np.clip(t - 3, 0, 9) * (long - 1.2) / 9
+        ground = np.ceil(np.clip((a - 1.2) / run_, 0, 10)) * rise
+        eye = np.array([a, ground + 1.4, .5])
+        T = synth.pose(eye, eye + [1, .9 * np.sin(1.7 * t), .5 * np.sin(t)] if i % 40 < 28 else eye + [-1, .5 * np.sin(1.7 * t), .3], 90)
+        z, _, kind = synth.render(k, T, 256, 192)
+        conf = np.where(kind == 5, 1, 2).astype("u1")
+        p = rc.Camera(k, T, 256, 192).unproject(*np.meshgrid(np.arange(256), np.arange(192)), z)
+        z = z * (1 + rng.normal(0, .003, z.shape))
+        shiny = (abs(((p - synth.ORIGIN) @ synth.M)[..., 1]) < .01) & (i % 2 > 0)          # in every second map: the others are sure of the floor
+        z[shiny] *= 1.4
+        conf[shiny] = 1
+        for _ in range(12):                                             # small things in the air, each time elsewhere
+            v, u = rng.integers(0, 180), rng.integers(0, 240)
+            z[v:v + 9, u:u + 9] *= rng.uniform(.4, .8)
+            conf[v:v + 9, u:u + 9] = 0
+        blocks.append(synth.pack(z, conf))
+        lines.append({"t": t, "world": "w-a", "T": T.tolist(), "tracking": "normal", "depth": {"at": at, "bytes": len(blocks[-1])}, **({"K": k.tolist(), "size": [256, 192]} if not i else {})})
+        at += len(blocks[-1])
+    synth.SOLIDS = was
+    (to / "depth.bin").write_bytes(b"".join(blocks))
+    (to / "frames.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+    (to / "session.json").write_text(json.dumps(dict(format=1, id=to.name, mode="walk", device="synthetic", os="0", ended_t=15., worlds=[dict(index=0, id="w-a", t=0, reason="app_start")], files=[])))
+    s = rc.Session(str(to))
+    seen, plain = [], depthview.Cloud.ghosts
+
+    def watched(cloud):
+        gone = plain(cloud)
+        seen.append(((cloud.p - synth.ORIGIN) @ synth.M, cloud.kind == depthview.UNSURE, gone))
+        return gone
+    depthview.Cloud.ghosts = watched
+    try:
+        c = depthview.run(s, str(to) + "-depth", say=lambda *_: None)
+    finally:
+        depthview.Cloud.ghosts = plain
+    yes("stairs are known as stairs", [len(g.parts) for g in c.groups if g.stairs] == [1])
+    stairs = next(g.parts[0] for g in c.groups if g.stairs)
+    flight = stairs.g.stairs
+    check("how far they rise", max(c.floor[b] for _, b in flight) - min(c.floor[a] for a, _ in flight), top, .25)
+    q = (c.p - synth.ORIGIN) @ synth.M
+    unsure = c.kind == depthview.UNSURE
+    roof = unsure & (c.n[:, 1] < -.5)
+    off = q[roof][:, 1] - over(q[roof][:, 0])
+    yes(f"the sloped ceiling is there as unsure depth ({roof.sum()} points), and where it is ({100 * np.median(abs(off)):.1f} cm off)", roof.sum() > 3000 and np.median(abs(off)) < .03)
+    ground = np.ceil(np.clip((q[:, 0] - 1.2) / run_, 0, 10)) * rise
+    air = unsure & (q[:, 1] > ground + .25) & (q[:, 1] < over(q[:, 0]) - .15) & (q[:, 2] > .1) & (q[:, 2] < .9) & (q[:, 0] > .1) & (q[:, 0] < long - .1)
+    yes(f"next to nothing hangs in the air ({air.sum()} points)", air.sum() < .03 * unsure.sum())
+    b, mine, gone = seen[0]
+    under, above = mine & (b[:, 1] < -.12), mine & (b[:, 1] > 2.3)
+    yes(f"most of what a shiny floor shows under it goes ({(under & gone).sum()} of {under.sum()}; where the sure floor has gaps some stays)", under.sum() > 1000 and (under & gone).sum() > .5 * under.sum())
+    yes(f"and none of the ceiling goes with it ({(above & gone).sum()} of {above.sum()})", not (above & gone).any())
+    k = stairs.cover["ceiling"]
+    yes(f"so the ceiling is said to be seen by unsure depth only ({100 * k['unsure']:.0f}%)", k["unsure"] > .6 and k["sure"] < .2)
+    refuses("a world that is not there", lambda: depthview.run(s, str(to) + "-depth", "w-x"))
+    sheet = np.array([[0, 0, 0], [1.3, 0, 0], [0, 0, 1.3]]), np.zeros((10_000, 3), int) + [0, 1, 2]
+    huge = types.SimpleNamespace(s=types.SimpleNamespace(mesh=lambda: {"w": (*sheet, None)}), world="w")
+    refuses("a mesh with more surface than a house", lambda: depthview.Cloud.mesh(huge))
+    drawn = []
+    wide = [types.SimpleNamespace(size=np.array([400., 300.]), draw=lambda ppm, text: drawn.append(ppm) or depthview.Image.new("RGB", (int(400 * ppm), int(300 * ppm)))) for _ in range(3)]
+    depthview.overview(c, wide, [], [], "")
+    yes("a place said to be huge is drawn no larger than the page", max(drawn) * 400 <= 2000)
+
+
+def refuses(what, do):
+    try:
+        do()
+    except (rc.Broken, ValueError, SystemExit) as e:
+        return yes(f"{what}: refused ({e})", True)
+    yes(f"{what}: refused", False)
+
+
+def every_value(folder, tmp):
+    """Every value of every JSON file in turn becomes something else. The reader may go on or refuse; it may not stumble."""
+    to = pathlib.Path(tmp) / "small" / folder.name
+    shutil.copytree(folder, to)
+    for f in (to / "stills").iterdir():
+        if f.stem != "0002":
+            f.unlink()
+    (to / "mesh.ply").unlink()
+    for f in to.glob("*.jsonl"):
+        rows = f.read_text().splitlines()
+        some = [r for r in rows if '"still": "0002"' in r][:2] if f.stem == "events" else [r for r in rows if '"K"' in r or '"depth"' in r][:3] if f.stem == "frames" else rows[:2]
+        f.write_text("\n".join(some) + "\n")
+    first = json.loads((to / "frames.jsonl").read_text().splitlines()[0])
+    (to / "pins.json").write_text(json.dumps([dict(id="p1", t=1.0, world="w-a", T=first["T"], T_refined=first["T"])]))
+
+    def places(v, at=()):
+        yield at
+        if isinstance(v, (dict, list)):
+            for k in v if isinstance(v, dict) else range(min(len(v), 2)):
+                yield from places(v[k], (*at, k))
+
+    def put(v, at, new):
+        if not at:
+            return new
+        v = v.copy()
+        v[at[0]] = put(v[at[0]], at[1:], new)
+        return v
+    tried, refused, stumbled = 0, 0, set()
+    for f in sorted(to.rglob("*.json*")):
+        was = f.read_text()
+        lines = f.suffix == ".jsonl"
+        doc = [json.loads(x) for x in was.splitlines()] if lines else json.loads(was)
+        for at in places(doc):
+            if lines and not at:
+                continue
+            for new in (None, True, -1, 0.5, 10 ** 30, float("nan"), float("inf"), "", "a\"\n/../b", [], {}, [[]]):
+                v = put(doc, at, new)
+                f.write_text("\n".join(map(json.dumps, v)) if lines else json.dumps(v))
+                tried += 1
+                try:
+                    s = rc.Session(str(to))
+                    s.marks(), s.floor("w-a"), s.main_world(), rc.convention_error(s)
+                    st = fusion.Stream(s)
+                    for r in st.rows:
+                        st.depth(r), st.camera(r)
+                except rc.Broken:
+                    refused += 1
+                except Exception as e:
+                    stumbled.add(f"{f.name} {'.'.join(str(k) for k in at)} = {new!r}: {type(e).__name__} {e}"[:150])
+        f.write_text(was)
+    yes(f"{tried} values changed one at a time: {refused} refused, the rest of no matter, {len(stumbled)} stumbled over", refused > tried / 2 and not stumbled)
+    for x in sorted(stumbled)[:20]:
+        print("      ", x)
+
+
+def hostile(folder, tmp):
+    """Captures that the app would not write."""
+    def changed(name, edit):
+        """a copy of the photos' part with one file changed"""
+        to = pathlib.Path(tmp) / "changed" / folder.name
+        shutil.rmtree(to.parent, ignore_errors=True)
+        shutil.copytree(folder, to)
+        row = json.loads((to / name).read_text())
+        edit(row)
+        (to / name).write_text(json.dumps(row))
+        return rc.Session(str(to))
+    for id in ("../../out", "/tmp/out", "a b", "", "0001\n", 7):
+        refuses(f"id {id!r}", lambda: changed("stills/0001.json", lambda r: r.update(id=id)))
+    for name in ("../../secret", "/etc/hosts", "-i", "http://example.com/x"):
+        refuses(f"photo {name!r}", lambda: changed("stills/0001.json", lambda r: r["photo"].update(file=name)))
+        refuses(f"depth {name!r}", lambda: changed("stills/0001.json", lambda r: r["depth"].update(file=name)).stills["0001"].grid())
+    refuses("depth of 40000 x 40000", lambda: changed("stills/0001.json", lambda r: r["depth"].update(shape=[40000, 40000])).stills["0001"].grid())
+    s = changed("stills/0001.json", lambda r: (r["depth"].update(shape=[300000, 300000]), r["depth"].pop("confidence")))
+    s._read = lambda n: yes(f"{n} is not read before its size is checked", False)
+    refuses("depth of 300000 x 300000 without confidence", lambda: s.stills["0001"].depth())
+    refuses("a photo that is a strip", lambda: changed("stills/0001.json", lambda r: r["photo"].update(width=20000, height=16)))
+    refuses("depth that is a strip", lambda: changed("stills/0001.json", lambda r: r["depth"].update(shape=[8, 6000])))
+    for size in ((20000, 16), (16, 20000), (1, 3000), (6000, 1)):
+        rc.write_sheets(tmp, [(Image.new("RGB", size), "a strip")])
+        yes(f"a sheet of one picture of {size[0]} x {size[1]} ends, and stays small", max(Image.open(f"{tmp}/sheet.jpg").size) <= 2030)
+    refuses("a photo turned by 45", lambda: changed("stills/0001.json", lambda r: r.update(upright_cw_deg=45)))
+
+    # A photo whose camera is no number: the phone writes that. It is left out, and only it.
+    eye, dark = np.eye(4).tolist(), np.zeros((4, 4)).tolist()
+    rest = {p.stem for p in (folder / "stills").glob("*.json")} - {"0001"}
+    for what, at, key, new in (("lens of nan, as the phone writes it", "photo", "K", [["nan", 0, "nan"], [0, "nan", "nan"], [0, 0, 1]]), ("lens of zeros", "photo", "K", np.zeros((3, 3)).tolist()),
+                               ("place that is nan", "photo", "T", [[*r[:3], float("nan")] for r in eye]), ("place without end", "photo", "T", [[*r[:3], float("inf")] for r in eye]), ("turn of zeros", "photo", "T", dark),
+                               ("place put right to nan", "photo", "T_refined", [[*r[:3], float("nan")] for r in eye]), ("depth turned by zeros", "depth", "T", dark), ("depth without a lens", "depth", "K", None),
+                               ("aim that is nan", "hit", "position", ["nan"] * 3), ("check that is nan", "check", "world", ["nan"] * 3)):
+        s = changed("stills/0001.json", lambda r: r.setdefault(at, dict(arkit_px=["nan"] * 2)).update({key: new}))
+        yes(f"{what}: that photo is left out, and it is said", set(s.stills) == rest and any("photo 0001 is left out" in p for p in s.problems) and "left out" in s.marks()[0]["problem"] and s.floor("w-a") is not None)
+    refuses("a photo outside, beside a good camera", lambda: changed("stills/0001.json", lambda r: r["photo"].update(file="../../secret")))
+    changed("stills/0001.json", lambda r: None)
+    to = pathlib.Path(tmp) / "changed" / folder.name
+    rows = [json.loads(x) for x in (to / "events.jsonl").read_text().splitlines()]
+    next(r for r in rows if r["type"] == "press")["hit"]["position"] = ["nan"] * 3
+    (to / "events.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    s = rc.Session(str(to))
+    yes("a tap whose aim is nan stays a tap", len(s.marks()) == sum(r["type"] == "press" for r in rows) and s.marks()[0]["hit"] is None and set(s.stills) == rest | {"0001"})
+
+    path, secret = pathlib.Path(tmp) / "bad.zip", pathlib.Path(tmp) / "secret"
+    secret.write_text("x")
+    shutil.copy(f"{folder}.zip", path)
+    with zipfile.ZipFile(path, "a") as z:
+        z.writestr(f"{folder.name}/../../evil.json", "{}")
+        z.writestr("/evil.json", "{}")
+        link = zipfile.ZipInfo(f"{folder.name}/stills/9999.json")
+        link.external_attr = 0o120777 << 16
+        z.writestr(link, str(secret))
+    s = rc.Session(str(path))
+    yes("paths out of the zip and links in it are left out, and said", not any("evil" in n or "9999" in n for n in s.names) and sum("left out" in p for p in s.problems) == 3)
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(folder.rglob("*.json*")):
+            z.write(f, f"{folder.name}/{f.relative_to(folder)}")
+        z.writestr(f"{folder.name}/mesh.ply", bytes(50_000_000))
+    with zipfile.ZipFile(path) as z:
+        yes("a file packed by somebody else is read", len(rc.unpack(z, z.getinfo(f"{folder.name}/mesh.ply"))) == 50_000_000)
+        for said in (1000, 60_000_000):
+            m = z.getinfo(f"{folder.name}/mesh.ply")
+            m.file_size = said
+            refuses(f"50 MB that are said to be {said}", lambda: rc.unpack(z, m))
+        rc.WHOLE, was = 1_000_000, rc.WHOLE
+        m.file_size = 50_000_000
+        refuses("more than is ever read at once", lambda: rc.unpack(z, m))
+        rc.WHOLE = was
+    for how, what in ((zipfile.ZIP_BZIP2, "bzip2"), (zipfile.ZIP_LZMA, "LZMA")):
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("a/session.json", b"{}" + bytes(5_000_000), how)
+        refuses(f"a file packed with {what}", lambda: rc.Session(str(path)))
+    (folder / "stills/9999.depth").symlink_to(secret)
+    s = rc.Session(str(folder))
+    refuses("a link in the folder", lambda: s.read("stills/9999.depth"))
+    refuses("a file that was not listed", lambda: s.read("../secret"))
+    (folder / "stills/9999.depth").unlink()
+
+    good = synth.pack(np.full((192, 256), 2.0), np.full((192, 256), 2, "u1"))
+    yes("a good depth block", np.allclose(fusion.unpack_depth(good)[0], 2))
+    head = lambda w, h, body: b"RCD1" + np.array([w, h], "<u2").tobytes() + np.array([len(body)], "<u4").tobytes() + body
+    refuses("a depth block of 60000 x 60000", lambda: fusion.unpack_depth(head(60000, 60000, good[12:])))
+    refuses("a depth block that unpacks to 300 MB", lambda: fusion.unpack_depth(head(256, 192, zlib.compress(bytes(300_000_000)))))
+    refuses("a depth block that is too short", lambda: fusion.unpack_depth(head(256, 192, zlib.compress(bytes(1000)))))
+    refuses("a depth block that is cut off", lambda: fusion.unpack_depth(good[:-20]))
+    for id in ('w"\nfeet = 3', "w\n[[distance]]", "w" * 100, None, 5):
+        refuses(f"session id {str(id)[:20]!r}", lambda: changed("session.json", lambda r: r.update(id=id)))
+    s = changed("session.json", lambda r: r.update(worlds=[{"index": 0, "id": "w-a", "t": 0, "reason": "app_start"}]))
+    s.info["id"] = 'a"\n[[distance]]\nfeet = 3 \\ \x01'                 # even if an id got past the check
+    face = lambda n, looks, at: dict(name=n, looks=looks, at=at, along=[0., 9.], square_feet=70.)
+    toml = walls.rows_of([face("x1", "+x", 0.), face("x2", "-x", 10.)], {"x1": "W", "x2": 'E"'}, 1., s.info["id"])
+    got = tomllib.loads(toml)["distance"]
+    yes("what a capture says stays one string in distances.toml", len(got) == 1 and got[0]["to"] == 'E"' and got[0]["why"].endswith(s.info["id"]) and got[0]["feet"] == 10)
+    cloud = pathlib.Path(tmp) / "cloud"
+    cloud.mkdir()
+    for what, p in (("that reaches over 300 m", [[0, 0, 0], [300, 0, 0]]), ("with a point that is no number", [[0, 0, 0], [np.nan, 0, 0]]), ("with a point without end", [[0, 0, 0], [np.inf, 0, 0]])):
+        was, fusion.fuse = fusion.fuse, lambda *_: {"p": np.array(p, float), "n": np.array(p, float)}
+        refuses(f"a cloud {what}, fresh", lambda: walls.cloud_of(s, "w-a", cloud))
+        refuses(f"a cloud {what}, kept from before", lambda: walls.cloud_of(s, "w-a", cloud))
+        fusion.fuse = was
+    walls.picture([], [], np.array([[0, 0, 1.5], [190, 190, 1.5]]), cloud / "large.png", scale=1000)
+    yes("a picture of a large place stays small", np.prod(Image.open(cloud / "large.png").size) < 45e6)
+    s = changed("stills/0001.json", lambda r: None)
+    s.phrases[0]["words"] = checked.read(checked.PHRASE, dict(t0=0, t1=1, text="", words=[dict(t0=s.phrases[0]["t0"], t1=9, w="\x1b[2Jred\u202e\n")]), "words")["words"]
+    yes("no control signs in what is printed", all(m["speech"].isprintable() for m in s.marks()))
+    every_value(folder, tmp)
+    st = fusion.Stream(rc.Session(f"{folder}.zip"))
+    yes("ffmpeg gets a full path", st.s.url("depth.bin").startswith("subfile,,") and ",,:file:/" in st.s.url("depth.bin"))
+    refuses("a video by a path for a number", lambda: st.video_file("../../x"))
+    refuses("a depth block before the start of the file", lambda: st.s.part("depth.bin", -100, 50))
+
+
+def commands(folder, tmp):
+    """What somebody types: calls as they were before there were options, wrong ones, and start"""
+    script, zip_, tmp = str(pathlib.Path(__file__).with_name("roomcapture.py")), f"{folder}.zip", pathlib.Path(tmp) / "commands"
+    tmp.mkdir()
+
+    def call(*a, python=sys.executable):
+        r = subprocess.run([python, "-B", "-I", script, *map(str, a)], capture_output=True, text=True, cwd=tmp)
+        return r.returncode, r.stdout, r.stderr
+    code, said, _ = call("--help")
+    yes("the help names start first", code == 0 and said.index("roomcapture.py start") == said.index("roomcapture.py "))
+    yes("each command has its own help", all(call(c, "--help")[0] == 0 for c in ("start", "point", "frames", "walls")))
+    for what, a, names in (("no pixel", ("point", zip_, "0001"), "X, Y"), ("a word for a pixel", ("point", zip_, "0001", "3", "x"), "Y"), ("a photo that is not there", ("box", zip_, "0099", 1, 2, 3, 4), "0001, 0002"),
+                           ("a pixel beside the photo", ("point", zip_, "0001", 5000, 3), "1200 x 1600"), ("no such capture", ("info", folder.parent / "CP-0.zip"), folder.name), ("a file that is no zip", ("info", script), "no zip"),
+                           ("no such world", ("depth", zip_, tmp / "x", "w-q"), "w-a, w-b"), ("a time that is none", ("frames", zip_, tmp / "x", "5-x"), "FROM-TO/STEP"), ("no such command", ("look", zip_), "'start', "),
+                           ("a rate that is none", ("fuse", zip_, "x.ply", "rate=no"), "rate=5"), ("a house without its file", ("walls", zip_, tmp / "x", "--house", tmp, "--level", "main"), "house.toml")):
+        code, said, wrong = call(*a)
+        yes(f"{what}: {wrong.strip()[:110]}", code and not said and len(wrong.strip().splitlines()) == 1 and names in wrong)
+    s = rc.Session(zip_)
+    code, said, _ = call("point", zip_, "2", 600, 700)
+    got = json.loads(said)
+    yes("a photo by its bare number, and the units", code == 0 and got["units"].startswith("metres") and np.allclose(got["position"], s.stills["0002"].measure_point(600, 700)["position"], atol=.001))
+    yes("fuse with its words in any order", call("fuse", zip_, tmp / "new" / "c.ply", "stills", "w-a")[0] == 0 and (tmp / "new" / "c.ply").stat().st_size > 1e6)
+    yes("views with a sheet", call("views", zip_, tmp / "v", "--sheet")[0] == 0 and len(list((tmp / "v").glob("000?.jpg"))) == 7 and max(Image.open(tmp / "v" / "sheet.jpg").size) <= 2000)
+    rc.write_sheets(str(tmp), [(Image.new("RGB", (300, 400)), str(i)) for i in range(150)])
+    yes("many photos get a second sheet, none too large", (tmp / "sheet-2.jpg").exists() and all(max(Image.open(p).size) <= 2000 for p in tmp.glob("sheet*.jpg")))
+    rows = [json.loads(x) for x in (folder / "events.jsonl").read_text().splitlines()]
+    for r in rows:
+        r.pop("hit", None)
+    bare = tmp / "bare" / folder.name
+    shutil.copytree(folder, bare)
+    (bare / "events.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    said = call("marks", bare)[1]
+    yes("a mark without a distance says so", "no distance" in said and "0.00 m" not in said)
+    code, said, wrong = call("start", zip_, tmp / "start")
+    yes("start runs" + wrong[-300:], code == 0 and "NOT MADE" not in said)
+    order = [said.find(x) for x in ("7 stills", "s  and this is the window", "[HERE]", "being made now", "depth.txt has the same text")]
+    yes("what takes no time comes first", -1 not in order and order == sorted(order))
+    yes("and all its pictures are there", all((tmp / "start" / x).exists() for x in ("views/0001.jpg", "views/sheet.jpg", "depth/overview.png", "walls/walls.png")))
+    if shutil.which("ffmpeg"):
+        code, said, _ = call("frames", zip_, tmp / "f", "17", "18-19/0.5", "900", "--sheet")
+        lines = said.splitlines()
+        yes("frames says which file is which time, and which is not near", code == 0 and lines[0].startswith("asked 17.00 s, got 1") and "NOT NEAR" in lines[4] and "NOT NEAR" not in "".join(lines[:4]) and (tmp / "f" / "sheet.jpg").exists())
+    skill = tmp / "skill"
+    shutil.copytree(pathlib.Path(__file__).parent, skill / "scripts" / "capture", ignore=shutil.ignore_patterns("__pycache__"))
+    script = str(skill / "scripts" / "capture" / "roomcapture.py")
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(tmp / "empty")], check=True)
+    empty = str(tmp / "empty" / "bin" / "python")
+    code, _, wrong = call("info", zip_, python=empty)
+    yes("without numpy it says how to set it up", code and "-m venv" in wrong and "requirements.txt" in wrong and "Traceback" not in wrong)
+    (skill / "venv" / "bin").mkdir(parents=True)
+    (skill / "venv" / "bin" / "python").write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    (skill / "venv" / "bin" / "python").chmod(0o755)
+    yes("and with the skill's environment there it runs in that", call("info", zip_, python=empty)[:2] == call("info", zip_)[:2] and call("info", zip_, python=empty)[0] == 0)
+
+
+def photos_only(folder, truth):
+    for name in ("planes.json", "mesh.ply", "frames.jsonl", "depth.bin"):
+        os.remove(folder / name)
+    reads(folder, truth)
+
+
+def photos_and_mesh(folder, tmp):
+    for name in ("frames.jsonl", "depth.bin"):
+        os.remove(folder / name)
+    depth_of(folder, pathlib.Path(tmp) / "depth-old", False)
+
+
+PARTS = {
+    "zip": ("the zip", lambda f, tmp, truth: reads(f"{f}.zip", truth)),
+    "commands": ("what somebody types", lambda f, tmp, truth: commands(f, tmp)),
+    "walls": ("walls and openings", lambda f, tmp, truth: walls_of(f"{f}.zip", tmp)),
+    "depth": ("what the depth shows", lambda f, tmp, truth: depth_of(f"{f}.zip", pathlib.Path(tmp) / "depth", True)),
+    "stairs": ("the depth over stairs", lambda f, tmp, truth: stairwell(tmp)),
+    "floors": ("several floors", lambda f, tmp, truth: (several_floors(tmp), hard_floors(tmp))),
+    "hostile": ("captures that somebody has tampered with", lambda f, tmp, truth: hostile(f, tmp)),
+    "photos": ("photos and depth only", lambda f, tmp, truth: photos_only(f, truth)),
+    "mesh": ("photos' depth and the mesh", lambda f, tmp, truth: photos_and_mesh(f, tmp)),
+}
+
+if __name__ == "__main__":
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    a.add_argument("--keep", type=pathlib.Path)
+    a.add_argument("part", nargs="*", metavar="PART", help=", ".join(PARTS))
+    a = a.parse_args()
+    if wrong := set(a.part) - set(PARTS):
+        sys.exit(f"no part {', '.join(wrong)}; there are {', '.join(PARTS)}")
+    with tempfile.TemporaryDirectory() as tmp:
+        made = (a.keep or pathlib.Path(tmp) / "made") / "2030-01-01_100000-walk"
+        if not made.with_name("truth.json").exists():
+            shutil.rmtree(made, ignore_errors=True)
+            made.with_name("truth.json").write_text(json.dumps(synth.main(str(made))))
+        truth = json.loads(made.with_name("truth.json").read_text())
+        for part in a.part or PARTS:
+            print("==", PARTS[part][0])
+            own = pathlib.Path(tmp) / part
+            shutil.copytree(made, own / made.name)                          # some parts change it
+            shutil.copy(f"{made}.zip", own)
+            PARTS[part][1](own / made.name, str(own), truth)
+    print("FAILED" if bad else "all ok", bad)
+    sys.exit(bad > 0)

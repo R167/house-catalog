@@ -1,0 +1,218 @@
+---
+name: house-capture
+description: This skill should be used when the user asks to "process the walk", "I sent a capture", "do a LiDAR walk of this room", "here are my laser readings", "I marked up the floor plan", "give me a plan I can write on", "what should I measure", "fix the walls in the house model", "make a model of my house", "this looks wrong in the 3D view", or when a capture with the tag `new-capture` or an open 3D feedback shows up. Covers turning the owner's walks, photos, laser readings and remarks into a checked house model and catalog records, and how to split that work between agents.
+---
+
+# House capture: from walks and readings to a checked model
+
+The owner walks rooms with a phone, measures with a laser and says what is
+there. The work is to turn that into catalog records and a 3D model that agree
+with the house, with as little of the owner's time as possible.
+
+| Fact | Where it is kept |
+|---|---|
+| How facts are recorded, and the fields of each type | the instructions of the House Catalog connector, and `catalog_types` |
+| What a capture zip holds | [references/capture-format.md](references/capture-format.md) |
+| How a house model is described and built | [references/building.md](references/building.md) |
+| One house: its description, readings and scans | a folder of its own outside git, `HOUSE` in the commands |
+| How to do the work, and what goes wrong | here |
+
+House data never goes in git: no address, plan, size, photo, record code or
+name of a person. Examples in this skill are made up. Keep it that way.
+
+## What does the work
+
+**The House Catalog connector does most of it**, with nothing to install: records,
+photos and marks of a walk, measuring in a photo, building the model and
+drawing it. Its tools begin with `catalog_` and `house_`.
+
+**The toolkit does the rest, on your computer.** It is this skill with its scripts
+and an example house. Get it when you
+
+- look at the depth of a whole walk, or make one cloud of it
+- take the walls and openings out of a walk
+- need frames of a walk's video
+- compare a scan with the model
+- draw a plan to write on, or ask for a measurement with a picture
+- build or fit a model locally
+
+Call `house_download` with `file` "house-capture": it answers with one curl
+command. The toolkit needs a shell, Python 3.11 to 3.15, ffmpeg and a C compiler.
+[references/local.md](references/local.md) has the setup, how a script gets its
+walk or model, and what goes back through the connector. If there is a `scripts/`
+folder beside this file, you have the toolkit already.
+
+In the catalog's own repository, its `CLAUDE.md` says what is done differently there.
+
+## Read the part you need
+
+- [references/local.md](references/local.md): the toolkit, and files to and from your computer.
+- [references/new-house.md](references/new-house.md): a house that has no model yet, from its captures and readings to the first one in the catalog.
+- [references/walks.md](references/walks.md): processing one capture, from the zip to the report. Every walk agent reads it.
+- [references/laser.md](references/laser.md): a marked-up plan, transcription, chains, what a fit goes by.
+- [references/building.md](references/building.md): the description of a house, and the tools that build, check, draw and compare its model.
+- [references/model.md](references/model.md): changing walls, openings and built-ins without breaking what hangs on them.
+- [references/looking.md](references/looking.md): comparing what is drawn with the photo, and answering 3D feedback.
+- [references/asking.md](references/asking.md): what to ask, how, and what to record without asking.
+- [references/showing.md](references/showing.md): what a thing's panel in the app leads with, and what it leaves out.
+- [references/capture-format.md](references/capture-format.md): what the file of a walk holds.
+- `references/shapes.md`: the language that draws a kind of thing. `house_guide` has it as the page `shapes`.
+
+## Order of work
+
+1. **See what is there.** Captures tagged `new-capture`, open feedback, the
+   newest model, and the readings already taken. Read the live catalog, not
+   an old export: a plan drawn from a stale copy shows doors that were
+   corrected long ago.
+2. **Hand out the walks**, one agent per capture, with `references/walks.md`
+   and the capture's code. The pictures of its depth come first: look at them
+   yourself too. Confirm the room from the photos, never from the
+   capture's name.
+3. **Transcribe the readings**, twice and blind (`references/laser.md`).
+4. **Fit the walls** from readings, scans and the old plan (`house_build` with `fit`, or
+   `scripts/model/fit.py`). This is one job with one owner, and everything that has a position waits for it.
+   Then ask the scans what no surface of the model explains: niches, headers,
+   steps in a wall (`references/walks.md`, "Find what the wall fit misses").
+5. **Check the built model** against every reading, then draw old and new over
+   each other and look.
+6. **Work out what moves** in the catalog, as dry runs.
+7. **Review, then go live**: model first, records in the same sitting, then
+   positions, outlines and tile that waited.
+8. **Look at each room** beside its photos. A room that checks out in numbers
+   can still look wrong.
+9. **Close the loop**: check that each walk's agent named its capture and took
+   `new-capture` off, answer feedback with a picture, tell the owner what changed and what only
+   they can answer.
+
+Ship finished work without asking. Ask before what `references/asking.md` lists.
+
+## What to trust
+
+For where a wall stands, best first:
+
+1. A laser reading.
+2. A scan, for distances within one walk.
+3. A printed size on a sales (MLS) floor plan.
+4. A permit drawing. It shows what was planned.
+5. A position solved from one listing photo.
+
+- 3 over 4 is what one house showed: wherever the two differed, the sales plan
+  was nearer to the scans. Check it again for another house.
+- A scan's distances within a walk are good to 1 or 2 cm once drift is taken
+  out. Its place in the house is good to 2 or 3 in, because that hangs on the
+  alignment. Say which of the two a number is.
+- The scan fit and the laser fit stay independent: whoever fits a scan is told
+  not to use the readings. Then agreement proves something.
+- For outlets, switches and lights that were placed by hand on a plan, the
+  scan wins.
+- An old house is not square. Two readings of one room that differ by a few
+  centimeters may both be right.
+
+## Parallel work
+
+The owner expects everything that can run at once to run at once.
+
+**Start slow work in the background, and go on.** `fuse`, `depth`, `walls.py`, a build
+and a drawing take from 20 seconds to some minutes each, longer for a long walk. A
+command in the foreground stops all of your work until it ends.
+
+- Start them first, as soon as the walks are on your disk: one background command for
+  each walk, all in one turn. Do not put a quick command behind a slow one in the same
+  call.
+- Meanwhile do what does not need their result: the marks, what was said, the photos,
+  the records, open remarks.
+- With more than one walk, give each its own agent if you can start agents. Do not
+  go through three walks one after the other. After the walls are settled, rooms go to
+  agents in the same way: each compares its room with the photos and sends what is off.
+- Send calls that do not need each other's answer in one turn: downloads, photo sheets,
+  searches.
+- Run a slow step once and keep its files. Ask the cloud that you have, and do not fuse
+  the walk again.
+
+**At once, from the start**
+- each capture
+- the two blind transcriptions
+- scan walls per walk, and other levels of the house
+- ceiling, sill and door heights
+- drawing code for things that are drawn badly
+- the capture app
+
+**Waits for the final walls**
+- positions on the plan, room outlines, tile outlines
+- built-ins that stand against a wall that may move
+- pictures for the owner to write on, if the walls are known to be off
+
+A walk agent does not sit idle meanwhile. It saves its wall fit first and tells
+the fitting agent where it is. Then it records all that has no position, and
+keeps positions as distances from named wall faces plus a height over the
+floor. Those stay true whatever the walls do.
+
+**One owner per record.** Two agents that see the same room from two captures
+will both create its floor tile. Before handing out:
+
+- List the open captures by time and room. A single photo taken within minutes
+  of a walk usually belongs to that room: give both to one agent, or name in
+  each brief who owns what.
+- Each agent searches for the record immediately before creating it, and
+  messages the other first when rooms overlap.
+- One agent at a time writes the house model. Others send it measurements.
+
+**The main session** hands out, looks at every picture before the owner does,
+merges, and does what the agents may not: the model upload and questions to the
+owner. Collect the questions and drop those
+that another agent's capture already answers.
+
+## Traps
+
+| Trap | What to do |
+|---|---|
+| "There is no door there" is read as "there is no opening" | Check record, source, photos and any reading that passes through, then change only the door. See `references/asking.md`. |
+| A capture's name says one room, its photos show another | The photos win. Report it; the named room still needs a walk. |
+| A big residual is spread over the neighbors | A miss over 1 cm is a wall that is crooked, misplaced or assigned to the wrong reading. Find it. |
+| A part is called a guess, and a walk has depth on it | Look at the depth of every walk that passes there, the unsure depth too. See `references/walks.md`, "Look at the depth first". |
+| A scan mesh is put into the model to show a tank, a stair or furniture | A scan, its point cloud and the phone's own mesh are for measuring where things are and how big. They never go into a model as geometry: draw each thing as a modelled shape. A new model keeps every part that a record names. Look at the pictures (`house_draw`) before saving. See `references/model.md`, "Change". |
+| The solver's residuals are small, so the model is right | Measure the built geometry. Code between solver and mesh can move a wall. |
+| The walls move and the outlets stay | List all that hangs on a moved wall, and move it along, in both directions. `catalog_review` with `moved` lists what was missed. |
+| Each correction becomes its own model version | Collect wall corrections into one rebuild. |
+| A refused action is tried another way | Stop, and ask once in plain words. |
+| A room built from one listing photo looks off | More tuning does not fix it. Ask for a walk of that room. |
+
+## Scripts
+
+They come with the toolkit. In the commands of all pages, `$SKILL` is the folder of
+this skill and `$PY` the Python of its environment ([references/local.md](references/local.md)).
+Output shows the inside of a house, so write it to a folder outside git.
+
+- `scripts/plan.py`: a clean plan of each level as PNG, to write on. With
+  `--ask` it draws one red line with "? m" and crops to it, which is how to ask
+  for a measurement. Needs `rsvg-convert`.
+
+  ```bash
+  $PY -I $SKILL/scripts/plan.py HOUSE/house.json OUTDIR [--level main] [--ask X0,Y0,X1,Y1]
+  ```
+
+- `scripts/model/`: `build.py` makes the house model from its description,
+  `fit.py` moves its walls to the laser readings, `check.py` checks it, `look.py`
+  draws it, `compare.py` lists what a change changed, `source.py` packs the files a model was
+  made from for the catalog, and unpacks them (`references/model.md`). `references/building.md` and
+  `references/new-house.md` have the commands; `example/` is a house to
+  try them on.
+
+- `scripts/capture/roomcapture.py`: reads a capture zip. `start` comes first: it prints
+  all speech and the marks, and makes a sheet of the photos, pictures of what the depth holds, and
+  the walls ([references/walks.md](references/walks.md), "Start here"). Then there are commands for the point behind a
+  pixel, the size of a thing in a box, pictures out of the video, one cloud of all depth, and
+  the walls in the frame of a described house. `--help` lists them, `COMMAND --help` says more.
+
+- `scripts/missed.py`: places a walk in the house (`align`), says where a surface
+  is in it (`face`) and how far the model's walls are off (`faces`), lists what the
+  clouds of all walks show and neither the model nor a record draws (`find`), and
+  draws a slice of a cloud, over the model or alone (`cut`). `--help` works for each.
+
+To wait for a new walk, a remark or a reading, use the tool `house_wait`.
+
+## Not here yet
+
+- **Automatic photos.** `TODO(house-capture-video)`: walks have video and depth
+  from start to end, and the scripts use both. Settle from real walks whether the
+  automatic photos are still worth taking.
