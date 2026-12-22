@@ -411,11 +411,13 @@ def test_the_phones_mesh_is_turned_to_look_as_the_cloud_does(monkeypatch, tmp_pa
     s = made.capture(made.still(), planes_json=[made.level("a", -1.5, 0, 0, 3, 3)])
     monkeypatch.setattr(roomcapture, "Session", lambda f: s)
     P, N = surface(2, 1, -1.5 * missed.F, [0, -9, 0], [9, 0, 0])
-    monkeypatch.setattr(missed, "ply", lambda f: (P, N, None))
-    for f in ([[0, 1, 2]], [[0, 2, 1]]):
+    red = np.arange(len(P))[:, None] % 100 * np.ones(3, int)
+    for f, colours in (([[0, 1, 2]], None), ([[0, 2, 1]], red)):
+        monkeypatch.setattr(missed, "ply", lambda f: (P, N, colours))
         s.mesh = lambda: {"w-a": (np.array([[0, -1.5, 0], [1.2, -1.5, 0], [0, -1.5, 1.2]]), np.array(f), None)}
         p, n, c, src, floor, of = missed.walk_of(str(tmp_path), "cloud.ply")
         assert (src == 1).sum() > 100 and np.allclose(p[src == 1][:, 2], -1.5 * missed.F) and np.allclose(n[src == 1], [0, 0, 1]) and floor == pytest.approx(-1.5 * missed.F) and of["world"] == "w-a"
+        assert c is None if colours is None else (c[src == 0] == red).all() and (c[src == 1] == 150).all()      # the mesh has none: grey
 
 
 def test_without_the_capture_the_floor_is_the_lowest_large_level(monkeypatch):
