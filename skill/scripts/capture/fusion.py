@@ -5,12 +5,13 @@ How a cloud is made:
   2. Points are averaged in small cells, a near and square view counting for more than a far and slanted one.
   3. What later or earlier maps look straight through was not really there, or moved: it goes. So does what stands alone.
 """
-import concurrent.futures, contextlib, fcntl, hashlib, multiprocessing, os, pathlib, re, subprocess, sys, tempfile, zipfile, zlib
+import collections, concurrent.futures, contextlib, fcntl, hashlib, multiprocessing, os, pathlib, sys, tempfile, zipfile, zlib
 import numpy as np
 from PIL import Image
 
 import checked
 import needs
+import video
 from checked import PIXELS, Broken
 from roomcapture import Camera
 
@@ -29,7 +30,6 @@ PARENT, EACH = 0.9e9, 0.5e9                   # bytes: what fuse takes itself, a
 SURFACE = 60_000_000                         # cells of one walk: more is more surface than a house has
 WRITTEN = 4 * SURFACE                        # rows that may go to disk, as a cell that is seen again later is written again
 HELD = 1_000_000                            # cells held before they are written out, so that memory does not grow with the walk
-MOV = ["-protocol_whitelist", "file,subfile", "-f", "mov"]    # whatever the file says it is, it is read as a video and opens nothing else
 TURNING = 1.5                               # rad/s: faster than this, map and pose no longer fit
 
 
@@ -62,7 +62,7 @@ class Stream:
             K, size = r.get("K", K), r.get("size", size)
             if K is not None and size is not None:
                 self.rows.append({**r, "K": K, "size": size})
-        self._fix, self._steps, self._t = {}, {}, np.array([r["t"] for r in self.rows])
+        self._fix, self._steps, self._times, self._t = {}, {}, {}, np.array([r["t"] for r in self.rows])
 
     def fix(self, r):
         """What ARKit corrected later, taken from the photos and pins before and after. A jump in between belongs to one side only."""
@@ -153,41 +153,22 @@ class Stream:
             if name not in self.s.names:
                 self.s.problems.append(f"missing {name}")
                 continue
-            yield from self._decode(self.s.url(name), rs, width)
+            yield from self._decode(name, rs, width)
 
-    def _decode(self, path, rs, width):
+    def _decode(self, name, rs, width):
         W, H = rs[0]["size"]
         w = W if width is None else min(W, width) // 2 * 2
         h = round(H * w / W / 2) * 2
-        want = {r["pts"]: r for r in rs if "pts" in r}
-        if not want:
-            return
-        times = video_times(path)                                   # microseconds, of each picture in the file
-        # Far apart: jump to each. Close together: read through once.
-        span = [(min(want), max(want))] if len(want) * 4 > len(times) or max(want) - min(want) < 2_000_000 * len(want) else [(p, p) for p in sorted(want)]
-        for a, b in span:
-            i, j = np.searchsorted(times, a - 500), np.searchsorted(times, b + 500)
-            if i == j:
-                continue
-            start = (times[i - 1] + times[i]) / 2e6 if i else 0
-            p = subprocess.Popen(["ffmpeg", "-v", "error", "-ss", f"{start:.6f}", *MOV, "-i", path, "-map", "0:v:0", "-fps_mode", "passthrough", "-frames:v", str(j - i),
-                                  "-vf", f"scale={w}:{h}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            try:
-                for k in range(i, j):
-                    raw = p.stdout.read(w * h * 3)
-                    if len(raw) < w * h * 3:
-                        break
-                    near = want.get(int(times[k])) or next((want[q] for q in (int(times[k]) - 1, int(times[k]) + 1) if q in want), None)
-                    if near is not None:
-                        yield near, np.frombuffer(raw, "u1").reshape(h, w, 3)
-            finally:                                                # also where nobody asks for the rest: else it waits with its 150 MB until this process ends
-                p.kill(); p.stdout.close(); p.wait()
-
-
-def video_times(path):
-    """When each picture of a video is, in microseconds from its start. Also works for one that was cut off by a kill."""
-    out = subprocess.run(["ffprobe", "-v", "error", *MOV, "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0", "-i", path], capture_output=True, text=True).stdout
-    return np.array(sorted(round(float(x.strip(",")) * 1e6) for x in out.split() if re.fullmatch(r"\d{1,9}(\.\d{1,9})?", x.strip(","))), dtype=np.int64)
+        path, want = self.s.url(name), {}
+        if name not in self._times:
+            self._times[name] = video.times(path)
+        at = self._times[name]
+        for r in rs:
+            i = int(np.searchsorted(at, r.get("pts", -9) - 1))      # to the microsecond that the two may be rounded apart
+            if i < len(at) and at[i] <= r.get("pts", -9) + 1:
+                want[i] = r
+        for i, rgb in video.pictures(path, at, sorted(want), w, h, self.s.problems):
+            yield want[i], rgb
 
 
 def sharpness(rgb):
@@ -210,22 +191,37 @@ def save_frames(s, out, times, window=0.25, upright=True):
         raise SystemExit("this session has no video (walks have one since format 1.1)")
     os.makedirs(out, exist_ok=True)
     t = np.array([r["t"] for r in have])
-    for want in times:
-        near = [have[i] for i in np.flatnonzero(abs(t - want) <= window)] or [have[int(np.argmin(abs(t - want)))]]
-        best = max(st.pictures(near), key=lambda p: sharpness(p[1]), default=None)
-        if best is None:
-            print(f"t={want:.2f}: no picture there", file=sys.stderr)
-            continue
-        r, rgb = best
+    asked, best = {}, {}                                            # the pictures near each time asked for; the best so far
+    for k, want in enumerate(times):
+        for i in (np.flatnonzero(abs(t - want) <= window) if min(abs(t - want)) <= window else [np.argmin(abs(t - want))]):
+            asked.setdefault(int(i), []).append(k)
+    last, place = {k: i for i in sorted(asked) for k in asked[i]}, {id(have[i]): i for i in asked}
+
+    def write(k):
+        if k not in best:
+            print(f"t={times[k]:.2f}: no picture there", file=sys.stderr)
+            return
+        _, r, rgb = best.pop(k)
         im, cam = Image.fromarray(rgb), st.camera(r)
         turn = turned(cam)
         if upright and turn:
             im = im.transpose({90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}[turn])
         name = os.path.join(out, f"t{r['t']:08.3f}.jpg")
         im.save(name, quality=93)
-        made.append({"file": name, "t": r["t"], "asked": want, "world": r["world"], "K": r["K"], "T": cam.T.tolist(), "size": r["size"], "turned_cw_deg": turn if upright else 0,
-                     "exposure_s": r.get("exposure_s")})
-    return made
+        made.append((k, {"file": name, "t": r["t"], "asked": times[k], "world": r["world"], "K": r["K"], "T": cam.T.tolist(), "size": r["size"], "turned_cw_deg": turn if upright else 0,
+                         "exposure_s": r.get("exposure_s")}))
+    # All times are read at once, and each is written as soon as its last picture has come, so that few are held.
+    left = collections.deque(sorted(last, key=last.get))
+    for r, rgb in st.pictures([have[i] for i in sorted(asked)]):
+        while left and last[left[0]] < place[id(r)]:
+            write(left.popleft())
+        sharp = sharpness(rgb)
+        for k in asked[place[id(r)]]:
+            if k not in best or sharp > best[k][0]:
+                best[k] = sharp, r, rgb
+    for k in left:
+        write(k)
+    return [m for _, m in sorted(made, key=lambda m: m[0])]
 
 
 # ---- maps

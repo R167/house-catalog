@@ -29,6 +29,7 @@ import measure
 import place as places
 import roomcapture as rc
 import synth
+import video
 import walls
 
 bad = 0
@@ -118,7 +119,7 @@ def reads(path, truth):
         n = [len(list(fusion.stream_maps(s, "w-a", rate=k))) for k in (None, 5)]
         yes(f"half the maps on request ({n[1]} of {n[0]})", .4 < n[1] / n[0] < .6)
         if film:
-            times = fusion.video_times(s.url("video/000.mov"))
+            times = video.times(s.url("video/000.mov"))
             yes(f"every picture has its row, to the microsecond ({len(times)} pictures)", len(times) == len(film) and abs(times - [r["pts"] for r in film]).max() <= 1)
             off = [np.median(abs(rgb.astype(float) - synth.render(np.array(r["K"], float), st.camera(r).T, *r["size"], [synth.visitor(r["t"])])[1])) for r, rgb in st.pictures(film[::40])]
             yes(f"pictures show what their own pose sees (colour off by {max(off or [99]):.1f})", len(off) > 6 and max(off) < 12)
