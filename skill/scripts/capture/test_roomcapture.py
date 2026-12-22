@@ -587,19 +587,14 @@ PIECES, FAR_OFF = [(-.04, 0, 0, 4, 5), (-.12, 4, 0, 8, 5)], (-.17, 30, 0, 34, 4)
 
 @pytest.fixture
 def falling(monkeypatch):
-    """a capture with those three, whose cloud is that floor. says: what its depth maps show of the slope"""
+    """a capture with those three. kept: what `walls` found of it, at first that floor"""
     import slope
-    import walls
-    a, b = (v.ravel() for v in np.meshgrid(np.arange(.025, 8, .05), np.arange(.025, 5, .05)))
-    frame = walls.Frame(.3, -.5)                                           # turned, and with its zero elsewhere, as walls has it
-    frame.low = np.array([1., 2, 0])
-    monkeypatch.setattr(walls, "own", lambda s, world, say: (frame, dict(p=np.c_[a, -.02 * a, b], n=np.tile([0, 1., 0], (len(a), 1))), []))
-    monkeypatch.setattr(slope, "looks", lambda *_: [])
+    a, b = (v.ravel() for v in np.meshgrid(np.arange(.1, 8, .2), np.arange(.1, 5, .2)))
 
-    def make(says=1., names=("frames.jsonl", "depth.bin")):
-        monkeypatch.setattr(slope, "shown", lambda *_: says)
+    def make(kept="it"):
+        monkeypatch.setattr(slope, "kept", lambda s, world: [slope.Slope(np.c_[a, b], -.02 * a)] if kept == "it" else kept)
         s = made.capture(planes_json=[made.level(str(i), *r) for i, r in enumerate([*PIECES, FAR_OFF])])
-        s.names = {*s.names, *names}
+        s.names = {*s.names, "frames.jsonl", "depth.bin"}
         return s
     return make
 
@@ -630,24 +625,65 @@ def test_a_step_on_a_floor_that_falls_is_not_that_floor(falling):
     assert sorted((len(f.planes), f.slope is not None) for f in s.floors("w-a")) == [(1, False), (1, False), (2, True)]
 
 
-@pytest.mark.parametrize("more", [dict(says=.1), dict(says=None), dict(names=())])
-def test_a_floor_that_only_seems_to_fall_stays_as_the_phone_has_it(falling, more):
-    """the phone slid, too few maps show it, or there is no recording"""
-    assert all(f.slope is None for f in falling(**more).floors("w-a"))
+def test_what_walls_found_level_stays_as_the_phone_has_it(falling):
+    s = falling([])
+    assert all(f.slope is None and not f.unsure for f in s.floors("w-a"))
+    assert "floor_doubt" not in s.floor_under("w-a", np.array([[7.5, 1., 2.5]]), 1., np.array([7.5, 1.4, 4]), t=5.)[1]
 
 
-def test_a_walk_with_one_height_does_not_look_for_a_slope(monkeypatch):
+def test_a_floor_that_only_walls_found_is_one_too_but_no_measure_of_the_walk(falling):
+    """the phone has none of it: only the one far off, which stays the largest however small"""
+    s = falling()
+    s._planes["w-a"] = [p for p in s.planes("w-a") if p.id == "2"]
+    assert [(f.phones, f.slope is not None) for f in s.floors("w-a")] == [(True, False), (False, True)] and s.floor("w-a") == -.17
+    y, _ = s.floor_under("w-a", np.array([[6., 1., 2.5]]), 1., np.array([6., 1.4, 4]))
+    assert y == pytest.approx(-.12, abs=.003)
+
+
+def test_until_walls_has_looked_the_maps_around_the_photo_say_how_high_it_is(falling, monkeypatch, capsys):
+    """It is .1 lower than the phone has it; one piece in reach is a table and one the floor beside it, which are not asked. The walk's cloud is not made for that"""
+    import slope
     import walls
     monkeypatch.setattr(walls, "own", lambda *_, **__: pytest.fail("the cloud was made"))
+    monkeypatch.setattr(fusion, "Stream", lambda s, span=None: span or "the recording")
+    asked, at = [], np.array([[7.5 + .1 * i, 2.5] for i in range(5)] + [[7.5, 2.5]] * 6)
+    monkeypatch.setattr(slope, "around", lambda stream, world, t: asked.append((stream, world, t)) or (at, np.array([-.13] * 5 + [.6] * 6)))
+    s = falling(None)
+    thing = lambda x: (np.array([[x, 1., 2.5]]), 1., np.array([x, 1.4, 4]))
+    y, said = s.floor_under("w-a", *thing(7.5), t=5.)
+    assert y == pytest.approx(-.13) and "depth maps around the photo" in said["floor_doubt"] and asked == [((2., 8.), "w-a", 5.)]      # only the rows near the photo are read
+    y, said = s.floor_under("w-a", *thing(1.), t=5.)
+    assert y == s.floors("w-a")[-1].y and "the phone gave a whole piece" in said["floor_doubt"] and len(asked) == 1
+    s.floor_under("w-a", *thing(1.), t=9.)
+    assert asked[1:] == [("the recording", "w-a", 9.)]
+    assert "walls" not in s.floor_under("w-a", *thing(7.5))[1].get("floor_doubt", "")
+    monkeypatch.setattr("drift.say_heights", lambda *_: None)
+    s.stills = {"0001": types.SimpleNamespace(id="0001", world="w-a", kind="context", row={})}
+    rc.say_floors(s)
+    assert "has not been run on this walk" in capsys.readouterr().out
+
+
+def test_a_step_near_by_is_not_the_floor_that_is_asked_for(falling, monkeypatch):
+    import slope
+    monkeypatch.setattr(fusion, "Stream", lambda *_: None)
+    monkeypatch.setattr(slope, "around", lambda *_: (np.zeros((9, 2)), np.full(9, .1)))
+    s = falling(None)
+    s._floors["w-a"] = [rc.Floor([rc.Plane(rc.UP, h, "floor", "arkit", [[0, h, 0], [1, h, 0], [1, h, 1]])]) for h in (0., .15)]
+    assert s._there("w-a", 1., np.full((1, 2), 5.), .15) is None           # seen, but not near the thing
+    assert s._there("w-a", 1., np.zeros((1, 2)), 0.) is None and s._there("w-a", 1., np.zeros((1, 2)), .15) == pytest.approx(.1)
+
+
+def test_floors_with_one_height_are_not_in_doubt(monkeypatch):
+    monkeypatch.setattr("slope.kept", lambda s, world: None)
     s = made.capture(planes_json=[made.level("a", 0, 0, 0, 3, 3), made.level("b", .02, 3, 0, 6, 3), made.level("c", .4, 0, 5, 3, 8)])
     s.names = {*s.names, "frames.jsonl", "depth.bin"}
-    assert len(s.floors("w-a")) == 2
+    assert [f.unsure for f in s.floors("w-a")] == [False, False]
 
 
 def test_a_box_leaves_out_a_floor_that_falls():
     """a crate of 1 x .5 x 1 m, where the floor is 12 cm lower than its largest piece"""
     s = made.capture(made.still(T=made.look((0, 1.6, 2.5), (0, 0, 0)), boxes=[([-.5, -1, -.5], [.5, .5, .5]), FLOOR], grid=(256, 192)))
-    s._floors["w-a"] = [rc.Floor([rc.Plane(rc.UP, .12, "floor", "arkit", [[-3, .12, -3], [3, .12, -3], [3, .12, 3], [-3, .12, 3]])], True, lambda at: (np.zeros(len(at)), None))]
+    s._floors["w-a"] = [rc.Floor([rc.Plane(rc.UP, .12, "floor", "arkit", [[-3, .12, -3], [3, .12, -3], [3, .12, 3], [-3, .12, 3]])], types.SimpleNamespace(under=lambda at: (np.zeros(len(at)), None)))]
     r = s.stills["0001"].measure_box(60, 40, 340, 260)
     assert r["bottom_above_floor"] == pytest.approx(0, abs=.06) and r["top_above_floor"] == pytest.approx(.5, abs=.02) and r["width"] == pytest.approx(1, abs=.06)
 

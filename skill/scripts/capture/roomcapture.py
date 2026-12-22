@@ -187,10 +187,12 @@ def outside(plane, at):
 
 
 class Floor:
-    """One floor of a walk: all its level pieces of one height. Where it is not level, slope is its slope.Slope and high gives its height at places (x, z); y is then that of its largest piece."""
+    """One floor of a walk: all its level pieces of one height. Where it is not level, slope is its slope.Slope, on the plan x and z; y is then the height of its largest piece.
+    phones: whether the phone had it too; unsure: whether it may be not level, and nobody has looked."""
+    phones, unsure = True, False
 
-    def __init__(self, planes, slope=None, high=None):
-        self.planes, self.slope, self.high = planes, slope, high
+    def __init__(self, planes, slope=None):
+        self.planes, self.slope = planes, slope
         self.y = float(np.median(max(planes, key=Plane.area).points[:, 1]))
 
     def off(self, at):
@@ -198,7 +200,7 @@ class Floor:
 
     def under(self, at):
         """Its height at each of the places (x, z)"""
-        return np.full(len(at), self.y) if self.slope is None else self.high(at)[0]
+        return np.full(len(at), self.y) if self.slope is None else self.slope.under(at)[0]
 
 
 class Still:
@@ -328,7 +330,7 @@ class Still:
         p, n = out["position"], out["normal"]
         out["surface_is"] = next((w.surface or "wall" for w in self.s.walls(self.world) if abs(w.dist(p)) < 0.05 and w.spans(p)), None)
         # What is on a wall is over the floor before it, not over that of the next room.
-        floor, said = self.s.floor_under(self.world, (p + 0.2 * n * [1, 0, 1])[None], p[1], o, stands=n[1] > 0.8)
+        floor, said = self.s.floor_under(self.world, (p + 0.2 * n * [1, 0, 1])[None], p[1], o, stands=n[1] > 0.8, t=self.t)
         out.update(said)
         if floor is not None:
             out["above_floor"] = float(p[1] - floor)
@@ -575,7 +577,7 @@ class Still:
         low, high = float(corners[:, 1].min()), float(corners[:, 1].max())
         if pts is None:                                         # flat on a wall: over the floor before it
             pts = corners + 0.2 * unit((self.cam.origin - c) * [1, 0, 1])
-        floor, said = self.s.floor_under(self.world, pts, low, self.cam.origin)
+        floor, said = self.s.floor_under(self.world, pts, low, self.cam.origin, t=self.t)
         out.update(said)
         if floor is not None:
             out["bottom_above_floor"] = low - floor
@@ -652,12 +654,14 @@ class Session:
                 else:
                     self.problems.append(f"{n} has no photo")
         self._planes, self._floors, self._stairs, self._mesh, self._ball, self.drift = {}, {}, {}, None, {}, None
+        self._near, self._stream = {}, None
 
     def bend(self, place):
         """Puts every camera where a place's drift says that it was. The phone's own mesh and walls were made on the way and cannot follow: they are left out."""
         if self.drift is not None:
             raise SystemExit("this walk was put right for its drift already")
         self.drift, self._planes, self._floors, self._stairs, self._mesh, self._ball = place, {}, {}, {}, {}, {}
+        self._near, self._stream = {}, None
         for t in self.stills.values():
             if t.world == place.world:
                 D = place.bent(t.cam.T, t.t)
@@ -718,7 +722,8 @@ class Session:
         path = "file:" + os.path.abspath(path)
         return path if not start else f"subfile,,start,{start},end,{start + length},,:{path}"
 
-    def rows(self, name, shape):
+    def rows(self, name, shape, take=lambda row: True):
+        """The lines of a file, each checked. take: which of them are wanted at all; the others are not looked at further"""
         out, cut = [], 0
         if name in self.names:
             raw = self.read(name)
@@ -731,7 +736,8 @@ class Session:
                     except (ValueError, RecursionError):
                         cut += 1
                         continue
-                    out.append(checked.read(shape, row, f"{name}, line {n}"))
+                    if not isinstance(row, dict) or take(row):
+                        out.append(checked.read(shape, row, f"{name}, line {n}"))
         if cut:
             self.problems.append(f"{name}: {cut} cut-off line{'s were' if cut > 1 else ' was'} skipped")
         return out
@@ -873,36 +879,46 @@ class Session:
         return self._floors[world]
 
     def _falling(self, world, floors):
-        """The floors, with those as one that are pieces of one floor which is not level. The phone calls each piece of such a floor level, but at heights of their own:
-        only where it has two that are near in height is the cloud of the recording looked at, which is the one that `walls` goes by and is kept."""
+        """The floors, with each that `walls` found not level as one, in the place of the level pieces that the phone made of it. Where walls has not looked, the
+        floors that may be such pieces are marked as unsure: those with two heights near each other. Nothing here waits for the cloud of the whole walk."""
         high = lambda p: float(np.median(p.points[:, 1]))
-        y = np.sort([high(p) for f in floors for p in f.planes])
-        if not ((np.diff(y) > 0.03) & (np.diff(y) < 0.2)).any() or not {"frames.jsonl", "depth.bin"} <= set(self.names):
+        if not {"frames.jsonl", "depth.bin"} <= set(self.names):
             return floors
         import slope
-        import walls
-        frame, cloud, _ = walls.own(self, world, say=lambda *_: None)
-        for s in slope.slopes(frame.points(cloud["p"]), frame.ways(cloud["n"])):
-            if not s.beyond or (slope.shown(slope.looks(self, world, frame.points, frame.ways), s) or 0) < slope.MAPS:
-                continue
-
-            def under(at, s=s):
-                """Height of that floor at places (x, z) of the capture, and how far off it was seen"""
-                z, far = s.under(frame.points(np.c_[at[:, 0], np.zeros(len(at)), at[:, 1]])[:, :2])
-                return z + frame.floor + frame.low[2], far
-
-            def on(p):
-                z, far = under(np.r_[(p.points.min(0) + p.points.max(0))[None] / 2, p.points][:, [0, 2]])
+        found = slope.kept(self, world)
+        if found is None:
+            y = np.array([high(p) for f in floors for p in f.planes])
+            for f in floors:
+                f.unsure = any(((abs(y - high(p)) > 0.03) & (abs(y - high(p)) < 0.2)).any() for p in f.planes)
+            return floors
+        for s in found:
+            def on(p, s=s):
+                z, far = s.under(np.r_[(p.points.min(0) + p.points.max(0))[None] / 2, p.points][:, [0, 2]])
                 return far[0] < BESIDE and np.median(far) < BESIDE and abs(z[0] - high(p)) < SAME
             mine = [p for f in floors if f.slope is None for p in f.planes if on(p)]
-            if mine:
-                rest = [f if f.slope else Floor(left) for f in floors if (left := [p for p in f.planes if not any(p is q for q in mine)])]
-                floors = sorted([*rest, Floor(mine, s, under)], key=lambda f: f.y)
+            rest = [f if f.slope else Floor(left) for f in floors if (left := [p for p in f.planes if not any(p is q for q in mine)])]
+            new = Floor(mine or [Plane(UP, s.middle, "floor", "fitted", np.c_[s.at[:, 0], s.z, s.at[:, 1]])], s)
+            new.phones = bool(mine)
+            floors = sorted([*rest, new], key=lambda f: f.y)
         return floors
+
+    def _there(self, world, t, at, y):
+        """How high the floor of height y is at places (x, z), by the few depth maps around second t; None where they do not show it. What is nearer to the height of another floor is of that one"""
+        import fusion
+        import slope
+        if (world, t) not in self._near:
+            if self._near and self._stream is None:                         # a second photo: from now on it is worth to read all of it
+                self._stream = fusion.Stream(self)
+            self._near[world, t] = slope.around(self._stream or fusion.Stream(self, (t - slope.AROUND, t + slope.AROUND)), world, t)
+        where, z = self._near[world, t]
+        off = np.linalg.norm(where[:, None] - at[None], axis=2).min(1) if len(where) else np.zeros(0)
+        others = np.min([np.full(len(z), 0.2), *(abs(z - f.y) for f in self.floors(world) if f.y != y)], 0)
+        z = z[(off < 0.6) & (abs(z - y) < others)]
+        return float(np.median(z)) if len(z) > 4 else None
 
     def floor(self, world):
         """Height (y) of the walk's largest floor, or None. A thing is measured from the one under it: floor_under."""
-        floors = self.floors(world)
+        floors = [f for f in self.floors(world) if f.phones]
         return max(floors, key=lambda f: max(p.area() for p in f.planes)).y if floors else None
 
     def stairs(self, world):
@@ -928,7 +944,7 @@ class Session:
             self._stairs[world] = out
         return self._stairs[world]
 
-    def floor_under(self, world, pts, low, phone, stands=True):
+    def floor_under(self, world, pts, low, phone, stands=True, t=None):
         """Height of the floor that a thing is over, and what there is to say of it: which one of several, and why it is in doubt.
 
         It is the highest that is not over the thing's lowest point `low` and that reaches under `pts`. A floor under furniture is often
@@ -1005,9 +1021,13 @@ class Session:
                 if h is not None and h > y + SAME and abs(low - h) < SAME and (outside(p, at) <= REACH).mean() >= 0.5:
                     doubt.append(f"it stands on something level {h - y:.2f} m over that floor: furniture, or a landing, and its size may have some of that in it")
                     break
-        said = {}
+        said, was = {}, y
+        if floors[i].unsure and t is not None:
+            here = self._there(world, t, at, y)
+            y = was if here is None else here
+            doubt.append("this floor may not be level, and `walls` has not been run on this walk: " + ("its height is the one that the phone gave a whole piece of it" if here is None else "its height is the one that the depth maps around the photo show here"))
         if len(floors) > 1:
-            said["floor"] = {"number": i + 1, "of": len(floors), "others": [h - y for j, h in enumerate(high) if j != i]}
+            said["floor"] = {"number": i + 1, "of": len(floors), "others": [h - was for j, h in enumerate(high) if j != i]}
         if doubt:
             said["floor_doubt"] = "; ".join(doubt)
         return y, said
@@ -1223,8 +1243,10 @@ def say_floors(s):
         floors, was = s.floors(world), s.floor(world)
         print(f"world {world}: " + ("no floor was found" if not floors else ", ".join(
             f"y={f.y:.3f} ({sum(p.area() for p in f.planes):.1f} m2{', the largest' if f.y == was else ''}{f', NOT LEVEL: {f.slope.fall:.3f} m over {f.slope.long:.1f} m, a height is over the floor under the thing' if f.slope else ''})" for f in floors)))
+        if any(f.unsure for f in floors):
+            print("  some of these are so near in height that they may be one floor that is not level: `walls` says, and has not been run on this walk")
         drift.say_heights(s, world, [f.y for f in floors if f.slope is None])
-        other, largest = 0, next((f for f in floors if f.y == was), None)
+        other, largest = 0, next((f for f in floors if f.y == was and f.phones), None)
         for t in s.stills.values():
             hit = t.row.get("hit") or {}
             if not floors or t.world != world or t.kind == "context" or not hit.get("position"):

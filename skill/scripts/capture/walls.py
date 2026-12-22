@@ -15,7 +15,7 @@ house.toml gives them. --room says in which room most of the photos were taken; 
 the four ways to lay it, where the best one is wrong. --place takes a place that is known, and looks for none: the walk.npz of missed.py align, or the
 capture's record from catalog_get as JSON. Walls that run along neither axis have their own list, slanted in walls.json: each as a line on the plan, from its
 left end as the walk saw it, and the openings in it count from there. A floor that is not level says so, and has "slope" in walls.json: how far it falls over
-what length, its lower and higher end, and its height about every 3 ft, as x, y, z; its own z is the one in its middle. Where it finds the place itself, it prints the numbers for the record. z is over the floor, the lowest one; sill and head of
+what length once the lean of the whole scan is off it, that lean, its lower and higher end, and its height about every 3 ft, as x, y, z; its own z is the one in its middle. Where it finds the place itself, it prints the numbers for the record. z is over the floor, the lowest one; sill and head of
 an opening are over the floor before it where that one is not level. Without --house the rows are comments, as the fit knows only those names. Needs numpy, pillow and
 ffmpeg; --house needs shapely. Takes about 4 s for each minute of the walk, without the compiled module 20."""
 import argparse
@@ -36,6 +36,7 @@ import fusion
 import place as places
 import roomcapture
 import slope
+import upright
 
 FT = 1 / .3048
 DIRECTIONS = {"+x": (0, 1), "-x": (0, -1), "+y": (1, 1), "-y": (1, -1)}  # which way a face looks: axis, sign
@@ -560,20 +561,37 @@ def laid(turn, floor, quarters, move, height, world):
 
 
 def not_level(s, world, frame, p, n):
-    """The floors that truly fall, and in words those that only seem to, by the scan's own error"""
-    out = []
+    """The floors that truly fall, each with what it does once the lean of the scan is off it, as `true`. The others only seem to, or in one part: that is said. What was found is kept for `point` and `box`"""
+    out, lean = [], []
+    looks = lambda: slope.looks(s, world, frame.points, frame.ways)
+    if slope.thin(p, n):
+        print("the floor was seen too thinly to say whether it is level")
     for f in slope.slopes(p, n):
-        what = f"the floor at {f.middle * FT:.2f} comes out {f.fall * FT * 12:.1f} in lower at x {f.ends[0][0] * FT:.1f}, y {f.ends[0][1] * FT:.1f}, over {f.long * FT:.0f} ft"
-        if not f.beyond:
-            if f.fall <= max(slope.ERROR, slope.LEAN * f.long):
-                print(f"{what}: no more than a scan's own error, so it is taken as level")
+        at = lambda xy: f"x {xy[0] * FT:.1f}, y {xy[1] * FT:.1f}"
+        what = f"the floor at {f.middle * FT:.2f} comes out {f.fall * FT * 12:.1f} in lower at {at(f.ends[0])}, over {f.long * FT:.0f} ft"
+        if f.fall <= f.limit and not f.partly:
+            print(f"{what}: no more than a scan's own error, so it is taken as level")
             continue
-        maps = slope.shown(slope.looks(s, world, frame.points, frame.ways), f)
-        if maps is None or maps < slope.MAPS:
-            print(f"{what}: " + ("too few depth maps show it, so it is NOT KNOWN whether that is the floor or the phone's height that slid" if maps is None else
-                                 "but each depth map by itself shows it level or nearly so: the phone's height slid, not the floor") + ". It is taken as level")
-        else:
-            out.append(f)
+        if not lean:                                                        # once for the walk, and only where a floor asks for it: it takes seconds
+            got = upright.scan(s, world)
+            turn = frame.ways([[1, 0, 0], [0, 0, 1]])[:, :2].T
+            lean.append(None if got is None else (turn @ got[0], turn @ got[1] @ turn.T))
+        g = f.true = f.judged(lean[0])
+        if g.beyond:
+            maps = slope.shown(looks(), f)
+            if maps is not None and maps >= slope.MAPS:
+                out.append(f)
+            else:
+                print(f"{what}: " + ("too few depth maps show it, so it is NOT KNOWN whether that is the floor or the phone's height that slid" if maps is None else
+                                     "but each depth map by itself shows it level or nearly so: the phone's height slid, not the floor") + ". It is taken as level")
+        elif g.partly:
+            maps = slope.alone(looks(), f)
+            print(f"the floor at {f.middle * FT:.2f} {'sags' if g.down else 'rises'} by {g.part * FT * 12:.1f} in at {at(g.there)}" + (
+                ". The rest of it is taken as level: count a height there by hand" if maps is not None and maps >= slope.MAPS else
+                ", or the phone's height slid: that is OPEN, as no depth map shows it by itself. It is taken as level"))
+        elif g.fall <= g.limit and g.lean is not None:
+            print(f"{what}, but the whole scan leans by {abs(g.lean) * 100:.1f}%: without that it is {g.fall * FT * 12:.1f} in, no more than a scan's own error, so it is taken as level")
+    slope.keep(s, world, [frame.back(np.c_[f.at, f.z]) for f in out])
     return out
 
 
@@ -589,7 +607,8 @@ def floors_and(falls, p, n):
 
 def slope_row(f):
     """What walls.json says of a slope, in feet"""
-    return dict(down_in=round(f.fall * FT * 12, 1), over_ft=round(f.long * FT, 1), lower_end=[ft(v) for v in f.ends[0]], higher_end=[ft(v) for v in f.ends[1]], heights=(f.heights() * FT).round(2).tolist())
+    g = f.true
+    return dict(down_in=round(g.fall * FT * 12, 1), over_ft=round(g.long * FT, 1), scan_leans_percent=None if g.lean is None else round(g.lean * 100, 2), lower_end=[ft(v) for v in g.ends[0]], higher_end=[ft(v) for v in g.ends[1]], heights=(f.heights() * FT).round(2).tolist())
 
 
 def spot(o, rows, slanted):
@@ -619,7 +638,10 @@ def besides(r):
 
 def fallen(r):
     """What is said of a floor that is not level"""
-    return "" if r is None else (f". THIS FLOOR IS NOT LEVEL: {r['down_in']:.1f} in over {r['over_ft']:.0f} ft, lower at x {r['lower_end'][0]:.1f}, y {r['lower_end'][1]:.1f}. "
+    if r is None:
+        return ""
+    lean = "which MAY BE THE SCAN'S TILT, as nothing upright says how the scan leans" if r["scan_leans_percent"] is None else f"after {abs(r['scan_leans_percent']):.1f}% that the whole scan leans"
+    return (f". THIS FLOOR IS NOT LEVEL: {r['down_in']:.1f} in over {r['over_ft']:.0f} ft, {lean}, lower at x {r['lower_end'][0]:.1f}, y {r['lower_end'][1]:.1f}. "
                                  "Its height is the one in the middle; count a height from the floor under the thing: slope.heights in walls.json")
 
 

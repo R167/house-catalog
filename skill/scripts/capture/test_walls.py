@@ -517,6 +517,12 @@ def asked(**more):
     return Some(**{**dict(house=None, level=None, room=None, place=None, turn=None, world=None, scale=1.), **more})
 
 
+@pytest.fixture(autouse=True)
+def nothing_kept(monkeypatch):
+    """no test here writes beside a capture"""
+    monkeypatch.setattr(walls.slope, "keep", lambda *_: None)
+
+
 SIDES = [side("x", 10., 1, 30, 46, "W"), side("x", 22., -1, 30, 38, "E"), side("y", 30., 1, 10, 22, "S"), side("y", 46., -1, 10, 16, "N")]
 
 
@@ -632,17 +638,59 @@ def through(s, world, framed, most=700):
 
 @pytest.fixture
 def seen_level(monkeypatch):
-    """What the depth maps say of a slope: the share of it that each shows by itself"""
-    said = [1.]
+    """What the depth maps say of a slope: the share of it that each shows by itself; then how the scan leans; and what was kept at last"""
+    said = [1., (np.zeros(2), np.zeros((2, 2)))]
     monkeypatch.setattr(walls.slope, "looks", lambda s, world, points, ways: [])
     monkeypatch.setattr(walls.slope, "shown", lambda looks, slope: said[0])
+    monkeypatch.setattr(walls.slope, "alone", lambda looks, slope: said[0])
+    monkeypatch.setattr(walls.slope, "keep", lambda s, world, floors: said.append(floors))
+    monkeypatch.setattr(walls.upright, "scan", lambda s, world: said[1])
     monkeypatch.setattr(walls, "look_through", through)
     return said
 
 
-def surveyed(tilt):
-    s, _, _ = walked(0)
-    return walls.survey(s, "w", *deck(tilt), Place(0, [20, 35, 5]), asked())[0]
+def surveyed(tilt, left=0):
+    s, _, _ = walked(left)
+    return walls.survey(s, "w", *deck(tilt, left), Place(np.radians(left), [20, 35, 5]), asked())[0]
+
+
+def test_a_lean_of_the_scan_is_taken_off_in_the_axes_of_the_house(seen_level, capsys):
+    """The walk is turned by a quarter, so that x of the house is -z of the phone. .03 along x, of which the scan leans .008: left are .022 of 11.5 ft, 3 in; and with .028, nothing"""
+    level = np.zeros((2, 2))
+    assert made.at([21, 35, 5], 90) @ [0, 0, 1] == pytest.approx(.3048)
+    seen_level[1] = np.array([0, -.004]), level
+    one, = surveyed(.03, 90)["floors"]
+    assert one["slope"]["down_in"] == pytest.approx(3.6, abs=.2) and one["slope"]["scan_leans_percent"] == pytest.approx(-.4, abs=.01)
+    kept, = seen_level[-1]
+    assert kept[:, 1] == pytest.approx(.03 * kept[:, 2] + made.at([16, 35, 1])[1] - .03 * made.at([16, 35, 1], 90)[2], abs=.01)      # as the scan has it, in the phone's axes
+    seen_level[1] = np.array([0, -.028]), level
+    capsys.readouterr()
+    assert all("slope" not in f for f in surveyed(.03, 90)["floors"])
+    said = capsys.readouterr().out
+    assert "the whole scan leans by 2.8%" in said and "without that it is 0.3 in" in said and seen_level[-1] == []
+
+
+def test_a_floor_where_nothing_upright_was_seen_may_be_the_scans_tilt(seen_level):
+    seen_level[1] = None
+    one, = surveyed(.03)["floors"]
+    assert one["slope"]["scan_leans_percent"] is None and "MAY BE THE SCAN'S TILT" in walls.fallen(one["slope"])
+
+
+@pytest.mark.parametrize("maps, says", [(1., "taken as level: count"), (.1, "OPEN"), (None, "OPEN")])
+def test_a_part_that_sags_is_said(seen_level, capsys, maps, says):
+    """level for 6 m, then 13 cm lower in 3 m"""
+    seen_level[0] = maps
+    a, b = (v.ravel() for v in np.meshgrid(np.arange(.025, 9, .05), np.arange(.025, 4, .05)))
+    p, frame = np.c_[a, b, -.13 * np.clip((a - 6) / 3, 0, 1)], walls.Frame(0, 0)
+    assert walls.not_level(None, "w", frame, p, np.tile([0, 0, 1.], (len(p), 1))) == []
+    said = capsys.readouterr().out
+    assert "the floor at 0.00 sags by 4.9 in at x 29" in said.replace("-0.00", "0.00") and says in said and "scan's own error" not in said
+
+
+def test_a_thin_floor_is_said(seen_level, capsys):
+    p = level(0, 1, (0, 8), (0, 3), .1)[0]
+    walls.not_level(None, "w", walls.Frame(0, 0), p, np.tile([0, 0, 1.], (len(p), 1)))
+    assert "too thinly" in capsys.readouterr().out
 
 
 def test_a_floor_that_falls_is_one_floor_and_openings_count_from_it(seen_level):
@@ -689,4 +737,4 @@ def test_the_place_before_an_opening(name, along, at):
 
 
 def test_how_a_fall_is_said():
-    assert "THIS FLOOR IS NOT LEVEL: 5.3 in over 29 ft, lower at x 3.4, y 5.0" in walls.fallen(dict(down_in=5.3, over_ft=29.2, lower_end=[3.4, 5.], higher_end=[30., 5.])) and walls.fallen(None) == ""
+    assert "THIS FLOOR IS NOT LEVEL: 5.3 in over 29 ft, after 0.3% that the whole scan leans, lower at x 3.4, y 5.0" in walls.fallen(dict(down_in=5.3, over_ft=29.2, scan_leans_percent=-.28, lower_end=[3.4, 5.], higher_end=[30., 5.])) and walls.fallen(None) == ""

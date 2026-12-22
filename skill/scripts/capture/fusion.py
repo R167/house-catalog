@@ -56,11 +56,19 @@ def unpack_depth(block):
 
 
 class Stream:
-    """frames.jsonl, depth.bin and video/. Rows keep their order; K is filled in where the file leaves it out."""
+    """frames.jsonl, depth.bin and video/. Rows keep their order; K is filled in where the file leaves it out.
+    span: first and last second that are wanted, for one who may not wait for the check of every row. Two photos more to each side come along, as `fix` goes by them"""
 
-    def __init__(self, s):
+    def __init__(self, s, span=None):
         self.s, self.rows, K, size = s, [], None, None
-        for r in s.rows("frames.jsonl", checked.FRAME):
+        if span:
+            ts = sorted(x.t for x in s.stills.values())
+            before, after = [t for t in ts if t < span[0]], [t for t in ts if t > span[1]]
+            a, b = (before[-2] if len(before) > 1 else -np.inf) - 1, (after[1] if len(after) > 1 else np.inf) + 1
+            rows = s.rows("frames.jsonl", checked.FRAME, lambda r: not (isinstance(r.get("t"), (int, float)) and (r["t"] < a or r["t"] > b)))
+        if not span or rows and not {"K", "size"} <= set(rows[0]):
+            rows = s.rows("frames.jsonl", checked.FRAME)
+        for r in rows:
             K, size = r.get("K", K), r.get("size", size)
             if K is not None and size is not None:
                 self.rows.append({**r, "K": K, "size": size})
@@ -904,19 +912,24 @@ def private(folder):
             os.close(at)
 
 
+def name_of(s, asked, *more):
+    """A name for what was made of a walk, and of what was asked of it, by the code of the cloud and of the files `more`: other code, another walk or another drift have another"""
+    mine = hashlib.sha256()
+    for name in (*CODE, *more):
+        with open(os.path.join(HERE, name), "rb") as f:
+            mine.update(f.read())
+    mine.update(repr((s.contents(), asked, house_capture and house_capture.__version__)).encode())
+    if s.drift is not None:
+        mine.update(repr((s.drift.world, s.drift.turn, s.drift.move.tolist(), s.drift.drift.tolist())).encode())
+    return mine.hexdigest()[:16]
+
+
 def kept(s, world=None, stills=False, rate=None, say=print, colours=False):
     """What fuse gives, without its cameras. It is made once and kept beside the capture, for every command and every process that asks for the same one.
     Its colours, c, are half of the work, and next to nobody looks at them: they are there only when somebody has asked for them."""
     world = world or s.main_world()
     folder = os.path.splitext(s.path)[0] + ".cache"
-    mine = hashlib.sha256()
-    for name in CODE:                                                  # another way to make it makes another cloud
-        with open(os.path.join(HERE, name), "rb") as f:
-            mine.update(f.read())
-    mine.update(repr((s.contents(), world, stills, rate, house_capture and house_capture.__version__)).encode())
-    if s.drift is not None:
-        mine.update(repr((s.drift.world, s.drift.turn, s.drift.move.tolist(), s.drift.drift.tolist())).encode())
-    path = os.path.join(folder, f"cloud-{mine.hexdigest()[:16]}.npz")
+    path = os.path.join(folder, f"cloud-{name_of(s, (world, stills, rate))}.npz")
 
     def read():
         try:

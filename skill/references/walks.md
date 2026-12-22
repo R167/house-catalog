@@ -274,15 +274,21 @@ settled. If photos sit too high or too low over some things only, compare the fl
 the things may be wrong, not the walk.
 
 **A floor that is not level**, such as an old deck, is one floor: `walls` says `THIS FLOOR IS NOT LEVEL`, by how much, over what
-length and where it is lower, and `floors` says `NOT LEVEL`. In `walls.json` that floor has `slope`, with `heights`: its height as x, y, z
+length and where it is lower, and `floors` says `NOT LEVEL` once `walls` has been run on that walk. In `walls.json` that floor has `slope`, with `heights`: its height as x, y, z
 about every 3 ft. Its own `z` is the one in its middle. Count a height from the floor under the
 thing. `point` and `box` on the walk itself do, and so do the sill and head of an opening in `walls.json`, which has that floor's height as `floor`.
-Measured on a single photo without the recording, a height is still over the level piece that the phone knew.
+Run `walls` first: `point` and `box` use what it found, and do not wait for the cloud of the whole walk. Until then their `floor_doubt` says
+that a floor may not be level, and the height is over the floor that the few depth maps around that photo show, or else over the piece that the phone knew.
+
+The fall is what is left after the lean of the whole scan: `4.6 in over 28 ft, after 0.2% that the whole scan leans`. That lean comes from
+the upright edges in the pictures of the walk, all together. The surfaces of walls are not used for it: in the depth maps they lean one way seen from above, and the other way seen from below.
+`MAY BE THE SCAN'S TILT` means that too few upright edges were seen: compare with something level, such as a window sill in the same photo.
+The heights in `walls.json` stay as the scan has them.
 
 `comes out N in lower ... no more than a scan's own error` is a floor to take as level: scans of level floors fall by up to 2 1/2 in, and
-the limit is 3 in, or 1 in 100 over a longer floor. A floor that is really out by less cannot be told from that: use a level or the laser. A phone
-that held a wrong idea of upright for the whole walk would tilt every floor of it, so compare a slope that matters with
-something level in the same photo, such as a window sill. Ramps, steps and stairs are not meant by any of this.
+the limit is 3 in, or 1 in 100 over a longer floor. A floor that is really out by less cannot be told from that: use a level or the laser.
+`sags by N in at x, y` is a floor that is level but for one part. Where it says OPEN, no depth map had both in view, or they do not show it: ask, or walk it again
+along that part. `seen too thinly` says nothing about the floor. A flat ramp between two level floors counts as one floor that is not level; steps and stairs do not.
 
 ## Ask where a surface is
 

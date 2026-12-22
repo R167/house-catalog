@@ -547,7 +547,8 @@ def two_walks(monkeypatch):
         moved = together.Unit(b, 0, [7, 0, 0], fixed=bool(same))
         moved.ask = "a", "b", place.Place(np.radians(90), [7, 0, .5]), (("stills/0003.jpg", 3., np.array([0, 0, -2.])), ("stills/0008.jpg", 61., np.array([.5, 0, -2])))
         return [together.Unit(a, fixed=True), moved], [(c, "it looks through walls", [("a", "c", place.Place(0, [1, 2, 3]), None)])]
-    monkeypatch.setattr(missed.os.path, "exists", lambda f: True)
+    path = SimpleNamespace(**{**vars(missed.os.path), "exists": lambda f: True})   # for missed alone: pathlib asks os.path too
+    monkeypatch.setattr(missed, "os", SimpleNamespace(**{**vars(missed.os), "path": path}))
     monkeypatch.setattr(roomcapture, "Session", lambda f: SimpleNamespace(info=dict(id="id-" + f[:-4]), main_world=lambda: "w", stills=photos))
     monkeypatch.setattr(together, "walk", lambda s, name: SimpleNamespace(name=name, id=s.info["id"], world="w", p=np.zeros((9, 3)), n=np.zeros((9, 3)), air=np.zeros((0, 3))))
     monkeypatch.setattr(together, "join", join)
@@ -661,9 +662,11 @@ def test_align_says_what_a_placed_walk_saw(files, align, monkeypatch, against):
     import drift
     files["placed.npz"], asked = cloud(*room()), []
     monkeypatch.setattr(missed, "seen_by", lambda placed, its, session, world, R: asked.append((placed, its, world, len(R))) or [("made-up words", against)] * len(R))
-    monkeypatch.setattr(drift, "say_heights", lambda *_: None)
+    heights = []
+    monkeypatch.setattr(drift, "say_heights", lambda s, world, given: heights.append(given))
     monkeypatch.setattr(missed, "capture_of", lambda f: f[:-4])
     monkeypatch.setattr(missed, "capture_id", lambda f: "its")
-    session = SimpleNamespace(floors=lambda w: [])
+    session = SimpleNamespace(floors=lambda w: [SimpleNamespace(y=1., slope=None), SimpleNamespace(y=2., slope="it falls")])
     said, _ = align(cloud(*room(), surface(0, 1, 13., [10, 6, 0], [13, 9, 6])), "placed.npz", "its.zip", "walk.zip", init=[25, 12, 11], of=dict(capture="made-up", world="w-a", session=session))
+    assert heights == [[1.]]                                               # one that falls is no step beside another
     assert asked == [("placed.npz", "its.zip", "w-a", 1)] and "both walks: made-up words" in said and ("NOT CERTAIN, so do not record it yet: a made-up reason" in said) == bool(against)

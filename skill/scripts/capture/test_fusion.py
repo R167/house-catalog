@@ -100,6 +100,23 @@ def corrected(events=()):
     return fusion.Stream(made.capture(a, b, **made.frames(*[(t, np.eye(4), None) for t in np.arange(0, 4, .5)]), events_jsonl=list(events)))
 
 
+def test_one_who_cannot_wait_has_the_rows_around_a_second():
+    """from the second photo before to the second one after, as the phone's corrections go by those; what is broken elsewhere is not looked at"""
+    made_up = made.frames(*[(float(t), np.eye(4), None) for t in range(40)])
+    for r in made_up["frames.jsonl"]:
+        r.update(K=made.LENS, size=made_up["frames.jsonl"][0]["size"])
+    s = made.capture(**made_up)
+    s.stills = {str(t): types.SimpleNamespace(t=float(t)) for t in (4, 8, 12, 22, 26, 30)}
+    assert [r["t"] for r in fusion.Stream(s, (15, 21)).rows] == list(range(7, 28))
+    assert [r["t"] for r in fusion.Stream(s, (5, 29)).rows] == list(range(40))      # one photo is left on each side: all of it
+    s = made.capture(**made.frames(*[(float(t), np.eye(4), None) for t in range(40)]))
+    s.stills = {str(t): types.SimpleNamespace(t=float(t)) for t in (4, 8, 12, 22, 26, 30)}
+    assert len(fusion.Stream(s, (15, 21)).rows) == 40                      # the lens is written in the first row only
+    s = made.capture(frames_jsonl=[[5]])
+    with pytest.raises(made.rc.Broken):
+        fusion.Stream(s, (15, 21))
+
+
 def test_what_was_corrected_later_blends_in_between_two_photos():
     st = corrected()
     assert np.allclose([st.camera(r).origin[0] for r in st.rows], [0, 0, 0, .025, .05, .075, .1, .1])
