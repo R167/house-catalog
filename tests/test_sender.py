@@ -2,9 +2,8 @@
 
 import asyncio
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import timedelta
 from itertools import pairwise
-import time
 
 from aiohttp import web
 from aiohttp.test_utils import TestServer
@@ -21,12 +20,14 @@ from pytest_homeassistant_custom_component.components.diagnostics import (
 
 from custom_components.house_catalog import api, sender
 from custom_components.house_catalog.const import DOMAIN
-from custom_components.house_catalog.sender import _is_news
+from custom_components.house_catalog.sender import Sender, _is_news
 
-from .conftest import House
+from .conftest import House, clock, until
 from .receiver import Receiver
 
 LOCK = "lock.front_door"
+MINUTE = 60
+WOKEN = Sender._woken  # the real one
 
 
 @pytest.fixture(autouse=True, params=["connection", "calls"])
@@ -40,47 +41,12 @@ only_connection = pytest.mark.parametrize("way", ["connection"], indirect=True)
 only_calls = pytest.mark.parametrize("way", ["calls"], indirect=True)
 
 
-async def until(what: Callable[[], object], seconds: float = 8) -> None:
-    """Wait until something is so."""
-    async with asyncio.timeout(seconds):
-        while not what():
-            await asyncio.sleep(0.02)
-
-
 async def start(
     hass: HomeAssistant, entry: MockConfigEntry, receiver: Receiver
 ) -> None:
     """Set up the entry, and wait for the first values."""
     assert await hass.config_entries.async_setup(entry.entry_id)
     await until(lambda: receiver.value(LOCK))
-
-
-class Clock:
-    """The sender's clock. It goes with the real one, and a test can move it on."""
-
-    def __init__(self) -> None:
-        """Begin at the real time."""
-        self.ahead = 0.0
-
-    def __call__(self) -> float:
-        """Return the time, as monotonic() does."""
-        return time.monotonic() + self.ahead
-
-    async def move(self, entry: MockConfigEntry, seconds: float) -> None:
-        """Let time pass, and wait until what is due by then has been sent."""
-        self.ahead += seconds
-        it = entry.runtime_data
-        it._wake.set()
-        # It clears this when it has looked at the clock and has nothing to send.
-        await until(lambda: not it._wake.is_set() and not it._reporting)
-
-
-@pytest.fixture
-def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
-    """Give the sender a clock that the test moves."""
-    it = Clock()
-    monkeypatch.setattr(sender, "monotonic", it)
-    return it
 
 
 def sending() -> asyncio.Task[None]:
@@ -93,7 +59,9 @@ async def test_start(
     hass: HomeAssistant, entry: MockConfigEntry, receiver: Receiver
 ) -> None:
     """Devices come first, then all values of what is connected."""
+    began = clock.now
     await start(hass, entry, receiver)
+    assert clock.now - began == 1
     first, second = receiver.reports
     assert "values" not in first
     assert {d["name"] for d in first["devices"]["devices"]} == {
@@ -155,18 +123,21 @@ async def test_scene(
     lamps: Callable[[str], None],
     entry: MockConfigEntry,
     receiver: Receiver,
-    clock: Clock,
 ) -> None:
     """Lights arrive when they are switched, many in one message."""
     await start(hass, entry, receiver)
     before = len(receiver.reports)
     lamps("on")
-    await until(lambda: receiver.value(LAMPS[-1])["yes"], 5)
+    # Not sooner after the Report before it, and no later.
+    await clock.move(sender.APART - 0.5)
+    assert len(receiver.reports) == before
+    await clock.move(0.5)
+    assert receiver.value(LAMPS[-1])["yes"]
     assert len(receiver.reports) == before + 1
     assert len(receiver.reports[-1]["values"]["values"]) == len(LAMPS)
     # Only its brightness: the catalog doesn't get that.
     hass.states.async_set(LAMPS[0], "on", {"brightness": 100})
-    await clock.move(entry, sender.APART + 1)
+    await clock.move(sender.APART + 1)
     assert len(receiver.reports) == before + 1
 
 
@@ -181,36 +152,28 @@ async def test_changed_back_meanwhile(
     receiver.meanwhile = lambda: lamps("off")
     lamps("on")
     await until(lambda: receiver.value(LAMPS[0])["yes"])
-    await until(lambda: not receiver.value(LAMPS[0])["yes"], 5)
+    await until(lambda: not receiver.value(LAMPS[0])["yes"])
 
 
 @pytest.mark.usefixtures("lamps")
 async def test_flapping(
-    hass: HomeAssistant,
-    entry: MockConfigEntry,
-    receiver: Receiver,
-    monkeypatch: pytest.MonkeyPatch,
+    hass: HomeAssistant, entry: MockConfigEntry, receiver: Receiver
 ) -> None:
     """What switches all the time is sent now and then, and in the end as it is."""
-    monkeypatch.setattr(sender, "GATHER", 0.1)
-    monkeypatch.setattr(sender, "APART", 0.5)
     await start(hass, entry, receiver)
-    # The answer to the first Report asks for the second at once.
-    before = len(receiver.reports) - 1
+    times = [clock.now]
     # The lamps count in binary, so together they are never as they were before. If
     # they were as last sent when a Report is due, there would be nothing to send.
     counting = LAMPS[:7]
     for number in range(1, 100):
         for bit, lamp in enumerate(counting):
             hass.states.async_set(lamp, "on" if number >> bit & 1 else "off")
-        await asyncio.sleep(0.02)
-    # When they were sent: on the way one may take longer than the next.
-    times = [
-        datetime.fromisoformat(r["sentAt"]).timestamp()
-        for r in receiver.reports[before:]
-    ]
+        before = len(receiver.reports)
+        await clock.move(0.125)
+        if len(receiver.reports) > before:
+            times.append(clock.now)
     assert len(times) > 3
-    assert min(b - a for a, b in pairwise(times)) > 0.4
+    assert {b - a for a, b in pairwise(times)} == {sender.APART}
     await until(
         lambda: (
             [receiver.value(i)["yes"] for i in counting]
@@ -220,17 +183,19 @@ async def test_flapping(
 
 
 async def test_measured(
-    hass: HomeAssistant, entry: MockConfigEntry, receiver: Receiver, clock: Clock
+    hass: HomeAssistant, entry: MockConfigEntry, receiver: Receiver
 ) -> None:
     """A temperature waits, and goes with a lock that changed."""
     await start(hass, entry, receiver)
     hass.states.async_set(
         "sensor.hall_temperature", "70", {"unit_of_measurement": "°F"}
     )
-    await clock.move(entry, sender.APART + 1)
+    await clock.move(sender.APART + 1)
     assert len(receiver.reports) == 2
     hass.states.async_set(LOCK, "unlocked")
-    await clock.move(entry, sender.GATHER)
+    await clock.move(sender.GATHER - 0.5)
+    assert len(receiver.reports) == 2
+    await clock.move(0.5)
     assert receiver.value(LOCK)["yes"] is False
     assert receiver.reports[-1]["values"]["full"] is False
     assert len(receiver.reports[-1]["values"]["values"]) == 2
@@ -244,10 +209,10 @@ async def test_sign_of_life(
 ) -> None:
     """With nothing to say it says so."""
     await start(hass, entry, receiver)
-    due = entry.runtime_data
-    due._due = 0.0
-    due._wake.set()
-    await until(lambda: len(receiver.reports) == 3)
+    await clock.move(MINUTE - 1)
+    assert len(receiver.reports) == 2
+    await clock.move(1)
+    assert len(receiver.reports) == 3
     assert receiver.reports[-1].keys() == {
         "run",
         "number",
@@ -263,7 +228,10 @@ async def test_gap(
     await start(hass, entry, receiver)
     receiver.down = True
     hass.states.async_set(LOCK, "unlocked")
-    await until(lambda: entry.runtime_data._failures >= 2)
+    await until(lambda: entry.runtime_data._failures)
+    failed = clock.now
+    await until(lambda: entry.runtime_data._failures == 2)
+    assert 2.5 <= clock.now - failed <= sender.FIRST_RETRY
     hass.states.async_set("binary_sensor.sink_leak", "on")
     assert receiver.value(LOCK)["yes"] is True
     before = len(receiver.reports)
@@ -281,7 +249,6 @@ async def test_told_after_a_while(
     hass: HomeAssistant,
     entry: MockConfigEntry,
     receiver: Receiver,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """An issue is shown only when it goes on, and goes away by itself."""
     issues = ir.async_get(hass)
@@ -290,8 +257,10 @@ async def test_told_after_a_while(
     hass.states.async_set(LOCK, "unlocked")
     await until(lambda: entry.runtime_data._failures)
     assert not issues.async_get_issue(DOMAIN, "not_sending")
-    monkeypatch.setattr(sender, "QUIET", 0)
-    await until(lambda: issues.async_get_issue(DOMAIN, "not_sending"))
+    await clock.move(sender.QUIET - 1)
+    assert not issues.async_get_issue(DOMAIN, "not_sending")
+    await clock.move(MINUTE)
+    assert issues.async_get_issue(DOMAIN, "not_sending")
     receiver.fail = None
     await until(lambda: not issues.async_get_issue(DOMAIN, "not_sending"))
 
@@ -319,8 +288,8 @@ async def test_other_copy(
     task = sending()
     receiver.fail = "aborted"
     hass.states.async_set(LOCK, "unlocked")
-    async with asyncio.timeout(8):
-        await task
+    await until(task.done)
+    assert task.exception() is None
     assert ir.async_get(hass).async_get_issue(DOMAIN, "other_copy")
     receiver.fail = None
     before = len(receiver.reports)
@@ -339,14 +308,12 @@ async def test_paused(
     hass.states.async_set(LOCK, "unlocked")
     await until(lambda: entry.runtime_data.paused)
     hass.states.async_set(LOCK, "locked")
-    entry.runtime_data._due = 0.0
-    entry.runtime_data._wake.set()
     count = len(receiver.reports)
-    await until(lambda: len(receiver.reports) > count)
+    await clock.move(MINUTE)
+    assert len(receiver.reports) == count + 1
     assert "values" not in receiver.reports[-1]
     receiver.paused = False
-    entry.runtime_data._due = 0.0
-    entry.runtime_data._wake.set()
+    await clock.move(MINUTE)
     await until(lambda: "devices" in receiver.reports[-1])
     assert receiver.reports[-1]["number"] == 1
 
@@ -371,14 +338,9 @@ async def test_registry(
     house: House,
     entry: MockConfigEntry,
     receiver: Receiver,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A new device and a new name are sent, and a change that says nothing is not."""
     await start(hass, entry, receiver)
-    soon = entry.runtime_data._soon
-    monkeypatch.setattr(
-        entry.runtime_data, "_soon", lambda seconds: soon(min(seconds, 0.2))
-    )
     house.entity(
         "binary_sensor.window",
         "on",
@@ -457,12 +419,6 @@ async def test_no_redirect(
     assert "HTTP status" in entry.runtime_data.last_error
 
 
-def tick(entry: MockConfigEntry) -> None:
-    """Let the minute pass."""
-    entry.runtime_data._due = 0.0
-    entry.runtime_data._wake.set()
-
-
 @only_connection
 async def test_quiet(
     hass: HomeAssistant, entry: MockConfigEntry, receiver: Receiver
@@ -473,15 +429,15 @@ async def test_quiet(
     for full in (it._next_full, 0.0):  # the hourly list is for calls only
         it._next_full = full
         before = it._last
-        tick(entry)
-        await until(lambda before=before: it._last > before)
+        await clock.move(MINUTE)
+        assert it._last > before
     assert len(receiver.reports) == 2
     hass.states.async_set(
         "sensor.hall_temperature", "70", {"unit_of_measurement": "°F"}
     )
     await hass.async_block_till_done()
-    tick(entry)
-    await until(lambda: receiver.value("sensor.hall_temperature")["number"] == 70)
+    await clock.move(MINUTE)
+    assert receiver.value("sensor.hall_temperature")["number"] == 70
     assert len(receiver.reports) == 3
     assert len(receiver.opened) == 1
 
@@ -513,10 +469,8 @@ async def test_paused_there(
     hass: HomeAssistant,
     entry: MockConfigEntry,
     receiver: Receiver,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Paused, it connects again and waits, and sends all when that is over."""
-    monkeypatch.setattr(sender, "RETURN", 0)
     await start(hass, entry, receiver)
     receiver.paused = True
     await receiver.close("paused")
@@ -524,8 +478,8 @@ async def test_paused_there(
     assert not {"devices", "values"} & receiver.reports[-1].keys()
     hass.states.async_set(LOCK, "unlocked")
     before = entry.runtime_data._last
-    tick(entry)
-    await until(lambda: entry.runtime_data._last > before)
+    await clock.move(MINUTE)
+    assert entry.runtime_data._last > before
     assert len(receiver.reports) == 3
     receiver.paused = False
     await receiver.changed()
@@ -539,14 +493,14 @@ async def test_restart(
     hass: HomeAssistant,
     entry: MockConfigEntry,
     receiver: Receiver,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """After a restart of the catalog it is back at once, with everything."""
-    monkeypatch.setattr(sender, "RETURN", 0)
     await start(hass, entry, receiver)
+    closed = clock.now
     await receiver.close("restart")
     hass.states.async_set(LOCK, "unlocked")
     await until(lambda: receiver.value(LOCK)["yes"] is False)
+    assert clock.now - closed <= sender.RETURN + 1
     assert receiver.reports[2]["devices"]
     assert entry.runtime_data._failures == entry.runtime_data._short == 0
 
@@ -575,7 +529,6 @@ async def test_breaks_again_and_again(
     hass: HomeAssistant,
     entry: MockConfigEntry,
     receiver: Receiver,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Where no connection holds, reports go by themselves, and it tries again later."""
     await start(hass, entry, receiver)
@@ -590,8 +543,7 @@ async def test_breaks_again_and_again(
     assert entry.runtime_data.no_connection
     hass.states.async_set(LOCK, "unlocked")
     await until(lambda: receiver.value(LOCK)["yes"] is False)
-    entry.runtime_data._next_open = 0.0
-    tick(entry)
+    await clock.move(sender.WITHOUT[1])
     await until(lambda: len(receiver.opened) == 4)
     await until(lambda: len(receiver.reports) == 7)
     assert receiver.reports[-1]["devices"]
@@ -605,11 +557,10 @@ async def test_newer_catalog(
     """A catalog that learns to hold connections gets one, in its time."""
     await start(hass, entry, receiver)
     receiver.old = False
-    tick(entry)
-    await until(lambda: len(receiver.reports) == 3)
+    await clock.move(MINUTE)
+    assert len(receiver.reports) == 3
     assert not receiver.opened
-    entry.runtime_data._next_open = 0.0
-    tick(entry)
+    await clock.move(sender.WITHOUT[1])
     await until(lambda: receiver.opened)
     await until(lambda: len(receiver.reports) == 4)
     assert receiver.reports[-1]["devices"]
@@ -651,6 +602,17 @@ async def test_diagnostics(
     assert found["connection_open"] is not receiver.old
     for private in ("hcsk_", "Larkspur", "Front", "front_door"):
         assert private not in str(found)
+
+
+@only_calls
+async def test_woken(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    """The wait for real time, which the clock takes the place of elsewhere."""
+    it = Sender(hass, entry, "1")
+    async with asyncio.timeout(5):
+        await WOKEN(it, 0.01)
+        assert not it._wake.is_set()
+        it._wake.set()
+        await WOKEN(it, 60)
 
 
 @only_calls

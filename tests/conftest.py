@@ -1,6 +1,7 @@
 """An invented house, and a receiver that listens to it."""
 
-from collections.abc import AsyncGenerator
+import asyncio
+from collections.abc import AsyncGenerator, Callable
 
 from aiohttp.test_utils import TestServer
 from homeassistant.core import HomeAssistant
@@ -15,6 +16,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.house_catalog import api, config_flow, sender
 from custom_components.house_catalog.const import DOMAIN
+from custom_components.house_catalog.sender import Sender
 
 from .receiver import Receiver
 
@@ -22,6 +24,64 @@ from .receiver import Receiver
 @pytest.fixture(autouse=True)
 def custom(enable_custom_integrations: None) -> None:
     """Load custom_components."""
+
+
+class Clock:
+    """The sender's clock. It stands still until a test moves it."""
+
+    # The longest wait that until() passes over. A minute without news is longer.
+    SOON = 30
+
+    def __init__(self) -> None:
+        """Begin at some time."""
+        self.now = 1000.0
+        self.waiting: Sender | None = None  # the one that waits for its time
+
+    async def woken(self, it: Sender) -> None:
+        """Take the place of Sender._woken, and wait for the test."""
+        self.waiting = it
+        try:
+            await it._wake.wait()
+        finally:
+            self.waiting = None
+
+    async def move(self, seconds: float) -> None:
+        """Let time pass, and wait until what is due by then has been sent."""
+        await self._idle()
+        self.now += seconds
+        self.waiting._wake.set()
+        await self._idle()
+
+    async def _idle(self) -> None:
+        async with asyncio.timeout(8):
+            while not self.waiting or self.waiting._wake.is_set():
+                await asyncio.sleep(0.001)
+
+    def skip(self) -> None:
+        """Go on to what the sender waits for, if that is soon."""
+        it = self.waiting
+        if it and not it._wake.is_set() and 0 < it._due - self.now <= self.SOON:
+            self.now = it._due
+            it._wake.set()
+
+
+clock = Clock()
+
+
+@pytest.fixture(autouse=True)
+def _clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start the clock anew, and have the sender go by it."""
+    clock.__init__()
+    monkeypatch.setattr(sender, "monotonic", lambda: clock.now)
+    monkeypatch.setattr(Sender, "_woken", lambda it, _seconds: clock.woken(it))
+
+
+async def until(what: Callable[[], object], seconds: float = 8) -> None:
+    """Wait until something is so, without the time that the sender lets pass."""
+    async with asyncio.timeout(seconds):
+        while not what():
+            clock.skip()
+            await asyncio.sleep(0.005)
 
 
 @pytest.fixture
@@ -35,8 +95,6 @@ async def receiver(
     address = str(server.make_url("")).rstrip("/")
     monkeypatch.setattr(api, "ADDRESS", address)
     monkeypatch.setattr(config_flow, "ADDRESS", address)
-    # Real time, only shorter.
-    monkeypatch.setattr(sender, "FIRST_RETRY", 0.1)
     yield it
     it.down = True  # the server waits for an open connection
     if it.socket:
