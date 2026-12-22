@@ -84,6 +84,10 @@ In the catalog's own repository, its `CLAUDE.md` says what is done differently t
    `new-capture` off, answer feedback with a picture, tell the owner what changed and what only
    they can answer.
 
+**A slow command in the foreground holds up every quick call sent after it.** Run slow ones in the
+background. Make the video frames early, in one call with all the seconds that you may want
+(`roomcapture.py frames S OUT 12 40-60/2 --sheet`): one call is cheaper than several, and you do not wait again later.
+
 Ship finished work without asking. Ask before what `references/asking.md` lists.
 
 ## What to trust
