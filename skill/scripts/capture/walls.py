@@ -120,7 +120,7 @@ def faces(p, n, high):
     out = []
     for way, (k, sign) in DIRECTIONS.items():
         mine = (n[:, k] * sign > .94) & (p[:, 2] > .1) & (p[:, 2] < high + .3)
-        q = p[mine]
+        q, facing = p[mine], np.arctan2(n[mine][:, 1 - k], n[mine][:, k] * sign)
         while len(q) > 300:
             at = best(q[:, k], .01)
             near = abs(q[:, k] - at) < .035
@@ -139,12 +139,14 @@ def faces(p, n, high):
                 if tall < 1 or (b - a + 1) * CELL < .3 or area < .4:
                     continue
                 r = here[mid]
+                turned = facing[near][mid]
+                uneven = (abs(turned - np.median(turned)) > np.radians(8)).mean() > .3      # what lies in the line does not look one way: a tank, or parts of several things
                 line = np.polyfit(r[:, 1 - k], r[:, k], 1) if (b - a) * CELL > .6 else (0, at)
                 off = r[:, k] - np.polyval(line, r[:, 1 - k])
                 ends = np.percentile(r[:, 1 - k], [.3, 99.7])
                 out.append(dict(way=way, axis=k, sign=sign, at=float(np.median(r[:, k])), lo=float(ends[0]), hi=float(ends[1]), top=float(np.percentile(r[:, 2], 99.5)), bottom=float(np.percentile(r[:, 2], .5)),
-                                area=area, lean=float(np.degrees(np.arctan(line[0]))), rough=float(np.std(off)), grid=grid[a:b + 1], low=low + a * CELL))
-            q = q[~near]
+                                area=area, lean=float(np.degrees(np.arctan(line[0]))), rough=float(np.std(off)), grid=grid[a:b + 1], low=low + a * CELL, **({"not_flat": True} if uneven else {})))
+            q, facing = q[~near], facing[~near]
     return merge(out)
 
 
@@ -349,7 +351,7 @@ def report(found, p, n, ceilings):
             f["name"] = named[id(f)] = f"{letter}{i}"
             over = [z for z, _, q in ceilings if ((q[:, axis] - f["at"]) * f["sign"] > .05).any() and (abs(q[:, axis] - f["at"] - f["sign"] * .4) < .3).any() and (abs(q[:, 1 - axis] - (f["lo"] + f["hi"]) / 2) < .5).any()]
             rows.append(dict(name=f["name"], looks=f["way"], at=ft(f["at"]), along=[ft(f["lo"]), ft(f["hi"])], z=[ft(f["bottom"]), ft(f["top"])], ceiling=ft(min(over)) if over else None, square_feet=round(f["area"] * FT ** 2, 1),
-                             lean_deg=round(f["lean"], 2), rough_in=round(f["rough"] * FT * 12, 2), **({"second_layer_in": f["second"]} if "second" in f else {})))
+                             lean_deg=round(f["lean"], 2), rough_in=round(f["rough"] * FT * 12, 2), **({"second_layer_in": f["second"]} if "second" in f else {}), **({"not_flat": True} if "not_flat" in f else {})))
             for o in openings(f):
                 lo, hi = f["low"] + o["a"] * CELL, f["low"] + (o["b"] + 1) * CELL
                 fine = jamb(f, p, n, lo, 1), jamb(f, p, n, hi, -1)
@@ -363,7 +365,7 @@ def report(found, p, n, ceilings):
 
 def pairs(rows, names):
     """two faces that look at each other with nothing nearer between them, and the two sides of a wall. Between two walls of the house only a third one counts, as all else is furniture."""
-    out, rows = [], [r for r in rows if "before" not in r]
+    out, rows = [], [r for r in rows if "before" not in r and "not_flat" not in r]
     for a in rows:
         for b in rows:
             gap = b["at"] - a["at"]
@@ -438,6 +440,25 @@ def main(argv):
     roomcapture.say_problems(s)
 
 
+def own(s, world, say=print):
+    """The frame of a walk that nobody has placed: x and y along its walls, 0 at its lower ends, z from its lowest floor. walls and depth both draw in it. With the cloud in it, and its level floors"""
+    cloud = fusion.kept(s, world, say=say)
+    p, n = cloud["p"], cloud["n"]
+    frame = Frame(heading(p, n), 0)
+    frame.low, floors = ground(frame, p, n)
+    return frame, cloud, floors
+
+
+def ground(frame, p, n):
+    """Sets the frame's floor, and gives where its x and y begin, and the floors: (z over the lowest, square metres)"""
+    q = frame.points(p)
+    floors = [f for f in levels(q, frame.ways(n), 1) if f[1] > 1]
+    if not floors:
+        sys.exit("no floor was seen: a walk has to show it")
+    frame.floor = min(f[0] for f in floors if f[1] > .3 * floors[0][1])
+    return np.array([*np.percentile(q[:, :2], .5, axis=0), 0]), [(f[0] - frame.floor, f[1]) for f in floors]
+
+
 def run(s, a):
     if bool(a.house) != bool(a.level or a.room):
         sys.exit("--house needs --level or --room, and they need --house")
@@ -452,15 +473,12 @@ def run(s, a):
     p, n = cloud["p"], cloud["n"]
     turn = -known.turn if known else heading(p, n)
     frame = Frame(turn, 0)
-    q, w = frame.points(p), frame.ways(n)
-    floors = [f for f in levels(q, w, 1) if f[1] > 1]
-    if not floors:
-        sys.exit("no floor was seen: a walk has to show it")
-    frame.floor = min(f[0] for f in floors if f[1] > .3 * floors[0][1])
+    low, _ = ground(frame, p, n)
+    w = frame.ways(n)
     if known:
         frame.low = np.array([*-known.move[:2] / FT, 0])
     elif not a.house:
-        frame.low = np.array([*np.percentile(q[:, :2], .5, axis=0), 0])
+        frame.low = low
     q = frame.points(p)
     ceilings = [c for c in levels(q, w, -1) if c[0] > 1.8]
     high = max((c[0] for c in ceilings), default=2.6)
@@ -469,7 +487,7 @@ def run(s, a):
         level, edges, plan = sides(a.house, a.level, a.room)
     if a.house and not known:
         eye = frame.points([np.median([t.cam.origin for t in s.stills.values() if t.world == world], axis=0)])[0] * FT if a.room else (0, 0)
-        quarters, move, certain = place(found, edges, level, plan, eye, a.turn, high)
+        quarters, move, certain = place([f for f in found if "not_flat" not in f], edges, level, plan, eye, a.turn, high)
         frame = Frame(turn - quarters * np.pi / 2, frame.floor)
         frame.low = np.array([-move[0] / FT, -move[1] / FT, 0])
         q, w = frame.points(p), frame.ways(n)
@@ -481,7 +499,7 @@ def run(s, a):
     what = lambda many: [dict(z=ft(z), square_feet=round(area * FT ** 2, 1), x=[ft(v) for v in np.percentile(c[:, 0], [1, 99])], y=[ft(v) for v in np.percentile(c[:, 1], [1, 99])]) for z, area, c in many]
     names = {}
     sure = {f["name"]: trust(f, high) for f in found}
-    for r in sorted((r for r in rows if "before" not in r), key=lambda r: -sure[r["name"]]) if a.house else []:  # of two that lie on one wall the better has its name
+    for r in sorted((r for r in rows if "before" not in r and "not_flat" not in r), key=lambda r: -sure[r["name"]]) if a.house else []:  # of two that lie on one wall the better has its name
         f = nearest(("xy".index(r["name"][0]), 1 if r["looks"][0] == "+" else -1, r["at"], *r["along"]), edges, .5)
         if f and isinstance(f[1].spec, str) and f[1].spec not in names.values():
             names[r["name"]] = r["face"] = f[1].spec
@@ -491,7 +509,7 @@ def run(s, a):
     (a.out / "distances.toml").write_text(rows_of(rows, names, a.scale, s.info["id"]))
     picture(rows, holes, q, a.out / "walls.png")
     for r in rows:
-        print(f"{r['name']:4} {r.get('face', '') + format(r['off_in'], '+.1f') + ' in' if 'face' in r else '':18} looks {r['looks']}  at {r['at']:7.2f}  from {r['along'][0]:6.2f} to {r['along'][1]:6.2f}  up to {r['z'][1]:5.2f}  {r['square_feet']:6.1f} sq ft  flat to {r['rough_in']:.2f} in" + f"  leans {r['lean_deg']:+.1f} deg" * (abs(r["lean_deg"]) > .5) + (f"  second layer {r['second_layer_in']:+.1f} in" if "second_layer_in" in r else "") + (f"  STANDS CLOSE BEFORE {r['before']} AND ENDS LOWER: an open door or a cupboard, not the wall" if "before" in r else ""))
+        print(f"{r['name']:4} {r.get('face', '') + format(r['off_in'], '+.1f') + ' in' if 'face' in r else '':18} looks {r['looks']}  at {r['at']:7.2f}  from {r['along'][0]:6.2f} to {r['along'][1]:6.2f}  up to {r['z'][1]:5.2f}  {r['square_feet']:6.1f} sq ft  flat to {r['rough_in']:.2f} in" + f"  leans {r['lean_deg']:+.1f} deg" * (abs(r["lean_deg"]) > .5) + (f"  second layer {r['second_layer_in']:+.1f} in" if "second_layer_in" in r else "") + (f"  STANDS CLOSE BEFORE {r['before']} AND ENDS LOWER: an open door or a cupboard, not the wall" if "before" in r else "") + "  NOT ONE FLAT SURFACE: a tank, a pipe, or things side by side. The line only touches them" * ("not_flat" in r))
     for o in holes:
         print(f"{o['kind']} in {o['face']}: from {o['along'][0]:.2f} to {o['along'][1]:.2f}, {o['width']:.2f} wide, sill {o['sill']:.2f}, head {'not seen' if o['head'] is None else format(o['head'], '.2f')}" + "  (a jamb was not seen: up to 2 in too wide)" * (not all(o["jambs_seen"])) + "  (not wall on all sides: look)" * (not o["bounded"]))
     for name, many in (("floor", doc["floors"]), ("ceiling", doc["ceilings"])):

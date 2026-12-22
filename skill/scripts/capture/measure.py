@@ -44,7 +44,10 @@ def written(s, path):
         raise SystemExit(f"{path} is of another capture: this one has no picture of world {m['world']} at {m['t']:.2f} s")
     r = min((r for r in rows if r.get("depth")), key=lambda r: abs(r["t"] - m["t"]), default=None)
     got = stream.depth(r) if r else None
-    return Shot(s, os.path.basename(path), m["t"], m["world"], rc.Camera(m["K"], m["T"], *m["size"]), m["turned_cw_deg"], got, stream.camera(r, *got[0].shape[::-1]) if got else None)
+    T = np.array(m["T"], float)                                          # as `frames` wrote it, which knows of no drift
+    if s.drift is not None and m["world"] == s.drift.world:
+        T = s.drift.bent(T, m["t"]) @ T
+    return Shot(s, os.path.basename(path), m["t"], m["world"], rc.Camera(m["K"], T, *m["size"]), m["turned_cw_deg"], got, stream.camera(r, *got[0].shape[::-1]) if got else None)
 
 
 def picture(s, id):

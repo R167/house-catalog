@@ -17,8 +17,11 @@ sys.path[:0] = [str(HERE), str(HERE / "capture")]
 import depthview
 import fusion
 import missed
+import over
+import place as places
 import roomcapture
 import synth
+import look                                         # found by over, in model/
 
 F = 3.280839895
 X0, Y0 = 10., 20.                                   # where the corner a=0, b=0 of the invented room is in the house: x = 10 + a, y = 20 - b
@@ -268,6 +271,67 @@ class Missed(unittest.TestCase):
         self.assertEqual(str(b["held"]), "xyz")
         self.assertIn("lacks frame_x", run("align", self.zip, self.ply, out, "--place", self.at / "house.json"))
         self.assertIn("leave the model", run("align", self.glb, self.zip, self.ply, out, "--place", self.at / "record.json"))
+
+    def test_over(self):
+        """the model behind a pixel, and its edges where the photo has them"""
+        cmd = lambda *a: self.capture(*a)
+        s = roomcapture.Session(self.zip)
+        t = s.still("0003")                                                # the window, in the middle of the wall b = 0
+        x, y, _ = t.cam.project(synth.world((2.0, 1.4, 0)))
+        u, v = t.to_view(x, y)
+        said = cmd("point", self.zip, "0003", u, v, "--model", self.glb, "--place", self.walk)
+        self.assertRegex(said, r"window|glass|pane")
+        x, y, _ = t.cam.project(synth.world((1.1, 1.4, 0)))
+        u, v = t.to_view(x, y)
+        said = cmd("point", self.zip, "0003", u, v, "--model", self.glb, "--place", self.walk)
+        self.assertIn("wall", said)
+        self.assertIn("the depth agrees", said)
+        t = s.still("0001")                                                # the bed is in no model
+        x, y, _ = t.cam.project(synth.world((1.1, .55, 2.2)))
+        u, v = t.to_view(x, y)
+        self.assertIn("in NEARER than walls", cmd("point", self.zip, "0001", u, v, "--model", self.glb, "--place", self.walk))
+        said = cmd("over", self.zip, self.at / "over.jpg", self.glb, "0001", "0003", "--place", self.walk)
+        self.assertRegex(said, r"(floor|wall)[^\n]*NEARER")
+        self.assertTrue((self.at / "over.jpg").exists())
+        place = places.load(str(self.walk), s)
+        t = s.still("0003")
+        part, away, _, line = over.view(look.rasterizer(), over.parts([str(self.glb)]), place, t.cam)
+        k = part.shape[1] / t.cam.w
+        far = []
+        for a, b in ((1.4, .9), (2.6, .9), (1.4, 1.9), (2.6, 1.9)):           # the four corners of the window: an edge runs through each
+            x, y, _ = t.cam.project(synth.world((a, b, 0)))
+            i, j = int((y + .5) * k), int((x + .5) * k)
+            p, q = np.nonzero(line[i - 25:i + 26, j - 25:j + 26])
+            far.append(np.hypot(p - 25, q - 25).min())
+        self.assertLess(max(far), 8, far)
+        self.assertIn("needs the walk's place", cmd("over", self.zip, self.at / "o.jpg", self.glb, "0001"))
+
+    def capture(self, *args):
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                roomcapture.main([str(a) for a in args])
+        except SystemExit as e:
+            return str(e.code)
+        return out.getvalue()
+
+    def test_align_walk(self):
+        """by another walk that is placed, and with moves of its own for a walk that did not slide"""
+        out = self.at / "second.npz"
+        said = run("align", self.walk, self.zip, self.ply, out, "--floor", 0, "--at", 12, 24, 5, 18)
+        a, b = np.load(self.walk), np.load(out)
+        self.assertLess(np.abs(a["P"] - b["P"]).max(), .08, said)
+        said = run("align", self.walk, self.zip, self.ply, out, "--place", self.walk, "--drift")
+        self.assertIn("NO DRIFT TO SPEAK OF", said)
+        self.assertNotIn("drift", np.load(out))
+        self.assertIn("--drift needs the capture", run("align", self.walk, self.ply, out, "--place", self.walk, "--drift"))
+        self.assertIn("no place in the house itself", run("align", self.unplaced(), self.zip, self.ply, out, "--floor", 0, "--at", 12, 24, 5, 18))
+
+    def unplaced(self):
+        out = self.at / "nowhere.npz"
+        z = np.load(self.walk)
+        np.savez(out, **{k: z[k] for k in z if k != "held"}, held="z")
+        return out
 
     def test_align_faces(self):
         """walls that are known place it as well as the model does; a wrong one is said to be off"""

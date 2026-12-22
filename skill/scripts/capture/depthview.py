@@ -22,6 +22,7 @@ from PIL import Image, ImageDraw, ImageFont
 import checked
 import fusion
 import walls
+from walls import FT
 from checked import Broken
 
 SURE, UNSURE, MESH = 0, 1, 2
@@ -94,7 +95,7 @@ class Cloud:
 
     def __init__(self, s, world, say=print):
         self.s, self.world = s, world
-        cells = {SURE: fusion.Cells(CELL), UNSURE: fusion.Cells(CELL)}
+        cells = {kind: (fusion.house_capture or fusion).Cells(CELL) for kind in (SURE, UNSURE)}
         seen, seen_n, seen_in, self.maps, self.eyes, self.t, self.rows, share = [], [], [], [], [], [], [], np.zeros(3)
         read, self.stream = maps_of(s, world)
         for t, cam, z, conf, row in read:
@@ -113,7 +114,7 @@ class Cloud:
         self.share = share / max(share.sum(), 1)
         P, N, kinds = [], [], []
         for kind, cell in cells.items():
-            p, n, _ = cell.means()
+            p, n, *_ = cell.means()
             if kind == UNSURE and len(p):
                 by = np.argsort(np.concatenate(seen), kind="stable")                # of one place, by time
                 seen, seen_n, seen_in = (np.concatenate(x)[by] for x in (seen, seen_n, seen_in))
@@ -159,18 +160,21 @@ class Cloud:
         maps, u = self.from_
         p = self.p[mine]
         i = np.minimum(np.searchsorted(u, fusion.keys(p, JUDGE)), len(u) - 1)
-        hidden = np.ones(len(p), bool)
+        hidden = np.arange(len(p) if len(sure) else 0)
         for j in range(3):
-            eye = self.eyes[maps[i, j]]
-            far = np.linalg.norm(p - eye, axis=1)
-            hits = np.zeros(len(p), int)
-            for at in np.arange(.3, fusion.FAR, .03):
-                k = np.flatnonzero(at < far - .15)
-                if len(k) and len(sure):
-                    q = fusion.keys(eye[k] + (p[k] - eye[k]) * (at / far[k])[:, None], JUDGE)
-                    hits[k] += sure[np.minimum(np.searchsorted(sure, q), len(sure) - 1)] == q
-            hidden &= hits > 0
-        out[mine] = hidden
+            eye = self.eyes[maps[i[hidden], j]]
+            far = np.linalg.norm(p[hidden] - eye, axis=1)
+            way, left, hit = (p[hidden] - eye) / far[:, None], np.arange(len(hidden)), []
+            for at in np.arange(.3, fusion.FAR, .03):                       # along each line of sight, as far as the first sure surface
+                left = left[at < far[left] - .15]
+                if not len(left):
+                    break
+                q = fusion.keys(eye[left] + way[left] * at, JUDGE)
+                met = sure[np.minimum(np.searchsorted(sure, q), len(sure) - 1)] == q
+                hit.append(left[met])
+                left = left[~met]
+            hidden = hidden[np.sort(np.concatenate(hit))] if hit else hidden[:0]
+        out[mine[hidden]] = True
         return out
 
     def mesh(self):
@@ -434,11 +438,16 @@ def pairs(t, gap=6.):
 def place_of(c):
     """Turns the cloud into the plan's axes and parts the walk: sets c.groups."""
     flat = c.kind == SURE if (c.kind == SURE).sum() > 5000 else np.ones(len(c.p), bool)
-    c.frame = walls.Frame(walls.heading(c.p[flat], c.n[flat]), 0.)
+    try:                                                                # the same axes and the same zero as the plan of the walls
+        c.frame, _, floors = walls.own(c.s, c.world, say=lambda *_: None)
+        c.same = True
+    except SystemExit:                                                  # hardly any sure depth, or no floor in it
+        c.frame, floors, c.same = walls.Frame(walls.heading(c.p[flat], c.n[flat]), 0.), [], False
     c.q, c.m, c.at = c.frame.points(c.p), c.frame.ways(c.n), c.frame.points(c.eyes)
     c.floor = floor_along(c)
-    c.frame.low = np.array([*c.q[:, :2].min(0), np.percentile(c.floor, 2)])
-    c.q, c.at, c.floor = c.q - c.frame.low, c.at - c.frame.low, c.floor - c.frame.low[2]
+    if not c.same:
+        c.frame.low = np.array([*c.q[:, :2].min(0), np.percentile(c.floor, 2)])
+        c.q, c.at, c.floor = c.q - c.frame.low, c.at - c.frame.low, c.floor - c.frame.low[2]
     chains = []
     for a, b in flights(c):
         last = chains[-1] if chains else None
@@ -461,6 +470,11 @@ def place_of(c):
         if long and not any(l is k for k in long):
             min(long, key=lambda k: abs(c.floor[k[len(k) // 2]] - c.floor[l[len(l) // 2]])).extend(l)
     levels, small = long or levels, []
+    for l in levels:                                                        # who sat among chairs and tables had no floor in view under the phone
+        z = np.median(c.floor[l])
+        under = [f for f, _ in floors if -.7 < f - z < .1]
+        if under and z - max(under) > .1:
+            c.floor[l] = np.where(abs(c.floor[l] - z) < .3, max(under), c.floor[l])
     for l in levels:
         e = c.at[l]
         if chains and len(np.unique(np.round(e[:, :2] / .5), axis=0)) < 5 and len(levels) > 1:
@@ -647,7 +661,18 @@ def font(size):
 
 def feet(m):
     i = round(m / .0254)
-    return f"{i // 12}'{i % 12}\""
+    return f"{'-' * (i < 0)}{abs(i) // 12}'{abs(i) % 12}\""
+
+
+def in_feet(v, name=""):
+    """What depth.json holds, with all lengths and areas in feet: the drawing itself goes by metres."""
+    if isinstance(v, dict):
+        return {k.replace("square_m", "square_ft"): in_feet(w, k) for k, w in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [in_feet(w, name) for w in v]
+    if name.endswith("square_m"):
+        return v * FT ** 2
+    return v * FT if name in ("x", "y", "middle", "above_floor", "floor", "ceiling_over_floor", "from", "to") and isinstance(v, (int, float, np.number)) else v
 
 
 def say_at(d, xy, words, size=15, ink=(20, 20, 20), anchor="la", halo=2):
@@ -671,6 +696,8 @@ HIGH = {SURE: [(45, 15, 95), (40, 75, 160), (20, 135, 165), (60, 185, 120), (190
 
 def splat(im, x, y, colour, r):
     """Points as squares of 2r+1 pixels; the last one lies on top."""
+    if fusion.house_capture:
+        return fusion.house_capture.splat(im, x, y, colour, r)
     h, w = im.shape[:2]
     for a in range(-r, r + 1):
         for b in range(-r, r + 1):
@@ -768,7 +795,7 @@ class Plan:
                     t = top[v - s:v + s + 1, u - s:u + s + 1]
                     if np.isfinite(t).mean() > .85 and np.ptp(t[np.isfinite(t)]) < .12:
                         used.append((u, v))
-                        say_at(d, (u, v), f"{np.nanmedian(t):.2f}", text - 2, anchor="mm")
+                        say_at(d, (u, v), f"{np.nanmedian(t) * FT:.1f}", text - 2, anchor="mm")
         for p in g.parts:
             for n, (k, at, lo, hi) in enumerate(p.cuts):
                 a, b = np.array([[lo, at], [hi, at]]) if k == 0 else np.array([[at, lo], [at, hi]])
@@ -806,7 +833,7 @@ class Plan:
                 d.line([x + i, y + 6 * j, x + i, y + 6 * j + 5], fill=tuple(ramp(np.array([i / w]), HIGH[k])[0].astype(int)))
         for i in range(0, 4):
             v = lo + (hi - lo) * i / 3
-            say_at(d, (x + w * i / 3, y + 6 * len(kinds) + 2), f"{v:.2f} m {feet(v)}", text - 4, anchor="la" if i == 0 else "ra" if i == 3 else "ma")
+            say_at(d, (x + w * i / 3, y + 6 * len(kinds) + 2), feet(v), text - 4, anchor="la" if i == 0 else "ra" if i == 3 else "ma")
 
 
 def smooth_heights(top, r):
@@ -879,7 +906,7 @@ class Section:
             if len(near) > 4:
                 z = float(np.median(c.q[self.i[near], 2]))
                 yy = h - 1 - (z - self.z0) * ppm
-                say_at(d, (px, yy + 4), f"{z - zero:.2f}", text - 3, anchor="ma")
+                say_at(d, (px, yy + 4), f"{(z - zero) * FT:.1f}", text - 3, anchor="ma")
                 last = px
         return framed(out, self, ppm, text)
 
@@ -898,7 +925,7 @@ def margins(text):
 
 
 def framed(im, view, ppm, text):
-    """Title above, a scale below, and a thin frame with metres along it."""
+    """Title above, a scale below, and a thin frame with feet along it."""
     top, low = margins(text)
     out = Image.new("RGB", (im.width + 2, im.height + top + low), "white")
     d = ImageDraw.Draw(out)
@@ -910,19 +937,20 @@ def framed(im, view, ppm, text):
     say_at(d, (0, 1), words, text, halo=0)
     if isinstance(view, Plan):
         (x0, y0), (x1, y1) = view.lo, view.hi
-        for v in range(int(np.ceil(x0)), int(x1) + 1):
-            p = 1 + (v - x0) * ppm
+        step = 5 if ppm > 25 else 10
+        for v in range(int(np.ceil(x0 * FT / step)) * step, int(x1 * FT) + 1, step):
+            p = 1 + (v / FT - x0) * ppm
             d.line([p, top, p, top + 5], fill=(90, 90, 90)); say_at(d, (p + 2, top + 1), str(v), text - 5, (90, 90, 90))
-        for v in range(int(np.ceil(y0)), int(y1) + 1):
-            p = top + im.height - (v - y0) * ppm
+        for v in range(int(np.ceil(y0 * FT / step)) * step, int(y1 * FT) + 1, step):
+            p = top + im.height - (v / FT - y0) * ppm
             d.line([1, p, 6, p], fill=(90, 90, 90)); say_at(d, (8, p), str(v), text - 5, (90, 90, 90), "lm")
     y = top + im.height + 5
     if isinstance(view, Plan) and view.what != "above":
         view.legend(d, 1, y, min(im.width - 2, 420), text)
     else:
-        n = 1 if im.width > ppm * 1.2 else .5
-        d.line([1, y + 4, 1 + n * ppm, y + 4], fill="black", width=3)
-        say_at(d, (n * ppm + 8, y - 3), f"{n:g} m = {feet(n)}", text - 3)
+        n = next((n for n in (5, 2) if im.width > n / FT * ppm * 1.2), 1)
+        d.line([1, y + 4, 1 + n / FT * ppm, y + 4], fill="black", width=3)
+        say_at(d, (n / FT * ppm + 8, y - 3), f"{n} ft", text - 3)
     return out
 
 
@@ -963,7 +991,7 @@ def raw_sheet(c, many):
         photo = shown.get(row["t"]) if st else row.photo((640, 480))
         photo = upright(photo, m.T) if photo else None
         part = next((p.number for g in c.groups for p in g.parts if i in set(p.maps.tolist())), None)
-        out.append((photo, deep, f"{clock(c.t[i])}{f', part {part}' if part else ''}", f"{near:.1f} to {far:.1f} m, {100 * (conf < 2).mean():.0f}% unsure"))
+        out.append((photo, deep, f"{clock(c.t[i])}{f', part {part}' if part else ''}", f"{near * FT:.0f} to {far * FT:.0f} ft, {100 * (conf < 2).mean():.0f}% unsure"))
     return out
 
 
@@ -1021,22 +1049,22 @@ def flow(ims, width, gap):
 def words_of(c):
     say = [f"What the depth of {c.s.info['id']} shows (world {c.world})",
            f"{len(c.maps)} depth maps {'of the recording' if c.stream else 'of photos, and the mesh that the phone made'}. Of their pixels {100 * c.share[2]:.0f}% are sure, {100 * c.share[1]:.0f}% medium and {100 * c.share[0]:.0f}% low: medium and low are called unsure here.",
-           "Metres. x to the right and y up in the pictures from above, z from the lowest floor. A part is what lies between places as narrow as a door, and is not always one room."]
+           ("Feet, in the axes of the walk's own plan, as the walls have them" if c.same else "Feet, in axes of its own: too little sure depth to share those of the walls") + ". x to the right and y up in the pictures from above, z from the lowest floor. A part is what lies between places as narrow as a door, and is not always one room."]
     for g in c.groups:
         for p in g.parts:
             a, b = np.nonzero(p.area)
-            lo, hi = g.low + [a.min() * PLAN, b.min() * PLAN], g.low + [(a.max() + 1) * PLAN, (b.max() + 1) * PLAN]
-            say += ["", f"part {p.number}{' (stairs)' if g.stairs else ''}: x {lo[0]:.1f} to {hi[0]:.1f}, y {lo[1]:.1f} to {hi[1]:.1f}, {p.square:.1f} m2 of free ground, " + (f"floor from z {c.floor[g.at].min():.2f} to {c.floor[g.at].max():.2f}, " if g.stairs else f"floor at z {p.level:.2f}, ")
-                    + (f"ceiling mostly {p.height:.2f} m ({feet(p.height)}) over it" if p.height and not g.stairs else "ceiling see pictures" if p.height else "hardly any ceiling seen")
+            lo, hi = (g.low + [a.min() * PLAN, b.min() * PLAN]) * FT, (g.low + [(a.max() + 1) * PLAN, (b.max() + 1) * PLAN]) * FT
+            say += ["", f"part {p.number}{' (stairs)' if g.stairs else ''}: x {lo[0]:.1f} to {hi[0]:.1f}, y {lo[1]:.1f} to {hi[1]:.1f}, {p.square * FT ** 2:.0f} sq ft of free ground, " + (f"floor from z {c.floor[g.at].min() * FT:.2f} to {c.floor[g.at].max() * FT:.2f}, " if g.stairs else f"floor at z {p.level * FT + 0.:.2f}, ")
+                    + (f"ceiling mostly {p.height * FT:.2f} ({feet(p.height)}) over it" if p.height and not g.stairs else "ceiling see pictures" if p.height else "hardly any ceiling seen")
                     + f"; walked at {', '.join(f'{clock(u)}-{clock(v)}' for u, v in p.when[:6])}{' ...' if len(p.when) > 6 else ''}; sections {', '.join(p.letters)}"]
             for what in ("floor", "walls", "ceiling"):
                 k = p.cover[what]
                 say.append(f"  {what:8}sure {100 * k['sure']:3.0f}%  only unsure {100 * k['unsure']:3.0f}%" + (f"  only mesh {100 * k['mesh']:3.0f}%" if (c.kind == MESH).any() else "")
-                           + f"  nothing {100 * k['nothing']:3.0f}%" + (f"  under things {100 * k['covered']:.0f}%" if what == "floor" else f"  opening or glass {100 * k['open']:.0f}%" if what == "walls" else "") + f"  of {k['square_m']:.1f} m2")
-            for h in p.holes[:14]:
-                say.append("  " + (f"hole {h['number']}: " if h.get("number") else "") + f"{h['covered_by']} on {h['square_m']:.1f} m2 of the {h['in'].rstrip('s') if h['in'] == 'walls' else h['in']}"
+                           + f"  nothing {100 * k['nothing']:3.0f}%" + (f"  under things {100 * k['covered']:.0f}%" if what == "floor" else f"  opening or glass {100 * k['open']:.0f}%" if what == "walls" else "") + f"  of {k['square_m'] * FT ** 2:.0f} sq ft")
+            for h in in_feet(p.holes[:14]):
+                say.append("  " + (f"hole {h['number']}: " if h.get("number") else "") + f"{h['covered_by']} on {h['square_ft']:.0f} sq ft of the {h['in'].rstrip('s') if h['in'] == 'walls' else h['in']}"
                            + (f" ({h['side']} side)" if h.get("side") else "") + f", x {h['x'][0]:.1f} to {h['x'][1]:.1f}, y {h['y'][0]:.1f} to {h['y'][1]:.1f}"
-                           + (f", {h['above_floor'][0]:.1f} to {h['above_floor'][1]:.1f} m over the floor" if "above_floor" in h else ""))
+                           + (f", {h['above_floor'][0]:.1f} to {h['above_floor'][1]:.1f} over the floor" if "above_floor" in h else ""))
             if len(p.holes) > 14:
                 say.append(f"  and {len(p.holes) - 14} smaller places, in depth.json")
     others = [w["id"] for w in c.s.info.get("worlds") or [] if w["id"] != c.world]
@@ -1153,11 +1181,14 @@ def run(s, out, world=None, say=print):
     from roomcapture import plain
     to_world = np.eye(4)
     to_world[:3, :3] = c.frame.R.T
-    to_world[:3, 3] = c.frame.R.T @ c.frame.low
-    json.dump(plain({"capture": s.info["id"], "world": world, "maps": len(c.maps), "from": "recording" if c.stream else "photos and mesh", "confidence": dict(zip(("low", "medium", "high"), c.share)), "plan_to_world": to_world,
+    to_world[:3, 3] = c.frame.R.T @ (c.frame.low + [0, 0, c.frame.floor])
+    to_world[:3, :3] /= FT                                              # from feet on the plan to metres of the capture
+    told = plain(in_feet({"units": "feet", "capture": s.info["id"], "world": world, "maps": len(c.maps), "from": "recording" if c.stream else "photos and mesh", "confidence": dict(zip(("low", "medium", "high"), c.share)), "plan_to_world": to_world,
                      "parts": [{"part": p.number, "stairs": bool(g.stairs), "floor": p.level, "ceiling_over_floor": p.height, "free_ground_square_m": p.square, "walked": p.when, "picture": g.number,
                                 "cover": p.cover, "holes": p.holes, "sections": [{"letter": l, "along": "xy"[k], "xy"[1 - k]: at, "from": lo, "to": hi} for l, (k, at, lo, hi) in zip(p.letters, p.cuts)]} for g in c.groups for p in g.parts],
-                     "files": files}), open(os.path.join(out, "depth.json"), "w"), indent=1)
+                     "files": files}))
+    told["plan_to_world"] = to_world.round(6).tolist()                   # thousandths would be off by half an inch across a house
+    json.dump(told, open(os.path.join(out, "depth.json"), "w"), indent=1)
     say(words)
     say(f"{os.path.join(out, 'depth.txt')} has the same text.")
     say(f"look at {os.path.join(out, 'overview.png')} first; larger: {', '.join(f for f in files if f != 'overview.png')}")

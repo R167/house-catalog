@@ -6,6 +6,8 @@ import struct
 import numpy as np
 
 FOOT = .3048
+LINEAR = (np.arange(256) / 255.) ** 2.2  # a byte of a picture -> linear
+PICTURE = 4096 * 4096  # pixels of a picture that are kept; a larger one is made smaller, and one above four times this is not opened
 
 
 class Writer:
@@ -117,26 +119,41 @@ def values(path, doc, data, i):
 
 
 def picture(doc, data, texture):
-    """the picture of a texture, linear, or None: where Pillow is not there, as on the server, or the file does not hold it"""
+    """the picture of a texture, RGB bytes, or None: where Pillow is not there, as on the server, the file does not hold it, or it is no PNG or JPEG of a sane size.
+    The file may be somebody else's."""
     try:
         import io
         from PIL import Image
+    except ImportError:
+        return None
+    try:
         v = doc["bufferViews"][doc["images"][doc["textures"][texture["index"]]["source"]]["bufferView"]]
         at = v.get("byteOffset", 0)
-        return (np.asarray(Image.open(io.BytesIO(data[at:at + v["byteLength"]])).convert("RGB")) / 255.) ** 2.2
-    except (ImportError, OSError, KeyError, IndexError):
+        im = Image.open(io.BytesIO(data[at:at + v["byteLength"]]), formats=["PNG", "JPEG"])
+        many = im.width * im.height
+        if many > 4 * PICTURE:
+            return None
+        small = None
+        if many > PICTURE:
+            small = tuple(max(1, int(n * (PICTURE / many) ** .5)) for n in im.size)
+            im.draft("RGB", small)  # a JPEG is then read smaller; others stay as they are
+        im = im.convert("RGB")
+        if small and im.width * im.height > PICTURE:
+            im = im.resize(small)
+        return np.asarray(im)
+    except (OSError, ValueError, SyntaxError, KeyError, IndexError, Image.DecompressionBombError):
         return None
 
 
-def texels(image, uv):
-    """the color of a picture, which repeats, at each u and v"""
+def texels(image, uv, tint):
+    """the linear color of a picture, which repeats, at each u and v, in the color of its material"""
     high, wide = image.shape[:2]
-    return image[(uv[..., 1] % 1 * high).astype(int) % high, (uv[..., 0] % 1 * wide).astype(int) % wide]
+    return LINEAR[image[(uv[..., 1] % 1 * high).astype(int) % high, (uv[..., 0] % 1 * wide).astype(int) % wide]] * tint
 
 
 def read(path):
     """every mesh of a file, in feet, z up: name, chain (the names of the nodes over it, the house first), tris, normals, rgb, alpha, material, and double: its faces are
-    seen from both sides. One with a picture also has image (linear, the color of its material in it) and uv, a place in it for each corner; its rgb is then the middle of what one sees of it."""
+    seen from both sides. One with a picture also has image (RGB bytes, one array for all that show it), tint (the color of its material, linear) and uv, a place in it for each corner; its rgb is then the middle of what one sees of it."""
     (doc, data), out, pictures = opened(path), [], {}
 
     def house(v):
@@ -159,12 +176,15 @@ def read(path):
         rgb = np.array(color[:3], float)
         corner = f"TEXCOORD_{texture.get('texCoord', 0)}" if texture else ""
         if corner in p["attributes"]:
-            i = texture["index"]
+            try:
+                i = doc["textures"][texture["index"]]["source"]  # textures of one picture share it
+            except (KeyError, IndexError):
+                i = None
             if i not in pictures:
                 pictures[i] = picture(doc, data, texture)
             if pictures[i] is not None:
                 uv = values(path, doc, data, p["attributes"][corner])[faces].astype(float)
-                more = dict(image=pictures[i] * rgb, uv=uv)
+                more = dict(image=pictures[i], tint=rgb, uv=uv)
                 rgb = middle(tris, **more)
         return dict(tris=tris, normals=normals, rgb=rgb ** (1 / 2.2), alpha=color[3] if m.get("alphaMode") == "BLEND" else 1., material=m.get("name", ""), double=m.get("doubleSided", False), **more)
 
@@ -181,15 +201,15 @@ def read(path):
     return out
 
 
-def middle(tris, image, uv):
+def middle(tris, image, uv, tint):
     """the mean color of a picture over the faces that show it"""
     size = np.linalg.norm(np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]), axis=1)
     if not size.sum() > 0:
-        return image.mean((0, 1))
+        return LINEAR[image].mean((0, 1)) * tint
     rng = np.random.default_rng(0)
     of, (a, b) = rng.choice(len(tris), 2000, p=size / size.sum()), rng.random((2, 2000, 1))
     a, b = np.where(a + b > 1, 1 - a, a), np.where(a + b > 1, 1 - b, b)
-    return texels(image, uv[of, 0] + a * (uv[of, 1] - uv[of, 0]) + b * (uv[of, 2] - uv[of, 0])).mean(0)
+    return texels(image, uv[of, 0] + a * (uv[of, 1] - uv[of, 0]) + b * (uv[of, 2] - uv[of, 0]), tint).mean(0)
 
 
 def by_name(parts):

@@ -26,7 +26,7 @@ For the depth or the video also [local.md](local.md) and [capture-format.md](cap
   lowest, and how much higher the others are. Less than 0 is lower than the
   floor around it, as a drain is. `floor_doubt` says why it may be another (over
   stairs, a small step, no floor near by): settle that from the photo before
-  you use the height, or the size of a box. `floors` lists the floors and what each press is over.
+  you use the height, or the size of a box. `floors` lists the floors and what each press is over, and tells a step from a jump of the phone.
 
 Keep the original zip. Work in a folder of your own, outside git.
 
@@ -91,6 +91,8 @@ along and across each part of the walk and along each flight of stairs, seen to
 both sides, and `raw.png`, depth maps beside their video frames. `depth.txt` (and
 `depth.json`, with the plan's turn into the capture's axes) says for each part
 how much of floor, walls and ceiling is covered, and where the larger holes are.
+All of it is in feet. Before the walk is placed, it has the same axes and the same
+zero as `walls.png`, so a place reads the same in both.
 
 Orange is depth that the phone marks as unsure. `fuse` leaves it out, so a hole
 in the fused cloud does not mean that nobody saw it. Unsure depth is good enough
@@ -130,6 +132,7 @@ Wall faces and openings come out at 1 to 2 cm, windows at 3 to 5 cm, angles at
 1 to 1.5 degrees.
 
 A face that `walls` marks with `STANDS CLOSE BEFORE` is an open door or a cupboard, not the wall.
+One marked `NOT ONE FLAT SURFACE` is a straight line laid on a tank, a pipe, or things side by side: take its place from `box`, not from that line.
 `UNSURE ALONG x` means that one wall holds the walk that way, or that its walls disagree: all x can
 be off by as much. Measure one more known wall in a photo, with `point --on`, before you use them.
 
@@ -148,11 +151,13 @@ shows its photos over the model.
 With a place, the commands answer in feet of the house, z up:
 
 ```bash
-R=$SKILL/scripts/capture/roomcapture.py
+R=$SKILL/scripts/capture/roomcapture.py; M=$SKILL/scripts/missed.py
 $PY -I $R point CAPTURE.zip 0012 400 900 420 860 --on y=20 --place walk.npz       # pixels on a known wall, and how far apart
 $PY -I $R point CAPTURE.zip --join 0012 300 400 0014 250 350 --place walk.npz     # one point that several photos show
 $PY -I $R box CAPTURE.zip 0012 300 400 700 900 --place walk.npz
 $PY -I $R sees CAPTURE.zip OUT 12 18.5 4 --place walk.npz                         # who shows this point, best first
+$PY -I $R over CAPTURE.zip over.jpg house.glb 0012 0014 --place walk.npz          # the model's edges over the photos
+$PY -I $R point CAPTURE.zip 0012 400 900 --model house.glb --place walk.npz       # what of the model is behind this pixel
 $PY -I $R crop CAPTURE.zip crop.jpg 0012 500 700 800 1100 --grid                  # lines with the pixels to give to the others
 ```
 
@@ -161,7 +166,40 @@ $PY -I $R crop CAPTURE.zip crop.jpg 0012 500 700 800 1100 --grid                
   that the walk lies off by so much there.
 - `--join` says how far each photo misses the point. A miss of more than an inch is a wrong pixel or
   not the same corner. Photos less than 8 degrees apart say little about how far away it is.
+- `over` is the quickest check of a changed model, and of the walk's place. Where all edges miss by the same, the
+  place is off (or the walk slid, below); where one thing misses, the model is. It also lists the parts that
+  the photo's depth has elsewhere: nearer means that something stands before the part, or that it is not there.
 - For a picture of the video give its file in place of the number: `frames` writes it, with its camera.
+
+### A long walk slides away
+
+In a room the phone knows where it is to an inch. Over some minutes, outdoors or along glass it can slide
+by feet, and then one place is right for no part of the walk. It shows as walls drawn twice in a `cut`, as
+marks that lie right at one end of the walk and wrong at the other, or as little of the cloud on the model.
+
+```bash
+$PY -I $M align house.glb CAPTURE.zip cloud.ply walk.npz --place record.json --drift
+$PY -I $M align placed.npz SECOND.zip cloud2.ply walk2.npz --floor 0 --at X0 X1 Y0 Y1      # on another walk
+```
+
+`--drift` moves each few seconds of the walk onto the model by themselves and keeps the moves in `walk.npz`.
+`point`, `box`, `quad`, `sees` and `walls` then use them, with `--place walk.npz`. Two things to know:
+
+- **Where the model is wrong, the walk is now wrong with it.** A wall that the model has a foot too far back
+  pulls the walk back by a foot. Correct the model from photos first, or lay the walk on another one
+  that did not slide, and look at each large move in a photo.
+- A line says `not held: x` where nothing in view stops the walk from sliding along x, as beside one long wall.
+  The move is then only blended from the seconds around it. Do not take a place from such seconds.
+
+It prints the record for the catalog: the four numbers, and `frame_moves`, which is how far the phone had slid at some
+seconds of the walk. Record both together, and the 3D view puts each photo where it was taken. A record saved
+as JSON works as `--place` too. If you align such a walk again without `--drift`, take its `frame_moves` off.
+
+**A floor at two heights** can be a step or ramp in the floor, or a phone whose height jumped. `floors` and `align` say
+which: one depth map is taken at once, so if it shows both heights, the floor has a step. If the same floor lies
+higher or lower later on, the phone jumped, and they give the second. Never change `frame_z` before that is
+settled. If photos sit too high or too low over some things only, compare the floor and the walls first: then
+the things may be wrong, not the walk.
 
 ## Ask where a surface is
 

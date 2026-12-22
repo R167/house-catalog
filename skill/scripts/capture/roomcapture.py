@@ -14,6 +14,7 @@ Look closer, and measure:
   roomcapture.py box    S ID X0 Y0 X1 Y1     size and place of the object in a box
   roomcapture.py quad   S ID X Y X Y X Y X Y the same for a flat thing on a wall, by its corners (clockwise from top left)
   roomcapture.py crop   S OUT.jpg ID X0 Y0 X1 Y1 [ID ...]   parts of photos, cut from the full ones; --grid: lines with the pixels to give to the others
+  roomcapture.py over   S OUT.jpg HOUSE.glb ID [ID ...] --place FILE    the model's edges over the photo, and the model beside it from the same place
   roomcapture.py sees   S OUT X Y Z          the photos and seconds of the video that show a point, best first, with a ring where it is
   roomcapture.py walls  S OUT [--house ...]  walls, openings and heights, also with the names and in the frame of a described house
   roomcapture.py fuse   S OUT.ply [WORLD]    every depth map put together: cleaned, with normals and colour (stills: only the photos' depth; rate=5: only so many of the recorded maps a second)
@@ -31,7 +32,7 @@ And:
   roomcapture.py cloud  S OUT.ply [WORLD]    coloured point cloud of the photos' depth
   roomcapture.py map    S OUT.png [WORLD]    top-down plan with the marks
 
-COMMAND --help says more. Lengths are metres, but feet in walls. With --place FILE, point, box, quad and sees speak feet of the house, z up. FILE is the
+COMMAND --help says more. Lengths are metres, but feet in marks, walls and depth, which share one frame. With --place FILE, point, box, quad and sees speak feet of the house, z up. FILE is the
 walk.npz of missed.py align or of walls --house, or the capture's record from the catalog as JSON, if it has frame_x, frame_y, frame_z and frame_rotation.
 
 Slow ones, for each minute of the walk: start about 40 s, walls 35 s, fuse 30 s, depth 15 s, and on a busy computer more. Run them in the background and go on
@@ -189,7 +190,7 @@ class Still:
         p = row["photo"]
         T = np.array(p["T"], float)
         fix = np.array(p["T_refined"], float) @ np.linalg.inv(T) if p.get("T_refined") else np.eye(4)
-        self.fix = fix
+        self.fix = self.phone = fix                                      # phone: as ARKit has it, whatever drift is found later
         self.cam = Camera(p["K"], fix @ T, p["width"], p["height"])
         self.rot = row["upright_cw_deg"]
         self.vw, self.vh = (self.cam.h, self.cam.w) if self.rot in (90, 270) else (self.cam.w, self.cam.h)
@@ -525,7 +526,17 @@ class Session:
                     self.stills[st.id] = st
                 else:
                     self.problems.append(f"{n} has no photo")
-        self._planes, self._floors, self._stairs, self._mesh = {}, {}, {}, None
+        self._planes, self._floors, self._stairs, self._mesh, self.drift = {}, {}, {}, None, None
+
+    def bend(self, place):
+        """Puts every camera where a place's drift says that it was. The phone's own mesh and walls were made on the way and cannot follow: they are left out."""
+        if self.drift is not None:
+            raise SystemExit("this walk was put right for its drift already")
+        self.drift, self._planes, self._floors, self._stairs, self._mesh = place, {}, {}, {}, {}
+        for t in self.stills.values():
+            if t.world == place.world:
+                D = place.bent(t.cam.T, t.t)
+                t.fix, t.cam, t._grid = D @ t.fix, Camera(t.cam.K, D @ t.cam.T, t.cam.w, t.cam.h), None
 
     def _own(self, name, link):
         """Whether a file belongs to the capture. Everything else is never opened."""
@@ -610,7 +621,8 @@ class Session:
         marks = []
         for e in self.events:
             if e["type"] == "press":
-                marks.append({"t": e["t"], "still": e.get("still"), "hit": e.get("hit"), "world": e.get("world")})
+                still = self.stills.get(e.get("still"))
+                marks.append({"t": e["t"], "still": e.get("still"), "hit": still and still.row.get("hit") or e.get("hit"), "world": e.get("world")})
         words = sorted(self.words(), key=lambda w: w["t0"])
         for i, m in enumerate(marks):
             lo = max(m["t"] - before, marks[i - 1]["t"] if i else -1e9)
@@ -674,7 +686,7 @@ class Session:
         if world not in self._planes:
             out = []
             for r in self.json("planes.json", checked.many(checked.PLANE, 5000)) if "planes.json" in self.names else []:
-                if r["world"] == world and r["boundary"]:
+                if r["world"] == world and r["boundary"] and (self.drift is None or abs(r["normal"][1]) > .9):
                     out.append(Plane(r["normal"], np.dot(r["normal"], r["center"]), r.get("surface"), "arkit", r["boundary"], r["id"]))
             for f in self._fit(world):
                 if not any(abs(f.n @ p.n) > 0.97 and np.median(abs(p.dist(f.points))) < 0.08 for p in out):
@@ -990,10 +1002,19 @@ def say_problems(s, after=0):
         print("PROBLEM:", p)
 
 
+def no_distance(still):
+    """Why the phone gave a mark none, and what its depth has in the middle of the photo. The catalog says it in the same words."""
+    z = still and still.row.get("depth") and still.depth()[0]
+    d = z[z.shape[0] // 2, z.shape[1] // 2] if z is not None and np.size(z) else np.nan
+    if not d > 0:
+        return "no distance: no depth recorded"
+    return f"no distance: too far for the phone to be sure, about {d / .3048:.0f} ft" if d > 5 else f"no distance: the phone was unsure, about {d / .3048:.1f} ft"
+
+
 def say_marks(s):
     for n, m in enumerate(s.marks(), 1):
         h = m.get("hit") or {}
-        far = f"{h['distance']:.2f} m" if h.get("distance") else "no distance"
+        far = f"{h['distance'] / .3048:.2f} ft away" if h.get("distance") else no_distance(s.stills.get(m["still"]))
         print(f"{n}. t={m['t']:.1f} still {m['still']} world {m['world']} {h.get('surface') or ''} {far}{'  ' + m['problem'] if 'problem' in m else ''}\n   {m['speech']}")
     if not s.phrases:
         print("(no transcript: listen to audio.m4a)")
@@ -1007,11 +1028,13 @@ def say_speech(s):
 
 
 def say_floors(s):
+    import drift
     # Until the floor under a thing was looked for, all heights of a walk were over its largest one.
     for world in dict.fromkeys(t.world for t in s.stills.values()):
         floors, was = s.floors(world), s.floor(world)
         print(f"world {world}: " + ("no floor was found" if not floors else ", ".join(
             f"y={f.y:.3f} ({sum(p.area() for p in f.planes):.1f} m2{', the largest' if f.y == was else ''})" for f in floors)))
+        drift.say_heights(s, world, [f.y for f in floors])
         other = 0
         for t in s.stills.values():
             hit = t.row.get("hit") or {}
@@ -1097,7 +1120,7 @@ def start(s, out):
     print("\n== the marks, with what was said around each")
     say_marks(s)
     parts = [("the photos: look at the sheet, then at single ones", ["views", at("views"), "--sheet"], at("views/sheet.jpg")),
-             ("what the depth shows, in metres", ["depth", at("depth")], at("depth/overview.png")),
+             ("what the depth shows, in feet", ["depth", at("depth")], at("depth/overview.png")),
              ("the walls, in feet", ["walls", at("walls")], at("walls/walls.png"))]
     long = min(60, s._size.get("depth.bin", 0) / 11e6)                    # minutes, by the depth there is and not by what the capture says of itself
     together = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") > 2 * (1 + 1.1 * long) * 1e9      # what the slow parts take, twice over
@@ -1160,7 +1183,7 @@ def parser():
             "Prints what is in the capture, all speech with its seconds, and the marks. Writes OUT/views (the photos upright, and sheet.jpg),\n"
             "OUT/depth (overview.png first) and OUT/walls (walls.png).", out)
     command("info", "What is in the session, its worlds and photos, and anything wrong with it.")
-    command("marks", "Every press with its second, photo, distance in metres, and the speech around it.")
+    command("marks", "Every press with its second, photo, distance in feet, and the speech around it.")
     command("floors", "The floors that were seen (y in metres, in the capture's axes), and over which of them each press is.")
     command("views", "Writes each photo upright, at most 1600 pixels long, as OUT/ID.jpg. The pixels of the other commands are those of these pictures.",
             ("OUT", dict(nargs="?", help="folder to write to; else beside the capture")), sheet)
@@ -1172,12 +1195,16 @@ def parser():
             "  point S --join 0012 700 940 0014 220 610 --place walk.npz       one point that several photos show, and by how much each misses it\n\n"
             "With several pixels, --on or --join it prints lines, not JSON.",
             ("ID", dict(help=photo_too[1]["help"])), ("XY", dict(nargs="+", metavar="X Y", help="pixel of the upright photo, as views writes it. Several pairs may follow; with --join, ID X Y of the next photos")),
-            ("--on", dict(metavar="z=4", help="a plane that the pixels lie on, in the units of the answer: feet of the house with --place, else metres with y up")), ("--join", dict(action="store_true", help="the same point in several photos")), place)
+            ("--on", dict(metavar="z=4", help="a plane that the pixels lie on, in the units of the answer: feet of the house with --place, else metres with y up")), ("--join", dict(action="store_true", help="the same point in several photos")),
+            ("--model", dict(action="append", metavar="HOUSE.glb", help="says what of the model is behind each pixel, and whether the depth agrees. Needs --place. Again for each layer")), place)
     command("box", "Size and place of the object in a box, as JSON. Metres, or feet with --place. The box may include some floor and wall around it.", photo_too, *pixels("X0", "Y0", "X1", "Y1"), place)
     command("quad", "A flat thing on a wall, by its four corners, clockwise from top left, as JSON. Metres, or feet with --place.", photo_too, *pixels("X1", "Y1", "X2", "Y2", "X3", "Y3", "X4", "Y4"), place)
     command("crop", "Parts of photos, cut from the full picture, by the pixels of the views images. One is written as it is, several side by side with their names.",
             ("OUT", dict(metavar="OUT.jpg")), ("what", dict(nargs="+", metavar="ID X0 Y0 X1 Y1", help="photo, or picture that frames wrote, and the box in it. Several may follow")),
             ("--grid", dict(action="store_true", help="lines, labelled with the pixels to give to point, box and quad")))
+    command("over", "The model of the house over photos: each photo with the model's edges in green, and beside it the model as that camera sees it. Says which\n"
+            "parts the photo's depth has elsewhere. Needs cc, a C compiler.", ("OUT", dict(metavar="OUT.jpg")),
+            ("what", dict(nargs="+", metavar="HOUSE.glb | ID", help="the model, more than one file if it has layers, and the photos, or pictures that frames wrote")), place)
     command("sees", "The photos and seconds of the video that show a point, best first, with its pixel and whether something is in the way. Writes OUT/sheet.jpg:\n"
             "1.6 m around the point in each, with a ring where it is. Takes about 10 s for each minute of the walk.", out,
             *[(n, dict(type=float, help="the point: metres in the capture's axes, y up; or feet of the house with --place")) for n in "XYZ"], place)
@@ -1185,7 +1212,7 @@ def parser():
     command("map", "Plan from above with the walls and the marks: x to the right, z down.", ("OUT", dict(metavar="OUT.png")), world)
     command("fuse", "Every depth map put together, as PLY with normals and colours. Metres, y up. Takes about 30 s for each minute of the walk.", ("OUT", dict(metavar="OUT.ply")),
             ("more", dict(nargs="*", metavar="WORLD | stills | rate=N", help="id of a world; stills: only the photos' depth; rate=5: only so many of the recorded maps a second")))
-    command("depth", "What the depth holds, as pictures and in words. Metres. Takes about 15 s for each minute of the walk.", out, world)
+    command("depth", "What the depth holds, as pictures and in words. Feet, in the axes of walls. Takes about 15 s for each minute of the walk.", out, world)
     command("frames", "The sharpest picture of the video within a quarter of a second of each time, upright, with its camera in OUT/frames.json.", out,
             ("T", dict(nargs="+", type=times, help="second of the walk, or FROM-TO/STEP, such as 5-9/0.5")), sheet)
     import walls
@@ -1200,15 +1227,15 @@ def main(argv):
     s, cmd = Session(a.S), a.command
     if cmd in ("cloud", "map", "fuse"):                                  # known to be writable before the work, not after it
         os.makedirs(os.path.dirname(os.path.abspath(a.OUT)), exist_ok=True)
-    def where():
-        import place
-        return place.load(a.place, s) if a.place else None
+    place = None
+    if getattr(a, "place", None) and cmd != "walls":                      # before any photo is opened: a drift in it moves their cameras
+        import place as places
+        place = places.load(a.place, s)
 
     def measured(t, r):
         """One answer as JSON, in the units that were asked for"""
-        p = where()
-        measure.fits(t, p)
-        print_json(measure.in_house(r, p))
+        measure.fits(t, place)
+        print_json(measure.in_house(r, place))
     if cmd == "start":
         start(s, a.OUT)
     elif cmd == "info":
@@ -1225,16 +1252,21 @@ def main(argv):
         import measure
         if a.join:
             words = [a.ID, *a.XY]
-            if a.on or len(words) % 3 or len(words) < 6:
-                sys.exit("--join takes ID X Y of two photos or more" + " and no --on" * bool(a.on))
-            measure.join(s, [(words[i], *numbers(words[i + 1:i + 3])) for i in range(0, len(words), 3)], where())
+            if a.on or a.model or len(words) % 3 or len(words) < 6:
+                sys.exit("--join takes ID X Y of two photos or more" + " and no --on or --model" * bool(a.on or a.model))
+            measure.join(s, [(words[i], *numbers(words[i + 1:i + 3])) for i in range(0, len(words), 3)], place)
         else:
             xy = numbers(a.XY)
             if len(xy) % 2:
                 sys.exit(f"point {a.ID}: X is there without its Y; it takes ID X Y")
             xy = list(zip(xy[::2], xy[1::2]))
-            if a.on or len(xy) > 1:
-                measure.points(s, a.ID, xy, where(), a.on)
+            if a.model:
+                import over
+                if a.on or place is None:
+                    sys.exit("--model takes --place, and no --on")
+                over.say_behind(s, a.ID, xy, place, a.model)
+            elif a.on or len(xy) > 1:
+                measure.points(s, a.ID, xy, place, a.on)
             else:
                 t = measure.picture(s, a.ID)
                 t.inside(*xy[0])
@@ -1252,9 +1284,14 @@ def main(argv):
         if not a.OUT.endswith(".jpg"):
             sys.exit(f"{a.OUT}: the name of what crop writes ends in .jpg")
         measure.crop(s, a.OUT, a.what, a.grid)
+    elif cmd == "over":
+        import over
+        if not a.OUT.endswith(".jpg"):
+            sys.exit(f"{a.OUT}: the name of what over writes ends in .jpg")
+        over.over(s, a.OUT, a.what, place)
     elif cmd == "sees":
         import measure
-        measure.sees(s, a.OUT, (a.X, a.Y, a.Z), where())
+        measure.sees(s, a.OUT, (a.X, a.Y, a.Z), place)
     elif cmd == "cloud":
         P, C = s.cloud(s.world(a.WORLD))
         write_ply(a.OUT, P, C)

@@ -12,8 +12,9 @@ The toolkit is this skill as a folder: its pages, its scripts and an example hou
 | Look through a whole walk: speech, photos on one sheet, what its depth covers, its walls | `capture/roomcapture.py start` | `house_measure`: sizes and heights in one photo |
 | Take the walls, openings and heights out of a walk, make one cloud of its depth | `capture/roomcapture.py walls`, `fuse` | |
 | Take frames out of a walk's video | `capture/roomcapture.py frames` | `house_look`: the photos |
-| Place a walk or one photo in the house, by the model or by walls that are known | `missed.py align` | |
+| Place a walk or one photo in the house, by the model, another walk or walls that are known; put a walk right that slid | `missed.py align`, with `--drift` | |
 | Measure in house feet: on a known wall, one point in several photos, a box | `capture/roomcapture.py point`, `box`, `quad` with `--place` | `house_measure`: in one photo |
+| See the model over a photo, and what of it is behind a pixel | `capture/roomcapture.py over`, `point --model` | `house_draw`: the model alone |
 | Cut parts out of photos, find who shows a place | `capture/roomcapture.py crop`, `sees` | `house_look` with `crop` |
 | Say where a wall, step, floor or ceiling is in a walk, in house feet | `missed.py face` | `house_measure`: one photo |
 | Compare the model's walls, floors and ceilings with walks, room by room | `missed.py faces` | `house_model`: with the laser readings |
@@ -32,7 +33,7 @@ connector in any case.
 ## Set it up
 
 1. You need a shell with `curl` and `unzip`, and Python 3.11 to 3.15. `ffmpeg` is for a
-   walk's video, a C compiler (`cc`) for the pictures of `look.py`, and `rsvg-convert` for `plan.py`,
+   walk's video, a C compiler (`cc`) for the pictures of `look.py` and `over`, and `rsvg-convert` for `plan.py`,
    and Chrome or Chromium for `draw.py`, which needs no Python package.
 
    ```bash
@@ -55,6 +56,13 @@ connector in any case.
    ```
 
    Claude Code then has the skill in every folder. Any other place works too.
+
+   One more package is optional. It makes the point cloud of a walk about four times faster and in a
+   third of the memory. If this fails, go on without it: the scripts then do the same in Python.
+
+   ```bash
+   $PY -m pip install --only-binary :all: --require-hashes --no-deps -r $SKILL/requirements-fast.txt
+   ```
 4. Try it on the example house:
 
    ```bash
@@ -69,7 +77,7 @@ The scripts in `scripts/capture/` find that environment by themselves, whatever 
 The other pages use both. `--help`, or the top of a script, says what it takes.
 
 The toolkit belongs to the server's version. Get it again before a new job, and unpack it
-over the old one. If `requirements.txt` changed, run the `pip` line again.
+over the old one. If a `requirements` file changed, run its `pip` line again.
 
 ## From a walk to its walls
 
@@ -101,7 +109,7 @@ many of them are at work for the memory, the next one says that it waits.
 
 `walls` and `fuse` make one cloud of the walk. It is kept in `CAPTURE.cache` beside the zip, for
 every later command; that folder may be deleted. A changed zip gets a new cloud. `depth` has a coarser cloud
-of its own, with what the phone was not sure of.
+of its own, with what the phone was not sure of, and takes its axes from the first: run alone, it makes that too.
 
 `start` makes its slow parts at the same time where the computer has the memory, and else one after the other.
 

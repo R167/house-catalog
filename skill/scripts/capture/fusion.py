@@ -14,8 +14,9 @@ from checked import PIXELS, Broken
 from roomcapture import Camera
 
 try:
-    import house_capture                    # does what put_together does, compiled: four times faster, in a third of the memory. Not needed
-except ImportError:
+    import house_capture                    # does the heavy parts, compiled: put_together four times faster, in a third of the memory. Not needed
+    house_capture.look_through              # what 0.1 did not have
+except (ImportError, AttributeError):
     house_capture = None
 
 FAR, NEAR = 5.0, 0.2                        # metres; the LiDAR is not made for more
@@ -61,7 +62,7 @@ class Stream:
         w = r["world"]
         if w not in self._fix:
             st = sorted((x for x in self.s.stills.values() if x.world == w and x.row["photo"].get("T_refined")), key=lambda x: x.t)
-            at = [(x.t, x.fix) for x in st]
+            at = [(x.t, x.phone) for x in st]
             if "pins.json" in self.s.names:
                 at += [(p["t"], np.array(p["T_refined"], float) @ np.linalg.inv(np.array(p["T"], float))) for p in self.s.json("pins.json", checked.many(checked.PIN, checked.FILES)) if p["world"] == w and p.get("T_refined")]
             at.sort(key=lambda x: x[0])
@@ -111,7 +112,10 @@ class Stream:
         K = np.array(r["K"], float)
         K[0, 0] *= w / W; K[1, 1] *= h / H
         K[0, 2] = (K[0, 2] + 0.5) * w / W - 0.5; K[1, 2] = (K[1, 2] + 0.5) * h / H - 0.5
-        return Camera(K, self.fix(r) @ np.array(r["T"], float), w, h)
+        T = self.fix(r) @ np.array(r["T"], float)
+        if (d := self.s.drift) is not None and r["world"] == d.world:
+            T = d.bent(T, r["t"]) @ T
+        return Camera(K, T, w, h)
 
     def depth(self, r):
         d = r.get("depth")
@@ -497,8 +501,11 @@ def paint(m, p, picture):
 
 def seen_through(p, maps, most=500):
     """For each point: how many maps show it, and how many show something well behind it."""
+    maps = maps[:: max(1, len(maps) // most)]
+    if house_capture and len(p):
+        return tuple(a.astype(np.int32) for a in house_capture.seen_through(np.ascontiguousarray(p, float), [(m.mm, m.cam.K, m.T) for m in maps]))
     yes, no, cubes = np.zeros(len(p), np.int32), np.zeros(len(p), np.int32), Cubes(p)
-    for m in maps[:: max(1, len(maps) // most)]:
+    for m in maps:
         cam = Camera(m.cam.K, m.T, m.cam.w, m.cam.h)
         mine = cubes.seen(m)
         c = (p[mine] - cam.origin) @ cam.T[:3, :3]
@@ -629,6 +636,8 @@ def kept(s, world=None, stills=False, rate=None, say=print):
     folder = os.path.splitext(s.path)[0] + ".cache"
     mine = hashlib.sha256(open(__file__, "rb").read())                 # another way to fuse makes another cloud
     mine.update(repr((s.contents(), world, stills, rate, house_capture and house_capture.__version__)).encode())
+    if s.drift is not None:
+        mine.update(repr((s.drift.turn, s.drift.move.tolist(), s.drift.drift.tolist())).encode())
     path = os.path.join(folder, f"cloud-{mine.hexdigest()[:16]}.npz")
 
     def read():
@@ -672,6 +681,8 @@ def kept(s, world=None, stills=False, rate=None, say=print):
 
 def crowd(p, count, size=0.05):
     """Points in the cells around each: a surface has many, a stray has not."""
+    if house_capture and len(p):
+        return house_capture.crowd(np.ascontiguousarray(p, float), np.ascontiguousarray(count, float), size)
     i = np.floor(p / size).astype(np.int64) + (1 << 18)
     pack = lambda i: (i[:, 0] << 38) | (i[:, 1] << 19) | i[:, 2]
     k, inv = np.unique(pack(i), return_inverse=True)

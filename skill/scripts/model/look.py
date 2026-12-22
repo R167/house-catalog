@@ -127,7 +127,7 @@ def paint(color, parts, owner, t, tris, uv, at):
         n /= (n ** 2).sum(1)[:, None]
         v, w = (np.cross(at[here] - a, c - a) * n).sum(1), (np.cross(b - a, at[here] - a) * n).sum(1)
         o, p, q = (uv[t[here], k] for k in range(3))
-        color[here] = glb.texels(parts[i]["image"], o + v[:, None] * (p - o) + w[:, None] * (q - o)) ** (1 / 2.2)
+        color[here] = glb.texels(parts[i]["image"], o + v[:, None] * (p - o) + w[:, None] * (q - o), parts[i]["tint"]) ** (1 / 2.2)
 
 
 def draw(lib, parts, eye, at, fov=45, width=1100, height=760, sharp=2):

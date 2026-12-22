@@ -220,6 +220,11 @@ in it `feature_fence-NAME-gate`. If the boards hang over the ground or are in it
 - `room_SLUG` holds `floor_SLUG` and `ceil_SLUG`. A door is `door_SLUG` with a
   `leaf_`, a window `win_SLUG` with a `frame_` and a `glass_`, a doorway
   `open_SLUG`.
+- The 3D view tells by a room's floor which room a thing is in and which wall it
+  is on. So a room gets its whole floor: a `floor_outline` that leaves some out,
+  for a ramp drawn as a `[[part]]` or a stair, is a doubt of `house_build`. What
+  hangs on the walls there then goes by the outline on the room's record, if it
+  has one.
 - A ceiling's name begins with `ceil_`, and it is under a level. A wall's begins
   with `walls_LEVEL_`: the catalog measures readings between those and
   `foundation_`. A deck's begins with `deck_` and the ground's with `terrain_`,
