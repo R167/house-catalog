@@ -9,6 +9,7 @@ import pytest
 from PIL import Image
 
 import fusion
+import made
 import walls
 from place import Place
 from roomcapture import Camera
@@ -87,6 +88,7 @@ def test_levels_are_floor_and_ceiling_largest_first():
     floors, (ceiling,) = walls.levels(p, n, 1), walls.levels(p, n, -1)
     assert np.allclose([f[0] for f in floors], [0, .7]) and abs(floors[0][1] - 12) < .5
     assert abs(ceiling[0] - 2.5) < .001
+    assert walls.levels(*level(.7, 1, (0, .3), (0, .3), .01), 1) == []         # a box of a foot is no floor
 
 
 def test_the_ground_is_the_lowest_large_floor():
@@ -123,8 +125,8 @@ def test_a_face_that_leans_says_by_how_much():
 
 def test_a_second_layer_of_a_wall_is_none_of_its_own():
     wall = dict(way="+x", at=1., lo=0., hi=4., area=9.)
-    kept = walls.merge([dict(wall, at=1.05, lo=1., hi=2., area=1.), dict(wall), dict(wall, at=1.5, area=2.)])
-    assert [f["at"] for f in kept] == [1., 1.5]
+    kept = walls.merge([dict(wall, at=1.05, lo=1., hi=2., area=1.), dict(wall), dict(wall, at=1.1, area=2.)])
+    assert [f["at"] for f in kept] == [1., 1.1]                              # 10 cm off is another wall
     assert kept[0]["second"] == round(.05 * FT * 12, 2) and "second" not in kept[1]
     f, = walls.faces(*both(patch(0, 1, 1, (0, 4), (0, 2.5)), patch(0, 1.05, 1, (1, 2), (0, 2))), 2.5)
     assert abs(f["second"] - 1.97) < .1
@@ -222,6 +224,19 @@ def test_a_room_that_fits_two_ways_is_not_certain(capsys):
     assert not certain and "NOT CERTAIN: compare walls.png" in capsys.readouterr().out
 
 
+def test_walls_that_disagree_with_the_house_are_said(capsys):
+    """one of four stands .35 ft from where the house has it"""
+    found, edges = two_rooms(0)
+    edges = [side("x", e.value + .35, e.side, e.lo, e.hi, "E") if e.spec == "E" else e for e in edges]
+    _, move, certain = walls.place(found, edges, "main", None, (0, 0), None, 2.5)
+    assert not certain and "UNSURE ALONG x: the walls it rests on disagree by up to 4 in" in capsys.readouterr().out and np.allclose(move, [10, -20], atol=.001)
+
+
+def test_how_much_a_face_says():
+    """10 m2 up to the ceiling; one that ends 40 cm under it; one that leans by 2 degrees"""
+    assert [walls.trust(dict(area=10., top=top, lean=lean), 2.5) for top, lean in ((2.5, 0.), (2.1, 0.), (2.5, -2.), (2.1, 2.))] == pytest.approx([10, 4, 4, 1.6])
+
+
 def test_a_level_that_no_wall_fits_is_refused():
     found, _ = two_rooms(0)
     with pytest.raises(SystemExit, match="no wall of the capture fits"):
@@ -304,6 +319,25 @@ def test_report_counts_from_the_left_and_speaks_feet():
     assert door["face"] == "y1" and np.allclose([door["width"], door["head"]], [.8 * FT, 2 * FT], atol=.001) and door["jambs_seen"] == [False, False]
 
 
+def test_the_ceiling_at_a_wall_is_the_lowest_there():
+    """a soffit at 2.1 m under one at 2.5"""
+    (row,), _ = walls.report([face()], np.zeros((0, 3)), np.zeros((0, 3)), [(z, 12., level(z, -1, (0, 4), (0, 3))[0]) for z in (2.5, 2.1)])
+    assert row["ceiling"] == round(2.1 * FT, 3)
+
+
+def test_an_opening_goes_from_jamb_to_jamb():
+    """The holes in the wall's face go from .5 to 1.3 m, and the sides of the doorway stand at .52 and 1.25: 1.706 and 4.101 ft"""
+    p, n = both(patch(0, .52, 1, (-.12, 0), (0, 2), .02), patch(0, 1.25, -1, (-.12, 0), (0, 2), .02))
+    _, (door,) = walls.report([hole(face(), .5, 1.3, 0, 2)], p, n, [])
+    assert door["along"] == pytest.approx([1.706, 4.101], abs=.003) and door["width"] == pytest.approx(2.395, abs=.003) and door["jambs_seen"] == [True, True]
+
+
+def test_a_face_in_feet():
+    """from 1 to 4 m, .1 to 2.4 m high, 6 m2, and 5 mm rough"""
+    (row,), _ = walls.report([face(at=2., lo=1., hi=4., bottom=.1, top=2.4, area=6., rough=.005, lean=.8, second=-1.5)], np.zeros((0, 3)), np.zeros((0, 3)), [])
+    assert row == dict(name="y1", looks="+y", at=6.562, along=[3.281, 13.123], z=[.328, 7.874], ceiling=None, square_feet=64.6, lean_deg=.8, rough_in=.2, second_layer_in=-1.5)
+
+
 @pytest.mark.parametrize("name, looks", [("x1", "+x"), ("x1", "-x"), ("y1", "+y"), ("y1", "-y")])
 def test_a_slanted_wall_is_a_line_from_its_left_end(name, looks):
     """The window lies at 2 to 3 ft along the wall in its own frame, which is turned by 24 degrees"""
@@ -322,6 +356,11 @@ def test_a_slanted_wall_is_a_line_from_its_left_end(name, looks):
     assert np.allclose(ends, [on(5, 2), on(5, 3)], atol=.002) and o["jambs_seen"] == [True, False]
 
 
+def test_what_stands_before_a_slanted_wall_names_it_by_its_new_name():
+    rows = [dict(name=n, looks="+y", at=at, along=[1., 9.], z=[0, 8], ceiling=None, square_feet=60., lean_deg=0, rough_in=.1, **more) for n, at, more in (("y1", 5., {}), ("y2", 6., dict(before="y1")))]
+    assert [(r["name"], r.get("before")) for r in walls.slants(walls.Frame(.4, 0), walls.Frame(0, 0), rows, [], 4)] == [("s5", None), ("s6", "s5")]
+
+
 def row(name, looks, at, square_feet=70., along=(0., 9.)):
     return dict(name=name, looks=looks, at=at, along=list(along), square_feet=square_feet)
 
@@ -332,6 +371,10 @@ HOUSE = [row("x1", "+x", 0.), row("x2", "-x", 13.), row("x3", "+x", 13.4), row("
 def test_pairs_are_rooms_and_the_two_sides_of_a_wall():
     got = [(a["name"], b["name"], what) for a, b, what, _ in walls.pairs(HOUSE, {})]
     assert got == [("x1", "x2", "across"), ("x2", "x3", "thickness of the wall"), ("x3", "x4", "across"), ("y1", "y2", "across")]
+
+
+def test_two_feet_are_no_wall():
+    assert walls.pairs([row("x1", "-x", 13.), row("x2", "+x", 15.)], {}) == []
 
 
 def test_what_stands_before_a_wall_is_in_no_pair():
@@ -392,15 +435,134 @@ outline = [["W", "S"], ["E", "S"], ["E", "N"], ["W", "N"]]
     assert abs(at["E"] - at["W"] - 13) < .1
 
 
+def test_the_picture_has_y_up_the_page(tmp_path):
+    """A file, as the picture is only written. Points from 0, 0 to 10, 10 ft have a margin of 2 ft; at 10 pixels a foot it is 140 high, and a wall at y = 2 lies 40 over its lower edge"""
+    walls.picture([row("y1", "+y", 2., along=(1., 9.))], [], [], np.array([[0, 0, 1.5], [10 / FT, 10 / FT, 1.5]]), tmp_path / "walls.png", scale=10)
+    im = np.asarray(Image.open(tmp_path / "walls.png")).astype(int)
+    y, x = np.nonzero(abs(im - [30, 80, 200]).sum(2) < 30)
+    assert im.shape[:2] == (140, 140) and np.median(y) == pytest.approx(100, abs=1) and (x.min(), x.max()) == pytest.approx((30, 110), abs=2)
+
+
 def test_a_picture_of_a_large_place_stays_small(tmp_path):
     """A file, as the picture is only written"""
     walls.picture([], [], [], np.array([[0, 0, 1.5], [190, 190, 1.5]]), tmp_path / "large.png", scale=1000)
     assert 1e7 < np.prod(Image.open(tmp_path / "large.png").size) < 45e6
 
 
-def test_in_a_place_that_is_known_the_frame_is_that_of_the_house():
-    """The turn and the floor are kept, and the walls stand at the feet of the house"""
-    place, frame = Place(-.4, [10., 20, 0]), walls.Frame(.4, 0)
-    frame.low = np.array([*-place.move[:2] / FT, 0])
-    p = np.array([[1., 2, 3], [-2, 0, 1]])
-    assert np.allclose(frame.points(p) * FT, place.points(p))
+# ---- a whole walk, as walls gets it from the depth: a room in round feet, turned and moved in the house. What is expected is what the room was made of.
+
+def flat_piece(corner, along, up, normal, step=.115):
+    """points of a flat piece from a corner on, in feet, and the way they look"""
+    a, b = (np.linalg.norm(v) for v in (along, up))
+    u, v = (w.ravel()[:, None] for w in np.meshgrid(np.arange(step / 2, a, step) / a, np.arange(step / 2, b, step) / b))
+    p = np.array(corner, float) + u * np.array(along, float) + v * np.array(up, float)
+    return p, np.tile(np.array(normal, float), (len(p), 1))
+
+
+def cut_room():
+    """x 10 to 22, y 30 to 46, floor at 1 and ceiling at 9. Its corner at 22, 46 is cut off by a wall of 10 ft from 16, 46 to 22, 38"""
+    return both(flat_piece([10, 30, 1], [0, 16, 0], [0, 0, 8], [1, 0, 0]), flat_piece([22, 30, 1], [0, 8, 0], [0, 0, 8], [-1, 0, 0]), flat_piece([10, 30, 1], [12, 0, 0], [0, 0, 8], [0, 1, 0]),
+                flat_piece([10, 46, 1], [6, 0, 0], [0, 0, 8], [0, -1, 0]), flat_piece([16, 46, 1], [6, -8, 0], [0, 0, 8], [-.8, -.6, 0]),
+                flat_piece([10, 30, 1], [12, 0, 0], [0, 16, 0], [0, 0, 1]), flat_piece([10, 30, 9], [12, 0, 0], [0, 16, 0], [0, 0, -1]))
+
+
+def walked(left):
+    """That room as the phone has it, which began at 20, 35, 5 and was turned to the left by so many degrees; and a capture without photos"""
+    p, n = cut_room()
+    return Some(info=dict(id="made-up"), stills={}, names=set(), problems=[], usable=lambda world: [], main_world=lambda: "w", world=lambda id: id or "w"), made.at(p, left), (made.at(n + [20, 35, 5], left)) / .3048
+
+
+def asked(**more):
+    return Some(**{**dict(house=None, level=None, room=None, place=None, turn=None, world=None, scale=1.), **more})
+
+
+SIDES = [side("x", 10., 1, 30, 46, "W"), side("x", 22., -1, 30, 38, "E"), side("y", 30., 1, 10, 22, "S"), side("y", 46., -1, 10, 16, "N")]
+
+
+@pytest.fixture
+def house(monkeypatch):
+    """a described house whose level has that room, and its floor at 1"""
+    monkeypatch.setattr(walls, "sides", lambda folder, level, room: (level, SIDES, None))
+    monkeypatch.setattr(walls, "sides_floor", lambda folder, level: 1. if level == "main" else 0.)
+
+
+def in_the_house(doc):
+    """that these are the walls of the room, in the feet of the house and over its floor"""
+    got = {f["looks"]: f for f in doc["faces"]}
+    assert len(doc["faces"]) == 4 and [got[w]["at"] for w in ("+x", "-x", "+y", "-y")] == pytest.approx([10, 22, 30, 46], abs=.02)
+    assert np.allclose([got[w]["along"] for w in ("+x", "-x", "+y", "-y")], [[30, 46], [30, 38], [10, 22], [10, 16]], atol=.15) and np.allclose([f["z"] for f in doc["faces"]], [.4, 8], atol=.1)      # the lowest 4 in are left out
+    slanted, = doc["slanted"]
+    assert np.allclose(slanted["line"], [[16, 46], [22, 38]], atol=.1) and slanted["length"] == pytest.approx(10, abs=.15) and slanted["looks_deg"] == pytest.approx(216.9, abs=.2) and np.allclose(slanted["z"], [.4, 8], atol=.1)
+    ceiling, floor = doc["ceilings"][0], doc["floors"][0]
+    assert (ceiling["z"], floor["z"]) == pytest.approx((8, 0), abs=.02) and np.allclose([ceiling["x"], ceiling["y"]], [[10, 22], [30, 46]], atol=.3) and ceiling["square_feet"] == pytest.approx(192, rel=.05)
+
+
+TURNS = pytest.mark.parametrize("left, compass", [(0, 0), (90, 270), (114, 246), (200, 160)])
+
+
+@TURNS
+def test_a_walk_whose_place_is_known(left, compass):
+    s, p, n = walked(left)
+    doc, q, names, known, _ = walls.survey(s, "w", p, n, Place(np.radians(left), [20, 35, 5]), asked())
+    in_the_house(doc)
+    assert np.allclose([q[:, :2].min(0) * FT, q[:, :2].max(0) * FT], [[10, 30], [22, 46]], atol=.07) and not names
+
+
+@TURNS
+def test_a_walk_whose_place_is_looked_for_in_the_house(house, left, compass):
+    """what comes out is the record of the catalog"""
+    s, p, n = walked(left)
+    doc, _, names, known, certain = walls.survey(s, "w", p, n, None, asked(house="made-up", level="main"))
+    in_the_house(doc)
+    got = known.fields()
+    assert [got[k] for k in ("frame_x", "frame_y", "frame_z")] == pytest.approx([20, 35, 5], abs=.02) and abs((got["frame_rotation"] - compass + 180) % 360 - 180) < .1 and certain
+    assert names == {"x1": "W", "x2": "E", "y1": "S", "y2": "N"} and all(abs(f["off_in"]) < .2 for f in doc["faces"]) and known.world == "w"
+
+
+def test_how_far_a_wall_is_off_that_of_the_house(house, monkeypatch):
+    """the description has the one at 22 at 22.1, and nothing within half a foot of the one at 46"""
+    monkeypatch.setattr(walls, "sides", lambda *_: ("main", [SIDES[0], side("x", 22.1, -1, 30, 46, "E"), SIDES[2], side("y", 47., -1, 10, 22, "N")], None))
+    s, p, n = walked(90)
+    doc, _, names, _, _ = walls.survey(s, "w", p, n, Place(np.pi / 2, [20, 35, 5]), asked(house="made-up", level="main"))
+    assert names == {"x1": "W", "x2": "E", "y1": "S"} and {f["name"]: f["off_in"] for f in doc["faces"] if "face" in f} == pytest.approx(dict(x1=0, x2=-1.2, y1=0), abs=.2)
+
+
+def test_the_room_that_was_named_has_the_cameras_in_it(house, monkeypatch):
+    """where they stood goes to `place` in feet of the walk's own frame, which is turned by a quarter: 0, 0 is where the phone began"""
+    given = []
+    monkeypatch.setattr(walls, "place", lambda found, edges, level, plan, eye, turn, high: given.append((eye, turn, high)) or (0, [0, 0], True))
+    s, p, n = walked(90)
+    s.stills = {i: Some(world=w, cam=Some(origin=made.at(at))) for i, (w, at) in enumerate([("w", [17, 35, 5]), ("w", [17, 37, 5]), ("w", [17, 39, 5]), ("other", [90, 90, 5])])}
+    walls.survey(s, "w", p, n, None, asked(house="made-up", room="a", turn=180))
+    (eye, turn, high), = given
+    assert np.allclose(eye[:2], (2, 3), atol=.02) and turn == 180 and high * FT == pytest.approx(8, abs=.02)
+
+
+def test_a_walk_with_no_place_begins_at_its_lower_ends():
+    s, p, n = walked(0)
+    doc, _, names, known, _ = walls.survey(s, "w", p, n, None, asked())
+    got = {f["looks"]: f["at"] for f in doc["faces"]}
+    assert known is None and not names and [got[w] for w in ("+x", "-x", "+y", "-y")] == pytest.approx([0, 12, 0, 16], abs=.1) and np.allclose(doc["slanted"][0]["line"], [[6, 16], [12, 8]], atol=.15)
+
+
+def test_the_frame_that_walls_and_depth_share(monkeypatch):
+    """It begins at the room's lower ends and on its floor: the room is 12 x 16 ft, and 8 high"""
+    s, p, n = walked(0)
+    monkeypatch.setattr(fusion, "kept", lambda s, world, say: dict(p=p, n=n))
+    frame, cloud, floors = walls.own(s, "w")
+    q = frame.points(cloud["p"]) * FT
+    assert np.allclose([q.min(0), q.max(0)], [[0, 0, 0], [12, 16, 8]], atol=.15) and [round(z, 2) for z, _ in floors] == [0]
+
+
+def test_what_walls_writes(house, monkeypatch, tmp_path, capsys):
+    """The files of the command, as that is what run is about: the distances are times --scale, and the cloud lies in the house"""
+    s, p, n = walked(90)
+    monkeypatch.setattr(fusion, "kept", lambda s, world: dict(p=p, n=n, c=np.zeros((len(p), 3), "u1")))
+    (tmp_path / "house.toml").write_text("")                                # it is only looked for: `sides` is a stand-in
+    walls.run(s, asked(out=tmp_path / "out", house=tmp_path, level="main", scale=1.5))
+    rows = tomllib.loads((tmp_path / "out" / "distances.toml").read_text())["distance"]
+    assert {(r["from"], r["to"]): r["feet"] for r in rows} == {("W", "E"): pytest.approx(18, abs=.03), ("S", "N"): pytest.approx(24, abs=.03)}
+    with np.load(tmp_path / "out" / "walk.npz") as z:
+        assert np.allclose([z["P"].min(0), z["P"].max(0)], [[10, 30, 1], [22, 46, 9]], atol=.07)
+    said = capsys.readouterr().out
+    assert '"frame_rotation": 270.0' in said and "NOT CERTAIN" not in said and "x1   W+0.0 in" in said and "ceiling at 8.00, 19" in said and "s1   askew: from 16.0" in said
