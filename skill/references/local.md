@@ -93,7 +93,8 @@ over the old one. If a `requirements` file changed, run its `pip` line again.
 
 ### How long it takes
 
-Measured on an Apple M1 Max that was busy with other work:
+Measured on an Apple M1 Max that was busy with other work (in a Linux container with 4 processors, `start` takes about
+40 s for each minute of the walk too):
 
 | Command | For each minute of the walk | A walk of 4 min 20 s |
 |---|---|---|

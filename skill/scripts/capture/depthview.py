@@ -148,7 +148,7 @@ def maps_of(s, world):
 class Cloud:
     """Everything the depth shows of one world. Axes of the capture: metres, y up. After `turn`: of the plan, z up."""
 
-    def read(self, s, world, folder):
+    def read(self, s, world, folder, say):
         """The points of all maps, one per cell, those of the unsure depth only where it came back"""
         self.s, self.world = s, world
         cells = {kind: fusion.Cells(CELL) for kind in (SURE, UNSURE)}
@@ -171,6 +171,8 @@ class Cloud:
             best = np.zeros(len(u))
             np.maximum.at(best, back, np.where(c[c < 2] == 1, 1, .5))
             seen.add(u, best, len(self.maps))
+            if len(self.maps) % 200 == 199:
+                say(f".. depth maps read: {len(self.maps) + 1}")
             self.maps.append(fusion.Map(t, cam, z, conf, None))
             self.eyes.append(cam.T[:3, 3]); self.t.append(t); self.rows.append(row)
         self.eyes, self.t = np.array(self.eyes).reshape(-1, 3), np.array(self.t)
@@ -193,8 +195,9 @@ class Cloud:
 
     def __init__(self, s, world, say=print):
         with tempfile.TemporaryDirectory(prefix="depth-") as folder:
-            P, N, kinds = self.read(s, world, folder)
+            P, N, kinds = self.read(s, world, folder, say)
         self.p, self.n, self.kind = np.concatenate(P), np.concatenate(N), np.concatenate(kinds)
+        say(f".. {len(self.p)} points; leaving out what was seen through or moved")
         if len(self.p):
             k, back = np.unique(fusion.keys(self.p, JUDGE, self.n), return_inverse=True)
             mean = np.stack([np.bincount(back, self.p[:, i]) for i in range(3)], 1) / np.bincount(back)[:, None]
@@ -1205,7 +1208,9 @@ def run(s, out, world=None, say=print):
     if world not in [w["id"] for w in s.info.get("worlds") or []]:
         raise SystemExit(f"the capture has no world {world!r}")
     os.makedirs(out, exist_ok=True)
-    c = place_of(Cloud(s, world, say))
+    cloud = Cloud(s, world, say)
+    say(".. finding the floors and the things")
+    c = place_of(cloud)
     if not c.groups:
         raise SystemExit("no place that somebody stood in can be made out of this depth")
     n, maps, sections, files = 0, [], [], []
@@ -1214,6 +1219,7 @@ def run(s, out, world=None, say=print):
         im.save(os.path.join(out, name))
         files.append(name)
     number = 0
+    say(".. drawing the pictures")
     for i, g in enumerate(c.groups, 1):
         g.number = i
         cover(g)
