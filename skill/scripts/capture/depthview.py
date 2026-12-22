@@ -46,24 +46,20 @@ class Seen:
     """Which places each map with unsure depth showed, written out as it comes: held all at once they are a gigabyte for some minutes of walk."""
     ROW = np.dtype([("k", "<i8"), ("n", "<f4"), ("i", "<i4")])
 
-    def __init__(self, folder):
-        self.folder = folder
+    def __init__(self):
+        self.rows = fusion.Aside(self.ROW)
 
     def add(self, k, n, i):
         rows = np.empty(len(k), self.ROW)
         rows["k"], rows["n"], rows["i"] = k, n, i
         for b in range(BUCKETS):
-            with open(os.path.join(self.folder, f"seen-{b}"), "ab") as f:
-                f.write(rows[k % BUCKETS == b].tobytes())
+            self.rows.put(b, rows[k % BUCKETS == b])
 
     def sums(self):
         """For each place: its key, how often it was seen, and the first, middle and last map that saw it. In the order of the keys."""
         out = []
         for b in range(BUCKETS):
-            path = os.path.join(self.folder, f"seen-{b}")
-            if not os.path.exists(path):
-                continue
-            rows = np.fromfile(path, self.ROW)
+            rows = self.rows.get(b)
             rows = rows[np.argsort(rows["k"], kind="stable")]                     # of one place, by time
             if not len(rows):
                 continue
@@ -148,14 +144,12 @@ def maps_of(s, world):
 class Cloud:
     """Everything the depth shows of one world. Axes of the capture: metres, y up. After `turn`: of the plan, z up."""
 
-    def read(self, s, world, folder, say):
+    def read(self, s, world, say):
         """The points of all maps, one per cell, those of the unsure depth only where it came back"""
         self.s, self.world = s, world
         cells = {kind: fusion.Cells(CELL) for kind in (SURE, UNSURE)}
-        written = {kind: fusion.Stretches(os.path.join(folder, str(kind)), CELL, margin=0) for kind in cells}
-        for x in written.values():
-            os.mkdir(x.folder)
-        seen, self.maps, self.eyes, self.t, self.rows, share = Seen(folder), [], [], [], [], np.zeros(3)
+        written = {kind: fusion.Stretches(None, CELL, margin=0) for kind in cells}
+        seen, self.maps, self.eyes, self.t, self.rows, share = Seen(), [], [], [], [], np.zeros(3)
         read, self.stream = maps_of(s, world)
         for t, cam, z, conf, row in read:
             p, n, c, w = look(z, conf, cam.K)
@@ -194,8 +188,7 @@ class Cloud:
         return P, N, kinds
 
     def __init__(self, s, world, say=print):
-        with tempfile.TemporaryDirectory(prefix="depth-") as folder:
-            P, N, kinds = self.read(s, world, folder, say)
+        P, N, kinds = self.read(s, world, say)
         self.p, self.n, self.kind = np.concatenate(P), np.concatenate(N), np.concatenate(kinds)
         say(f".. {len(self.p)} points; leaving out what was seen through or moved")
         if len(self.p):

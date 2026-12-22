@@ -572,16 +572,34 @@ def fuse(s, world=None, voxel=VOXEL, stills=False, rate=None, say=print, where=N
     return {"cameras": maps, **{k: c[k] for k in ("p", "n", "maps", *["c"] * colours)}}
 
 
+class Aside:
+    """Rows on the disk, each lot under a key, and read back by key. The file has no name: the system takes it away however the program ends."""
+    def __init__(self, row, where=None):
+        self.row, self.lots, self.file = row, {}, tempfile.TemporaryFile(dir=where)
+
+    def put(self, key, rows):
+        self.lots.setdefault(key, []).append((self.file.seek(0, os.SEEK_END), len(rows)))
+        self.file.write(rows.tobytes())
+
+    def get(self, key):
+        """All rows of a key, in the order in which they came"""
+        lots, i = self.lots.get(key, []), 0
+        out = np.empty(sum(n for _, n in lots), self.row)
+        for at, n in lots:
+            self.file.seek(at)
+            if self.file.readinto(out[i:i + n].view("u1")) != n * out.itemsize:
+                raise OSError(0, "what was set aside on the disk is cut off")
+            i += n
+        return out
+
+
 class Stretches:
     """The cells of one stretch of the walk after another, written out by the square of the place that they are in, and read back square by square."""
     ROW = np.dtype([("k", "<i8"), ("v", "<f8", Cells.W), ("n", "<i4")])                # whole precision: with less, thresholds fall otherwise
     MARGIN = 0.2                                                                 # metres round a square that its work needs to see
 
-    def __init__(self, folder, voxel, margin=MARGIN):
-        self.folder, self.voxel, self.across, self.squares, self.written, self.margin = folder, voxel, round(TILE / voxel), set(), 0, margin
-
-    def path(self, x, z):
-        return os.path.join(self.folder, f"{x}_{z}")
+    def __init__(self, where, voxel, margin=MARGIN):
+        self.rows, self.voxel, self.across, self.squares, self.written, self.margin = Aside(self.ROW, where), voxel, round(TILE / voxel), set(), 0, margin
 
     def cells(self, k):
         """The numbers along x and z of the cells with these keys, which hold a direction too"""
@@ -604,8 +622,7 @@ class Stretches:
             rows = np.empty(len(mine), self.ROW)
             rows["k"], rows["v"], rows["n"] = k[mine], v[mine], n[mine]
             x0, z0 = int(a[mine[0]]), int(b[mine[0]])
-            with open(self.path(x0, z0), "ab") as f:
-                f.write(rows.tobytes())
+            self.rows.put((x0, z0), rows)
             # A point near a side may be drawn over it, into a square that nothing was seen in yet.
             def near(c, q):
                 at = c - q * self.across                                        # the cell within the square
@@ -618,13 +635,12 @@ class Stretches:
         reach, parts = self.margin / self.voxel, []
         around_ = lambda q: (q - 1, q, q + 1) if reach else (q,)
         for i, j in ((i, j) for i in around_(x) for j in around_(z)):
-            if os.path.exists(self.path(i, j)):
-                rows = np.fromfile(self.path(i, j), self.ROW)
-                if (i, j) != (x, z):
-                    a, b = self.cells(rows["k"])
-                    rows = rows[(a >= x * self.across - reach) & (a < (x + 1) * self.across + reach) & (b >= z * self.across - reach) & (b < (z + 1) * self.across + reach)]
-                parts.append(rows)
-        rows = np.concatenate(parts) if parts else np.empty(0, self.ROW)
+            rows = self.rows.get((i, j))
+            if (i, j) != (x, z):
+                a, b = self.cells(rows["k"])
+                rows = rows[(a >= x * self.across - reach) & (a < (x + 1) * self.across + reach) & (b >= z * self.across - reach) & (b < (z + 1) * self.across + reach)]
+            parts.append(rows)
+        rows = np.concatenate(parts) if len(parts) > 1 else parts[0]
         return (Cells.sums(rows["k"], rows["v"].astype(float), rows["n"]) if len(rows) else (None, None, None))
 
 
@@ -644,38 +660,37 @@ def compiled(maps, voxel, streamed):
 
 def put_together(maps, voxel, streamed, where=None, say=lambda *_: None):
     """What the compiled module does, by numpy on one processor: maps in the order of time, to p, n, c and maps (how many saw each point), and how
-    many points were left out. The cells are written out, to a folder in `where`, and then worked on square by square, so that the memory does
+    many points were left out. The cells are written out, to a file in the folder `where`, and then worked on square by square, so that the memory does
     not grow with the walk."""
-    with tempfile.TemporaryDirectory(prefix="stretches-", dir=where) as folder:
-        written, cell, best = Stretches(folder, voxel), Cells(voxel), {}
-        every = max(0.5, (maps[-1].t - maps[0].t) / 600)                # the sharpest picture of each half second, for the colours
-        for i, m in enumerate(maps, 1):
-            p, n, w = m.points()
-            R = m.T[:3, :3]
-            q = p @ R.T + m.T[:3, 3]
-            shown = m.picture()
-            cell.add(q, n @ R.T, w, *paint(m, q, shown))
-            if cell.used > 1.5 * HELD:
-                cell.fold()
-                if cell.done > HELD:
-                    written.write(cell)
-            if shown is not None:
-                k, sharp = int(m.t / every) if streamed else m.t, sharpness(shown[0])
-                if k not in best or sharp > best[k][0]:
-                    best[k] = sharp, m, (shown[0].copy(), shown[1])
-            if i % 200 == 0:
-                say(f".. depth maps: {i} of {len(maps)}")
-        written.write(cell)
-        views = [best[k] for k in sorted(best)]
-        said, parts, squares = dict(cells=0, drawn=0, seen_through=0, alone=0, seen_once=0), [], sorted(written.squares)
-        for i, at in enumerate(squares, 1):
-            part = square(written, *at, maps, voxel, streamed, views, said)
-            if said["cells"] > SURFACE:
-                raise Broken("the capture has more surface than a house")
-            if part is not None:
-                parts.append(part)
-            if i % max(1, len(squares) // 5) == 0:
-                say(f".. squares of the place: {i} of {len(squares)}")
+    written, cell, best = Stretches(where, voxel), Cells(voxel), {}
+    every = max(0.5, (maps[-1].t - maps[0].t) / 600)                # the sharpest picture of each half second, for the colours
+    for i, m in enumerate(maps, 1):
+        p, n, w = m.points()
+        R = m.T[:3, :3]
+        q = p @ R.T + m.T[:3, 3]
+        shown = m.picture()
+        cell.add(q, n @ R.T, w, *paint(m, q, shown))
+        if cell.used > 1.5 * HELD:
+            cell.fold()
+            if cell.done > HELD:
+                written.write(cell)
+        if shown is not None:
+            k, sharp = int(m.t / every) if streamed else m.t, sharpness(shown[0])
+            if k not in best or sharp > best[k][0]:
+                best[k] = sharp, m, (shown[0].copy(), shown[1])
+        if i % 200 == 0:
+            say(f".. depth maps: {i} of {len(maps)}")
+    written.write(cell)
+    views = [best[k] for k in sorted(best)]
+    said, parts, squares = dict(cells=0, drawn=0, seen_through=0, alone=0, seen_once=0), [], sorted(written.squares)
+    for i, at in enumerate(squares, 1):
+        part = square(written, *at, maps, voxel, streamed, views, said)
+        if said["cells"] > SURFACE:
+            raise Broken("the capture has more surface than a house")
+        if part is not None:
+            parts.append(part)
+        if i % max(1, len(squares) // 5) == 0:
+            say(f".. squares of the place: {i} of {len(squares)}")
     if not parts:
         return {**said, "p": np.zeros((0, 3)), "n": np.zeros((0, 3)), "c": np.zeros((0, 3), "u1"), "maps": np.zeros(0, int)}
     order = np.argsort(np.concatenate([a[0] for a in parts]), kind="stable")          # by cell, whatever square it was in
@@ -822,6 +837,7 @@ def kept(s, world=None, stills=False, rate=None, say=print, colours=False):
                     os.replace(new, path)                                  # never half a file under its name
                 except OSError as e:
                     say(f"the cloud is not kept: {e.strerror}: {path}")
+                finally:                                                   # also where the program is told to end
                     if new:
                         pathlib.Path(new).unlink(missing_ok=True)
     return c

@@ -4,6 +4,8 @@ import contextlib
 import faulthandler
 import os
 import pathlib
+import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -79,6 +81,60 @@ class Limited(Case):
 
     def test_ends_when_it_is_told_to(self):
         self.assertEqual(self.run_("import time; time.sleep(60)", 30, types.SimpleNamespace(is_set=lambda: True)), (None, ""))
+
+    def test_is_told_to_end_before_it_is_killed(self):
+        """The first clears up when it is told to end. The second does not listen."""
+        self.addCleanup(setattr, rc, "GRACE", rc.GRACE)
+        with tempfile.TemporaryDirectory() as folder:
+            file = pathlib.Path(folder) / "half"
+            code = f"import os, signal, sys, time\nfile = {str(file)!r}\nopen(file, 'w').close()\nsignal.signal(signal.SIGTERM, lambda *_: %s)\nprint(flush=True); time.sleep(60)"
+            self.assertIsNone(self.run_(code % "(os.remove(file), sys.exit())", 60)[0])
+            self.assertFalse(file.exists())
+            rc.GRACE = .1
+            self.assertIsNone(self.run_(code % "None", 60)[0])
+            self.assertTrue(file.exists())
+
+
+class Ends(Case):
+    def test_a_signal_to_end_is_an_exception(self):
+        """so that everything on the way out clears up. One that is ignored, as under nohup, stays so."""
+        for s in (signal.SIGTERM, signal.SIGHUP):
+            self.addCleanup(signal.signal, s, signal.signal(s, signal.SIG_DFL))
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        rc.ends_well()
+        self.assertEqual(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
+        with self.assertRaises(SystemExit) as e:
+            signal.raise_signal(signal.SIGTERM)
+        self.assertEqual(e.exception.code, 143)
+
+    def test_a_part_ends_with_the_one_that_started_it(self):
+        """It takes a process, as it ends its whole group: a small one that would go on for a minute."""
+        code = f"import sys, time; sys.path.insert(0, {str(pathlib.Path(rc.__file__).parent)!r}); import roomcapture; roomcapture.ends_well(); print(flush=True); time.sleep(60)"
+        p = subprocess.Popen([sys.executable, "-B", "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True, env={**os.environ, rc.PART: "1"})
+        self.addCleanup(p.kill)
+        with p:
+            self.assertEqual(p.stdout.readline(), b"\n")
+            self.assertIsNone(p.poll())
+            p.stdin.close()                                                 # as the system does when the one that holds it ends, however it ends
+            self.assertEqual(p.wait(10), 143)
+
+
+class Aside(Case):
+    def test_gives_back_by_key_in_order(self):
+        """It is about a file on the disk."""
+        with tempfile.TemporaryDirectory() as folder:
+            rows = fusion.Aside(np.dtype([("a", "<i8"), ("b", "<f4", 2)]), folder)
+            self.addCleanup(rows.file.close)
+            lots = [np.array([(i, (i, .5)) for i in some], rows.row) for some in ([1, 2], [3], [], [4, 5])]
+            for key, lot in zip("xyyx", lots):
+                rows.put(key, lot)
+            self.assertEqual(rows.get("x").tobytes(), lots[0].tobytes() + lots[3].tobytes())
+            self.assertEqual(rows.get("y").tobytes(), lots[1].tobytes())
+            self.assertEqual(len(rows.get("z")), 0)
+            self.assertEqual(os.listdir(folder), [])                        # nothing that stays where the program is killed
+            rows.file.truncate(70)
+            with self.assertRaisesRegex(OSError, "cut off"):
+                rows.get("x")
 
 
 class Order(Case):

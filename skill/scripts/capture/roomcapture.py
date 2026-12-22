@@ -1323,10 +1323,35 @@ def write_frames(s, out, times, sheet):
         write_sheets(out, [(Image.open(m["file"]), f"{m['t']:.2f} s") for m in made])
 
 
+GRACE = 5                                                                # seconds that a command has to end by itself, once it is told to
+PART = "HOUSE_CAPTURE_PART"                                              # set for a command that `limited` runs
+
+
+def end(number, _):
+    sys.exit(128 + number)
+
+
+def ends_well():
+    """Where somebody ends this program, or closes its terminal, it raises SystemExit: what it started ends too, and no half files stay. A part of `start` ends the
+    same way when the one that started it is gone, however that went. A signal that is ignored, as under nohup, stays so."""
+    for s in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(s) == signal.SIG_DFL:
+            signal.signal(s, end)
+
+    def watch():
+        while os.read(0, 1):                                                # nothing is ever written there: it ends when nobody holds the other side
+            pass
+        os.killpg(0, signal.SIGTERM)                                        # its own group. The main thread clears up and ends
+        threading.Event().wait(GRACE)
+        os.killpg(0, signal.SIGKILL)
+    if os.environ.pop(PART, None):
+        threading.Thread(target=watch, daemon=True).start()
+
+
 def limited(call, limit, told, stop=None):
     """Runs a command, and gives `told` each line that it prints, at once. It ends with all that it started: when it is done, after `limit` seconds, or
-    when the event `stop` is set. Gives its code, or None where it was ended."""
-    p = subprocess.Popen(call, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    when the event `stop` is set. It is told to end first, and has GRACE seconds for that. Gives its code, or None where it was ended."""
+    p = subprocess.Popen(call, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True, env={**os.environ, PART: "1"})
     until, rest = time.monotonic() + limit, b""
     try:
         with selectors.DefaultSelector() as pipe:
@@ -1343,9 +1368,12 @@ def limited(call, limit, told, stop=None):
     except subprocess.TimeoutExpired:                                       # it said that it was done, and did not end
         pass
     finally:
-        with contextlib.suppress(ProcessLookupError, PermissionError):      # nobody is left; a Mac says the second
-            os.killpg(p.pid, signal.SIGKILL)
-        p.wait(10)
+        for how, patience in ((signal.SIGTERM, GRACE), (signal.SIGKILL, 10)):
+            with contextlib.suppress(ProcessLookupError, PermissionError):  # nobody is left; a Mac says the second
+                os.killpg(p.pid, how)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                p.wait(patience)
+        p.stdin.close()
         p.stdout.close()
         if rest:
             told(rest.decode(errors="replace") + "\n")
@@ -1398,7 +1426,6 @@ def start(s, out):
         elif code == -signal.SIGKILL:
             kept.append("the computer stopped it, most likely as there was no memory left\n")
         return part, code, "".join(kept)
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))                # so that what was started ends too
     for stage in stages:
         told(f"-- now: {' and '.join(part[0] for part in stage)}, {time.monotonic() - began:.0f} s after the start")
         with concurrent.futures.ThreadPoolExecutor(len(stage)) as pool:
@@ -1641,6 +1668,7 @@ def print_json(r):
 
 def shell(main):
     """Runs a script's main. What is wrong with its arguments or its files is one line, not a traceback."""
+    ends_well()
     try:
         main(sys.argv[1:])
         sys.stdout.flush()
