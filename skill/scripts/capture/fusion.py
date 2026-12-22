@@ -134,6 +134,10 @@ class Stream:
             self.s.problems.append(f"the depth at t={r['t']:.2f} is cut off or broken")
             return None
 
+    def map(self, r, picture=None):
+        d = self.depth(r)
+        return d and Map(r["t"], self.camera(r, d[0].shape[1], d[0].shape[0]), *d, picture, 1.0 if r.get("turn", 0) < 0.7 else 0.4)
+
     # ---- video
     def video_file(self, n):
         return f"video/{checked.whole(0, 999)(n, 'the number of a video'):03d}.mov"
@@ -290,7 +294,8 @@ def still_maps(s, world):
             yield Map(st.t, cam, z, conf, lambda st=st: picture(st), 1.0 if st.row["turn_rps"] < TURNING else 0.1)
 
 
-def stream_maps(s, world, most=4000, rate=None):
+def stream_rows(s, world, most=4000, rate=None):
+    """The recording, and its rows whose depth is good for a cloud, none of it read yet"""
     st = Stream(s)
     rows, j = [], 0
     for r in st.rows:
@@ -309,7 +314,11 @@ def stream_maps(s, world, most=4000, rate=None):
                 kept.append(r)
                 due = max(due + 1 / rate, r["t"] + 0.5 / rate)
         rows = kept
-    rows = rows[:: -(-len(rows) // most) or 1]
+    return st, rows[:: -(-len(rows) // most) or 1]
+
+
+def stream_maps(s, world, most=4000, rate=None):
+    st, rows = stream_rows(s, world, most, rate)
     number, at = {id(r): i for i, r in enumerate(rows)}, {"by": None, "last": 0, "pictures": None, "ahead": None}
 
     def picture(r):
@@ -325,9 +334,8 @@ def stream_maps(s, world, most=4000, rate=None):
         q, rgb = at["ahead"]
         return (rgb, st.camera(q, rgb.shape[1], rgb.shape[0])) if q is r else None
     for r in rows:
-        d = st.depth(r)
-        if d:
-            yield Map(r["t"], st.camera(r, d[0].shape[1], d[0].shape[0]), *d, lambda r=r: picture(r), 1.0 if r.get("turn", 0) < 0.7 else 0.4)
+        if m := st.map(r, lambda r=r: picture(r)):
+            yield m
 
 
 # ---- cells
