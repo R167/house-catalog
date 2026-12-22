@@ -188,7 +188,7 @@ $PY -I $R crop CAPTURE.zip crop.jpg 0012 500 700 800 1100 --grid                
   It needs no depth, so it is the way to place a thin or hanging thing: write two pictures of the video from different sides
   with `frames`, and give the same point in both. It says how far the two sight lines pass each other.
 - `the depth around it SPREADS` means an edge or a thin thing, where the depth can be that of what is behind. Use `--on` or `--join` there.
-- **Give `over` and `point --model` every layer of the house**, not the building alone:
+- **Give `over` and `point --model` every layer of the house** (`over` takes the files with or without `--model`), not the building alone:
   `over CAPTURE.zip over.jpg house.glb built_ins.glb furnishings.glb 0012 --place walk.npz`. Without the layer that holds them, railings
   and furniture look missing. The layers are models of their own: `catalog_search` with `types` `["house_model"]` and `full` lists
   them with `attrs.layer`; `house_download` the newest of each, into one folder with `house.glb`. `missed.py find --drawn` takes
@@ -250,13 +250,19 @@ $PY -I $M align placed.npz SECOND.zip cloud2.ply walk2.npz --floor 0 --at X0 X1 
 ```
 
 `--drift` moves each few seconds of the walk onto the model by themselves and keeps the moves in `walk.npz`.
-`point`, `box`, `quad`, `sees` and `walls` then use them, with `--place walk.npz`. Two things to know:
+`point`, `box`, `quad`, `sees` and `walls` then use them, with `--place walk.npz`. Three things to know:
 
 - **Where the model is wrong, the walk is now wrong with it.** A wall that the model has a foot too far back
   pulls the walk back by a foot. Correct the model from photos first, or lay the walk on another one
   that did not slide, and look at each large move in a photo.
-- A line says `not held: x` where nothing in view stops the walk from sliding along x, as beside one long wall.
-  The move is then only blended from the seconds around it. Do not take a place from such seconds.
+- A line says `not held: x`, or `not held: along 30 degrees` beside a wall that runs askew, where nothing in view
+  stops the walk from sliding that way, as beside one long wall: it holds the walk across itself, never along. The
+  move that way is a guess: from the seconds around it, or from small slopes of the wall, which can pull the walk
+  half a foot along, and more. Do not take a place from such seconds before a photo agrees.
+- Each move of over 0.3 ft has `LOOK AT photo 0017` beside it, held or not. Look at that photo with `over`, once with
+  `--place walk.npz` and once with the place as it was, and see which fits a corner, a door edge or a post.
+
+It can take two minutes: run it in the background.
 
 It prints the record for the catalog: the four numbers, and `frame_moves`, which is how far the phone had slid at some
 seconds of the walk. Record both together, and the 3D view puts each photo where it was taken. A record saved

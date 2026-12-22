@@ -104,11 +104,16 @@ Measured in a Linux container with 4 processors, with the optional package:
 | `fuse` with colors | | 30 s | 40 s |
 | `depth` of one place | | 30 s | 20 to 50 s |
 | `depth` of the whole walk | 55 s | 40 s | 2 min |
+| `missed.py align` without the package | | | 40 s |
+| `missed.py align --drift` without the package | | | 2 min |
+| `missed.py find` without the package | | | 1.5 min |
 
-The time depends on how much was seen, not only on the length. `sees` takes about 1 s for each minute of the walk, all others a
-second or few.
+The time depends on how much was seen, not only on the length. `sees` takes about 1 s for each minute of the walk, `faces` up to 20 s
+for a room, `over` 5 to 10 s for four photos, all others a second or few.
 
-Run `start` and `depth` in the background and go on. Several walks at once work, each in a process of its own.
+**These can take over a minute: `start`, `walls`, `fuse`, `depth`, and `align`, `align --drift` and `find` of `missed.py`.** Start each
+as a background command of its own, and go on. Many tools stop waiting for a foreground command after two minutes, also for several
+that one command starts side by side and waits for. Several walks at once work, each in a process of its own.
 For the longest of these walks `start` takes 2 GB of memory. It goes by what there is free, also under the limit of a
 container: with little memory or one processor it makes the photos and the walls one after the other. With less still it
 puts the place together in smaller parts, which takes longer, and the walls are the same: 1 GB was enough for the longest.

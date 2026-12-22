@@ -758,6 +758,15 @@ def typed(monkeypatch, capsys):
     return run
 
 
+def test_over_takes_the_model_as_point_does_too(typed, monkeypatch):
+    import over
+    given = []
+    monkeypatch.setattr(over, "over", lambda s, out, words, place: given.append((out, words)))
+    for words in (("a.glb", "b.glb", "0001"), ("--model", "a.glb", "--model", "b.glb", "0001")):
+        assert typed(made.capture(), "over", "o.jpg", *words) == ""
+    assert given == [("o.jpg", ["a.glb", "b.glb", "0001"])] * 2
+
+
 @pytest.mark.parametrize("words, names", [
     (("point", "0001"), "X Y"), (("point", "0001", 3, "x"), "X Y"), (("point", "0001", 3, 4, 5), "without its Y"), (("box", "0099", 1, 2, 3, 4), "it has 0001, 0002"), (("point", "0001", 5000, 3), "400 x 300"),
     (("depth", "x", "w-q"), "it has w-a"), (("frames", "x", "5-x"), "FROM-TO/STEP"), (("look",), "'start'"), (("fuse", "x.ply", "rate=no"), "rate=5"), (("fuse", "x.ply", "rate=0"), "rate=5"),

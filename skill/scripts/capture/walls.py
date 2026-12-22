@@ -556,6 +556,11 @@ def laid(turn, floor, quarters, move, height, world):
     return frame, places.Place(quarters * np.pi / 2 - turn, [*move, height - floor * FT], world=world)
 
 
+def besides(r):
+    """What else there is to say of a wall, straight or askew"""
+    return (f"  second layer {r['second_layer_in']:+.1f} in" if "second_layer_in" in r else "") + (f"  STANDS CLOSE BEFORE {r['before']} AND ENDS LOWER: an open door or a cupboard, not the wall" if "before" in r else "")
+
+
 def run(s, a):
     if bool(a.house) != bool(a.level or a.room):
         sys.exit("--house needs --level or --room, and they need --house")
@@ -574,10 +579,10 @@ def run(s, a):
     (a.out / "distances.toml").write_text(rows_of(rows, names, a.scale, s.info["id"]))
     picture(rows, slanted, holes, q, a.out / "walls.png")
     for r in rows:
-        print(f"{r['name']:4} {r.get('face', '') + format(r['off_in'], '+.1f') + ' in' if 'face' in r else '':18} looks {r['looks']}  at {r['at']:7.2f}  from {r['along'][0]:6.2f} to {r['along'][1]:6.2f}  up to {r['z'][1]:5.2f}  {r['square_feet']:6.1f} sq ft  flat to {r['rough_in']:.2f} in" + f"  leans {r['lean_deg']:+.1f} deg" * (abs(r["lean_deg"]) > .5) + (f"  second layer {r['second_layer_in']:+.1f} in" if "second_layer_in" in r else "") + (f"  STANDS CLOSE BEFORE {r['before']} AND ENDS LOWER: an open door or a cupboard, not the wall" if "before" in r else "") + "  NOT ONE FLAT SURFACE: a tank, a pipe, or things side by side. The line only touches them" * ("not_flat" in r))
+        print(f"{r['name']:4} {r.get('face', '') + format(r['off_in'], '+.1f') + ' in' if 'face' in r else '':18} looks {r['looks']}  at {r['at']:7.2f}  from {r['along'][0]:6.2f} to {r['along'][1]:6.2f}  up to {r['z'][1]:5.2f}  {r['square_feet']:6.1f} sq ft  flat to {r['rough_in']:.2f} in" + f"  leans {r['lean_deg']:+.1f} deg" * (abs(r["lean_deg"]) > .5) + besides(r) + "  NOT ONE FLAT SURFACE: a tank, a pipe, or things side by side. The line only touches them" * ("not_flat" in r))
     for r in slanted:
         (x0, y0), (x1, y1) = r["line"]
-        print(f"{r['name']:4} askew: from {x0:.2f},{y0:.2f} to {x1:.2f},{y1:.2f}  looks {r['looks_deg']:.0f} degrees from +x, {r['length']:.2f} long  z {r['z'][0]:.2f} to {r['z'][1]:.2f}  {r['square_feet']:6.1f} sq ft  flat to {r['rough_in']:.2f} in" + (f"  STANDS CLOSE BEFORE {r['before']} AND ENDS LOWER: an open door or a cupboard, not the wall" if "before" in r else ""))
+        print(f"{r['name']:4} askew: from {x0:.2f},{y0:.2f} to {x1:.2f},{y1:.2f}  looks {r['looks_deg']:.0f} degrees from +x, {r['length']:.2f} long  z {r['z'][0]:.2f} to {r['z'][1]:.2f}  {r['square_feet']:6.1f} sq ft  flat to {r['rough_in']:.2f} in" + besides(r))
     for o in holes:
         print(f"{o['kind']} in {o['face']}: from {o['along'][0]:.2f} to {o['along'][1]:.2f}, {o['width']:.2f} wide, sill {o['sill']:.2f}, head {'not seen' if o['head'] is None else format(o['head'], '.2f')}" + "  (a jamb was not seen: up to 2 in too wide)" * (not all(o["jambs_seen"])) + "  (not wall on all sides: look)" * (not o["bounded"]))
     for name, many in (("floor", doc["floors"]), ("ceiling", doc["ceilings"])):
