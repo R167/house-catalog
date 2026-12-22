@@ -42,6 +42,20 @@ def test_the_catalog_says_the_same(file):
     assert (abs(back - MOVES[:, 1:]) < [.11, .11, .11, np.radians(.6)]).all()
 
 
+def test_what_the_catalog_gets_in_numbers():
+    """turned by .7 and .02 rad to the left, which is 40.107 and 1.1 degrees the other way on a compass"""
+    got = Place(.7, [10, -5, 2.0004], drift=MOVES[:2]).fields()
+    assert got == dict(frame_x=10, frame_y=-5, frame_z=2, frame_rotation=319.893, frame_moves=[dict(second=0, x=0, y=0, z=0, turn=0), dict(second=3, x=.5, y=-.2, z=.1, turn=-1.1)])
+    assert Place(0, [0, 0, 0]).fields()["frame_rotation"] == 0
+
+
+def test_a_quarter_turn_by_hand(file):
+    """the walk of made.py, whose ahead is -x of the house"""
+    p = places.load(file(made.RECORD))
+    assert np.allclose(p.points([[0, 0, 0], [.3048, .6096, -.9144]]), [[20, 35, 5], [17, 36, 7]]) and np.allclose(p.ways([[1, 0, 0], [0, 0, -1]]), [[0, 1, 0], [-1, 0, 0]])
+    assert np.allclose(made.at([17, 36, 7]), [.3048, .6096, -.9144])       # and so does the room of made.py
+
+
 def test_a_point_is_at_the_pixel_where_the_3d_view_has_it(file):
     down, side = np.radians(20), np.radians(35)
     T = np.eye(4)
@@ -69,13 +83,23 @@ def test_a_drift_in_few_rows_says_the_same():
     assert len(places.thinned(wild)) <= 50
 
 
+def test_a_turn_of_a_degree_counts_when_rows_are_left_out():
+    """second, x, y, z, and degrees: 5 are a tenth of a foot ten times over, and .4 is less than one"""
+    rows = lambda turn: np.array([[0., 0, 0, 0, 0], [5, 0, 0, 0, turn], [9, 0, 0, 0, 0]])
+    assert len(places.thinned(rows(5.))) == 3 and len(places.thinned(rows(.4))) == 2
+
+
 def test_a_place_that_moves_the_cameras(tmp_path):
     """a walk.npz, as align writes it, for the capture that it is of"""
-    files = {**made.still(t=3.), **made.frames((3., np.eye(4), None))}
+    mesh = b"ply\nelement vertex 3\nelement face 1\nend_header\n" + np.array([(([-9, -9, -2],), 0), (([9, -9, -2],), 0), (([0, 9, -2],), 0)], [("p", "<f4", (1, 3)), ("w", "u1")]).tobytes() + b"\x03" + np.array([0, 1, 2], "<i4").tobytes() + b"\x01"
+    files = {"mesh.ply": mesh, **made.still(t=3.), **made.frames((3., np.eye(4), None))}
     walk, s = tmp_path / "walk.npz", made.capture(files, planes_json=[made.level("a", 0, 0, 0, 3, 3), made.upright("b", (0, 0), (3, 0), [0, 0, 1])])
-    places.save(walk, Place(0, [10, 20, 0], world="w-a", drift=MOVES), s, np.zeros((1, 3)), np.array([[0, 1., 0]]), np.zeros((1, 3), "u1"))
-    assert np.allclose(np.load(walk)["P"], [[10, 20, 0]])
+    places.save(walk, Place(0, [10, 20, 0], world="w-a", drift=MOVES), s, np.array([[.3048, .6096, -.9144]]), np.array([[0, .6, -.8]]), np.array([[1, 2, 3]], "u1"))
+    with np.load(walk) as z:
+        assert np.allclose(z["P"], [[11, 23, 2]]) and np.allclose(z["N"], [[0, .8, .6]]) and z["C"].tolist() == [[1, 2, 3]] and z["src"].tolist() == [0]
+    assert s.mesh_hit("w-a", np.zeros(3), np.array([0, 0, -1.]))
     p = places.load(walk, s)
+    assert not s.mesh() and s.mesh_hit("w-a", np.zeros(3), np.array([0, 0, -1.])) is None      # what the phone made on the way cannot follow
     stream = fusion.Stream(s)
     for cam in (s.stills["0001"].cam, stream.camera(stream.rows[0])):
         assert np.allclose(p.points(cam.origin), [10.5, 19.8, .1])

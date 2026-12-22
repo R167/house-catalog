@@ -1,7 +1,9 @@
 """roomcapture.py: opening a capture, its photos, sizes in them, the phone's mesh, the floor under a thing, and what somebody types."""
 import argparse
+import importlib
 import json
 import stat
+import types
 import zipfile
 
 import numpy as np
@@ -47,6 +49,13 @@ def test_the_upright_picture_shows_a_thing_at_its_pixel(hold):
     assert vx < view.shape[1] / 2 and vy < view.shape[0] / 2 and view[int(vy), int(vx), 0] - view[int(vy), int(vx), 1] > 150
 
 
+@pytest.mark.parametrize("hold, stored", [(0, (251.5, 503.5)), (90, (503.5, 2771.5)), (180, (3779.5, 2519.5)), (270, (3527.5, 251.5))])
+def test_a_pixel_of_the_view_of_a_large_photo(hold, stored):
+    """The view is 1600 long and the photo 4032, 2.52 times that: the middle of pixel 99.5, 199.5 is at 252, 504 of it"""
+    t = made.capture(made.still(hold=hold, **made.LARGE)).stills["0001"]
+    assert np.allclose(t.to_stored(99.5, 199.5), stored) and np.allclose(t.to_view(*stored), (99.5, 199.5)) and t.scale == pytest.approx(1 / 2.52)
+
+
 def test_a_photo_turned_by_45_is_refused():
     with pytest.raises(Broken, match="turned by 45"):
         made.capture(made.still(hold=45))
@@ -61,6 +70,11 @@ def test_a_pixel_beside_the_photo_is_refused():
 def test_the_phones_own_projection_is_compared(px, off):
     assert rc.convention_error(made.capture(made.still(check=dict(world=[0, 0, -2], arkit_px=px)))) == pytest.approx(off)
     assert rc.convention_error(made.capture(made.still())) is None
+
+
+def test_the_worst_disagreement_counts_and_not_the_last():
+    s = made.capture(*(made.still(f"000{i}", check=dict(world=[0, 0, -2], arkit_px=[199.5 + off, 149.5])) for i, off in enumerate((1, 6, 2))))
+    assert rc.convention_error(s) == pytest.approx(6)
 
 
 def test_what_the_phone_corrected_later_moves_a_photo_and_its_depth():
@@ -254,6 +268,23 @@ def test_the_size_of_a_box_and_where_it_stands(hold):
     assert np.linalg.norm((r["center"] - np.add(low, high) / 2)[[0, 2]]) < .06
 
 
+@pytest.mark.parametrize("turn, wall", [(60, None), (60, 60), (25, 0)])
+def test_a_box_that_is_turned_and_follows_a_wall_only_where_it_does(turn, wall):
+    """A box, a photo of it and its depth, all turned to the left by so many degrees; and a wall far off that is turned by another number"""
+    low, high = [-.5, 0, -2.6], [.7, .5, -1.8]
+    t = made.capture(made.still(T=made.look(EYE, (.1, .25, -2.2)), boxes=[FLOOR, (low, high)], grid=(256, 192)), planes_json=KNOWN["planes_json"][:1]).stills["0001"]
+    around = box_around(t, low, high)
+    c, s = np.cos(np.radians(turn)), np.sin(np.radians(turn))
+    R = np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
+    t._grid, T = tuple(v @ R.T for v in t.grid()), t.cam.T.copy()
+    T[:3] = R @ T[:3]
+    t.cam = rc.Camera(t.cam.K, T, t.cam.w, t.cam.h)
+    n = None if wall is None else np.array([np.sin(np.radians(wall)), 0, np.cos(np.radians(wall))])
+    t.s._planes["w-a"] = [p for p in t.s.planes("w-a") if p.surface == "floor"] + ([] if n is None else [rc.Plane(n, -9, "wall", "arkit", [-9 * n, -9 * n + [0, 2, 0]])])
+    r = t.measure_box(*around)
+    assert sorted([r["width"], r["depth"]]) == pytest.approx([.8, 1.2], abs=.06) and np.allclose(r["center"], R @ [.1, .25, -2.2], atol=.05) and r["parallel_to_a_wall"] == (wall == turn)
+
+
 def test_a_box_against_the_wall_seen_from_its_end():
     """what is measured ends where the wall begins, and the width goes across the view"""
     low, high = [-.5, 0, -3], [.7, .5, -2.2]
@@ -283,6 +314,45 @@ def test_a_box_around_something_flat_on_a_wall():
     t = made.capture(made.still(T=made.look((0, 1.4, 0), (0, 1.4, -3)), boxes=[FLOOR, WALL]), **KNOWN).stills["0001"]
     r = t.measure_box(*box_around(t, (-.6, .9, -3), (.6, 1.9, -3), 0))
     assert r["shape"] == "flat on a wall" and (r["width"], r["height"], r["bottom_above_floor"]) == pytest.approx((1.2, 1., .9), abs=.02)
+
+
+def test_a_box_around_something_low_and_wide_on_a_wall():
+    """200 x 40 pixels, and 10 pixels over it and under it a shelf that stands out: only 6 pixels around the box belong to its edge"""
+    shelf, other = ([-.8, 1.7, -2.8], [.8, 2.6, -2.5]), ([-.8, .2, -2.8], [.8, 1.1, -2.5])
+    t = made.capture(made.still(T=made.look((0, 1.4, 0), (0, 1.4, -3)), boxes=[FLOOR, WALL, shelf, other], grid=(256, 192)), **KNOWN).stills["0001"]
+    r = t.measure_box(99.5, 129.5, 299.5, 169.5)
+    assert r["shape"] == "flat on a wall" and (r["width"], r["height"]) == pytest.approx((2., .4), abs=.02)
+
+
+def test_which_side_of_a_quad_each_point_is_at():
+    """0 to 3 from the first corner on, 4 inside; 100 x 100 pixels, whose edge is 15 wide"""
+    t = made.capture(made.still(T=made.look((0, 1.4, 0), (0, 1.4, -3)), boxes=[FLOOR, WALL], grid=(256, 192)), **KNOWN).stills["0001"]
+    p, _, part, source = t.around([(149.5, 99.5), (249.5, 99.5), (249.5, 199.5), (149.5, 199.5)])
+    x, y = 199.5 + 100 * p[:, 0], 149.5 - 100 * (p[:, 1] - 1.4)                # the wall is 3 m away and the lens 300 pixels long
+    assert source == "depth" and x.min() > 133 and x.max() < 266 and y.min() > 83 and y.max() < 216
+    is_in = (abs(x - 199.5) < 34) & (abs(y - 149.5) < 34)
+    assert is_in.sum() > 500 and (part[is_in] == 4).all()
+    for k, beside in enumerate((y < 95, x > 254, y > 204, x < 145)):
+        middle = beside & ((abs(x - 199.5) < 30) | (abs(y - 149.5) < 30))
+        assert middle.sum() > 50 and (part[middle] == k).all()
+
+
+def test_of_two_pieces_the_one_in_the_middle_counts_double():
+    """24 points at the side, and 16 around the middle"""
+    keep = np.zeros((9, 20), bool)
+    keep[1:4, 0:8] = keep[3:7, 11:15] = True
+    y, x = np.mgrid[0:9, 0:20].astype(float)
+    p = np.stack([x * .01, y * .01, np.full(x.shape, -2.)], -1)
+    assert (rc.Still._largest(keep, p, (12.5, 4.5), x, y) == (keep & (x > 9))).all()
+    assert (rc.Still._largest(keep, p, (8, 3.), x, y) == (keep & (x < 9))).all()
+
+
+def test_no_direction_is_known_across_an_edge():
+    """a board 1 m before a wall, of all of which the phone was sure: its end is at column 128 of 256"""
+    files = made.still(boxes=[([-9, -9, -9], [9, 9, -3]), ([-9, -9, -9], [0, 9, -2])], grid=(256, 192))
+    _, n = made.capture(files | {"stills/0001.conf": bytes([2]) * 256 * 192}).stills["0001"].grid()
+    known = np.isfinite(n[96, 2:-2, 0])
+    assert (np.flatnonzero(~known) + 2).tolist() == [126, 127, 128, 129] and np.allclose(n[96, 2:-2][known], [0, 0, 1])
 
 
 def test_a_box_without_depth_gives_no_size():
@@ -327,6 +397,36 @@ def test_a_corner_that_is_wrong_is_said():
     t, corners = flat_thing()
     corners[2] = corners[2][0] + 25, corners[2][1]
     assert "a corner is wrong" in t.measure_quad(corners)["doubt"]
+
+
+def test_a_corner_that_is_too_low_is_said():
+    t, corners = flat_thing()
+    corners[2] = corners[2][0], corners[2][1] + 25
+    assert "left and right differ in length by 17%" in t.measure_quad(corners)["doubt"]
+
+
+def test_another_surface_that_fits_nearly_as_well_is_said(monkeypatch):
+    """2 m ahead, and 2.2 m ahead, where all is 1.1 times as large"""
+    t, corners = flat_thing()
+
+    def surface(z, score):
+        p = rc.Plane([0, 0, 1], z, None, "depth", [[-1, -1, z], [1, 1, z]])
+        p.score, p.sides, p.many, p.rough = score, 4, 100, .001
+        return p
+    monkeypatch.setattr(t, "flat", lambda quad: [surface(-2, 4), surface(-2.2, 3)])
+    r = t.measure_quad(corners)
+    assert r["width"] == pytest.approx(.6) and "there it is 1.10 times as wide" in r["doubt"]
+    monkeypatch.setattr(t, "flat", lambda quad: [surface(-2, 4), surface(-2.2, 2)])
+    assert "doubt" not in t.measure_quad(corners)
+
+
+def test_what_is_on_a_wall_is_over_the_floor_before_it():
+    """behind the wall z = -3 the floor lies .3 m higher"""
+    planes = [made.level("before", 0, -3, -3, 3, 3), made.level("behind", .3, -3, -9, 3, -3), KNOWN["planes_json"][1]]
+    t = made.capture(made.still(T=made.look((0, 1.4, 0), (0, 1.4, -3)), boxes=[FLOOR, WALL]), planes_json=planes).stills["0001"]
+    assert t.measure_point(199.5, 149.5)["above_floor"] == pytest.approx(1.4, abs=.002)
+    r = t.measure_quad([(149.5, 99.5), (249.5, 99.5), (249.5, 199.5), (149.5, 199.5)])      # 1 x 1 m, from .9 m up
+    assert (r["width"], r["height"], r["bottom_above_floor"]) == pytest.approx((1, 1, .9), abs=.005)
 
 
 def test_corners_that_give_no_size():
@@ -382,6 +482,40 @@ def test_lines_from_one_place_meet_the_same_among_fewer_triangles():
     some = s.mesh_near("w-a", o, rays)
     hits = [[(s.mesh_hit("w-a", o, d, among) or dict(distance=0))["distance"] for d in rays] for among in (None, some)]
     assert hits[0] == hits[1] and any(hits[0]) and len(some) < 200
+
+
+def wall_of_mesh(**photo):
+    """The room of made.py, whose photo has no depth: the mesh has the wall x = 10, which is 10 ft ahead, 7 ft to both sides, and 4 ft up and down"""
+    x, y, z = 7 * .3048, 4 * .3048, -3.048
+    return made.capture(made.still(T=made.look((0, 0, 0), (0, 0, -1), photo.get("hold", 0)), **{**made.LARGE, **photo}), planes_json=made.planes(), mesh_ply=ply([[-x, -y, z], [x, -y, z], [x, y, z], [-x, y, z]], [[0, 1, 2], [0, 3, 2]]))
+
+
+def test_a_point_without_depth_is_on_the_mesh():
+    """1 ft to the right and 2 up; the second triangle runs the other way round, and still looks at the camera"""
+    t = wall_of_mesh().stills["0001"]
+    for x, right in ((879.5, 1), (719.5, -1)):
+        r = t.point_at(x, 439.5)
+        assert r["source"] == "mesh" and np.allclose(r["position"], [right * .3048, .6096, -3.048]) and np.allclose(r["normal"], [0, 0, 1]) and r["distance"] == pytest.approx(105 ** .5 * .3048)
+    assert t.point_at(1599.5, 599.5)["source"] is None                       # beside it
+
+
+@pytest.mark.parametrize("hold, dx, dy", [(0, 0, 0), (90, -200, 200)])
+def test_a_flat_thing_without_depth_is_on_the_mesh(hold, dx, dy):
+    """3 x 2 ft"""
+    t = wall_of_mesh(hold=hold).stills["0001"]
+    r = t.measure_quad([(x + dx, y + dy) for x, y in ((799.5, 439.5), (1039.5, 439.5), (1039.5, 599.5), (799.5, 599.5))])
+    assert (r["width"], r["height"]) == pytest.approx((.9144, .6096), abs=.001) and r["wall"]["source"] == "mesh"
+
+
+def test_each_world_has_its_own_triangles():
+    """The mesh is one file: the points say which world they are of"""
+    raw = bytearray(ply(np.arange(18).reshape(6, 3), [[0, 1, 2], [3, 4, 5]]))
+    points = raw.index(b"end_header\n") + len(b"end_header\n")
+    for i in (3, 4, 5):
+        raw[points + 13 * i + 12] = 1
+    s = made.capture(mesh_ply=bytes(raw))
+    s.info["worlds"].append(dict(id="w-b", index=1, t=9, reason="lost"))
+    assert {w: f.tolist() for w, (_, f, _) in s.mesh().items()} == {"w-a": [[0, 1, 2]], "w-b": [[3, 4, 5]]}
 
 
 @pytest.mark.parametrize("raw, why", [(b"ply\n", "no beginning"), (ply(np.zeros((3, 3)), [[0, 1, 3]]), "not there"), (ply(np.zeros((3, 3)), [[0, 1, -1]]), "not there"), (ply(np.zeros((3, 3)), [[0, 1, 2]], 99), "not known"),
@@ -457,6 +591,63 @@ def test_a_point_over_a_bed_whose_floor_was_seen_around_it_only():
     assert y == 0 and number == 2 and "0.9 m beside it, and under it only one a storey deeper" in said
 
 
+def test_a_photo_that_is_not_trusted_says_nothing_of_the_walk():
+    photos = [made.still("0001", placement_trusted=False), made.still("0002"), made.still("0003"), made.still("0004", world="w-b", placement_trusted=False), made.still("0005", world="w-b", placement_trusted=False)]
+    s = made.capture(*photos)
+    assert [t.id for t in s.usable("w-a")] == ["0002", "0003"] and [t.id for t in s.usable("w-b")] == ["0004"]
+
+
+def test_how_far_a_place_is_from_a_floor_that_was_seen():
+    """Points of a floor lie in the square of 10 cm around .05, .05, and what is within 8 cm of its middle is over it. A floor with an outline ends there."""
+    points = rc.Plane(rc.UP, 0, "floor", "fitted", [[.02, 0, .02], [.07, 0, .06]])
+    assert np.allclose(rc.outside(points, np.array([[.05, .05], [.05, 1.05], [-.45, .05]])), [0, .92, .42])
+    outline = rc.Plane(rc.UP, 0, "floor", "arkit", [[0, 0, 0], [2, 0, 0], [2, 0, 1], [0, 0, 1]])
+    assert np.allclose(rc.outside(outline, np.array([[1, .5], [1, 1.5], [-3, 5]])), [0, .5, 5])
+
+
+def test_a_plane_is_hit_ahead_and_not_behind():
+    wall = rc.Plane([0, 0, 1], -3, "wall", "arkit", [[-1, 0, -3], [1, 2, -3]])
+    assert np.allclose(wall.hit(np.array([1., 1, 1]), np.array([.5, 0, -1])), [3, 1, -3])
+    assert wall.hit(np.array([1., 1, 1]), np.array([.5, 0, 1])) is None and wall.hit(np.array([1., 1, 1]), np.array([1., 0, 0])) is None
+
+
+def test_the_nearest_wall_comes_first():
+    """the phone gives the wall z = -3 first; the thing stands .5 m from x = 3, and 2 m from the other"""
+    s = made.capture(made.still(), planes_json=[*KNOWN["planes_json"], made.upright("p3", (3, -3), (3, 3), [-1, 0, 0])])
+    rows = s.stills["0001"]._walls(np.array([[2., 0, -1], [2.5, 1, 0]]))
+    assert [r["id"] for r in rows] == ["p3", "p2"] and [r["distance"] for r in rows] == pytest.approx([.5, 2])
+
+
+def test_a_floor_is_as_high_as_its_largest_piece():
+    s = made.capture(planes_json=[made.level("small", .04, 0, 0, 1, 1), made.level("large", 0, 1, 0, 5, 5), made.level("other", .05, 5, 0, 6, 1)])
+    assert [f.y for f in s.floors("w-a")] == [0]
+
+
+def test_what_the_phone_knew_is_not_fitted_again():
+    """it had the wall 3 cm farther than the depth has it"""
+    phone = [KNOWN["planes_json"][0], made.upright("p2", (-3, -3.03), (3, -3.03), [0, 0, 1])]
+    s = made.capture(made.still(T=made.look((0, 1.4, 0), (0, .9, -3)), boxes=[FLOOR, WALL]), planes_json=phone)
+    assert [(p.source, p.id) for p in s.planes("w-a")] == [("arkit", "p1"), ("arkit", "p2")]
+
+
+@pytest.mark.parametrize("many, stairs", [(2, []), (3, [.0, .18, .36])])
+def test_three_treads_are_stairs_and_two_are_not(many, stairs):
+    s = made.capture(planes_json=[made.level(f"t{i}", .18 * i, 0, .28 * i, 1, .28 * (i + 1)) for i in range(many)])
+    assert [h for h, _ in s.stairs("w-a")] == pytest.approx(stairs)
+
+
+def test_a_wall_goes_on_to_the_corner_of_the_room():
+    """The wall z = -3 is the larger one, and what is beside its corner looks along x: it belongs to the wall x = 1"""
+    a, b, c = (v.ravel() for v in np.meshgrid(np.arange(-3, 1, .05), np.arange(0, 2.4, .05), [0.]))
+    k = a > -1.01
+    p = np.r_[np.c_[a, b, c - 3], np.c_[c[k] + 1, b[k], a[k] - 2]]
+    n = np.r_[np.tile([0, 0, 1.], (len(a), 1)), np.tile([-1., 0, 0], (k.sum(), 1))]
+    s = made.capture()
+    s.usable = lambda world: [types.SimpleNamespace(grid=lambda: (p.repeat(4, 0), n.repeat(4, 0)))]       # one in four is taken
+    first, second = s._fit("w-a")
+    assert abs(first.n[2]) == 1 and abs(second.n[0]) == 1 and second.points[:, 2].min() < -2.99
+
+
 def test_floors_are_put_together_by_their_height():
     s = made.capture(planes_json=[made.level("a", 0, 0, 0, 3, 3), made.level("b", .03, 3, 0, 6, 3), made.level("c", -.5, 0, 5, 1, 6), made.level("d", .7, 0, 0, 3, 3, "table")])
     assert [len(f.planes) for f in s.floors("w-a")] == [1, 2] and s.floor("w-a") in (0, .03)
@@ -481,6 +672,64 @@ def test_a_sheet_of_a_strip_ends_and_stays_small(tmp_path, size):
 def test_many_photos_get_a_second_sheet(tmp_path):
     rc.write_sheets(str(tmp_path / "all.jpg"), [(Image.new("RGB", (300, 400)), str(i)) for i in range(150)])
     assert {p.name for p in tmp_path.iterdir()} >= {"all.jpg", "all-2.jpg"} and all(max(Image.open(p).size) <= 2000 for p in tmp_path.iterdir())
+
+
+def test_the_views_and_the_words_on_their_sheet(tmp_path, monkeypatch):
+    """the files are what is tested: an upright picture of each photo"""
+    sheets = []
+    monkeypatch.setattr(rc, "write_sheets", lambda out, pictures: sheets.extend(pictures))
+    grey = np.full((300, 400, 3), 90)
+    rc.write_views(made.capture(made.still("0001", t=3., picture=grey), made.still("0002", t=65.25, hold=90, picture=grey)), str(tmp_path), True)
+    assert [words for _, words in sheets] == ["0001  3.0 s", "0002  65.2 s"] and [im.size for im, _ in sheets] == [(400, 300), (300, 400)]
+    assert Image.open(tmp_path / "0002.jpg").size == (300, 400)
+
+
+def test_the_cloud_of_the_photos_has_their_colours(tmp_path):
+    """a wall 2 m ahead whose upper left quarter is blue in the photo"""
+    im = np.full((300, 400, 3), 200, "u1")
+    im[:150, :200] = 0, 0, 220
+    P, C = made.capture(made.still(boxes=[([-9, -9, -3], [9, 9, -2])], picture=im)).cloud("w-a")
+    blue = (C @ [-1, 0, 1]) > 100
+    clear = (abs(P[:, :2]) > .05).all(1)
+    assert len(P) > 1000 and np.allclose(P[:, 2], -2) and (blue == ((P[:, 0] < 0) & (P[:, 1] > 0)))[clear].all() and P[:, 0].min() < -1.2 and P[:, 1].max() > .9
+    rc.write_ply(tmp_path / "c.ply", P[:2], C[:2])
+    head, body = (tmp_path / "c.ply").read_bytes().split(b"end_header\n")
+    got = np.frombuffer(body, [("p", "<f4", 3), ("c", "u1", 3)])
+    assert b"element vertex 2\n" in head and np.allclose(got["p"], P[:2]) and (got["c"] == C[:2]).all()
+
+
+def test_the_cloud_has_one_point_for_each_cell():
+    s = made.capture(made.still(boxes=[WALL], picture=np.zeros((300, 400, 3))))
+    P, C = s.cloud("w-a", .5)
+    assert 20 < len(P) == len(C) == len(np.unique(np.floor(P / .5), axis=0)) < 30        # 4 x 1.5 m of a wall, in cells of half a metre
+
+
+def test_the_map_has_what_stands_and_not_the_floor(tmp_path):
+    """a box 1 m high, 3 m ahead, on a floor of which 9 m2 were seen"""
+    grey = {}
+    for name, boxes in (("floor", [FLOOR]), ("box", [FLOOR, ([-.5, 0, -3.5], [.5, 1, -2.5])])):
+        s = made.capture(made.still(T=made.look((0, 1.6, 0), (0, 0, -3)), boxes=boxes, picture=np.zeros((300, 400, 3))), planes_json=KNOWN["planes_json"][:1])
+        rc.write_map(s, "w-a", tmp_path / f"{name}.png")
+        grey[name] = (np.asarray(Image.open(tmp_path / f"{name}.png")) == 170).all(-1).sum()
+    assert grey["floor"] == 0 and grey["box"] > 1000
+
+
+def test_a_mark_goes_with_its_photo_on_the_map(tmp_path):
+    """the phone corrected the photo by half a metre later: the mark is still 1 m to the right of the camera"""
+    row = made.still(hit=dict(position=[1, 0, -1], distance=1.4), picture=np.zeros((300, 400, 3)))
+    T = np.eye(4)
+    T[0, 3] = .5
+    row["stills/0001.json"]["photo"]["T_refined"] = T.tolist()
+    rc.write_map(made.capture(row), "w-a", tmp_path / "map.png")
+    assert Image.open(tmp_path / "map.png").size == pytest.approx((216, 216), abs=1)
+
+
+def test_the_map_from_above(tmp_path):
+    """The camera at 0, 0 and a mark 1 m to the right and 1 m ahead, with .4 m around them at 120 pixels a metre: x to the right, and what is ahead on top"""
+    s = made.capture(made.still(hit=dict(position=[1, 0, -1], distance=1.4), picture=np.zeros((300, 400, 3))), planes_json=[made.upright("w", (0, -1), (1, -1), [0, 0, 1])])
+    rc.write_map(s, "w-a", tmp_path / "map.png")
+    im = Image.open(tmp_path / "map.png")
+    assert im.size == pytest.approx((216, 216), abs=1) and im.getpixel((168, 48)) == (220, 30, 30) and im.getpixel((45, 168)) == (0, 150, 0) and im.getpixel((100, 48)) == (40, 80, 200)
 
 
 # ---- what somebody types
@@ -527,10 +776,136 @@ def test_help(capsys):
     assert {"start", "point", "frames", "walls"} <= set(names) and all(p.format_help() for p in names.values())
 
 
-def test_a_point_as_json_with_its_units(typed):
-    s = made.capture(made.still("0002", boxes=[WALL]))
-    got = json.loads(typed(s, "point", "2", 200, 100))
-    assert got["units"].startswith("metres") and np.allclose(got["position"], s.stills["0002"].measure_point(200, 100)["position"], atol=.001)
+# The room of made.py, in round feet of the house, and what is in it by hand. In a photo that is held upright all lies 200 to the left and 200 lower.
+
+@pytest.fixture
+def record(tmp_path):
+    """the place of that walk as the catalog says it; a file, as --place takes one"""
+    (tmp_path / "record.json").write_text(json.dumps(dict(attrs=made.RECORD)))
+    return str(tmp_path / "record.json")
+
+
+HOLDS = pytest.mark.parametrize("hold, dx, dy", [(0, 0, 0), (90, -200, 200), (180, 0, 0), (270, -200, 200)])
+
+
+def close(got, wanted, off):
+    """whether a JSON answer has these numbers"""
+    assert {k: got[k] for k in wanted} == {k: pytest.approx(v, abs=off) for k, v in wanted.items()}
+
+
+@HOLDS
+def test_a_point_in_the_house(typed, record, hold, dx, dy):
+    """2 ft to the right and 2 up on the wall 10 ft ahead: 108 ** .5 ft away, 6 over the floor, and 5 before the wall y = 42"""
+    got = json.loads(typed(made.room(made.in_the_room(hold=hold)), "point", 1, 959.5 + dx, 439.5 + dy, "--place", record))
+    assert got["units"].startswith("feet, in the house") and got["position"] == pytest.approx([10, 37, 7], abs=.003) and got["normal"] == pytest.approx([1, 0, 0], abs=.003)
+    close(got, dict(distance=10.392, above_floor=6), .004)
+    assert got["surface_is"] == "wall" and [w["distance"] for w in got["walls"]][:2] == pytest.approx([0, 5], abs=.004) and got["walls"][1]["normal"] == pytest.approx([0, -1, 0], abs=.001)
+    assert got["floor"]["number"] == 2 and got["floor"]["others"] == pytest.approx([-3], abs=.001)
+
+
+def test_the_same_point_in_metres_of_the_capture(typed):
+    got = json.loads(typed(made.room(), "point", 1, 959.5, 439.5))
+    assert got["units"].startswith("metres, y up") and got["position"] == pytest.approx([.6096, .6096, -3.048], abs=.001) and got["normal"] == pytest.approx([0, 0, 1], abs=.001)
+    close(got, dict(distance=3.168, above_floor=1.829), .001)
+
+
+@HOLDS
+def test_a_chest_in_the_house(typed, record, hold, dx, dy):
+    """2 x 3 ft and 2.5 high, a foot from the wall behind it, from 10 ft before it and 6 over the floor. Its front goes from 719.5 to 959.5 and down to 1079.5, and its top begins at 832.8. The depth right at its edges is left out"""
+    s = made.room(made.in_the_room(eye=(23, 35, 7), target=(13, 35, 7), hold=hold, grid=(400, 300)))
+    got = json.loads(typed(s, "box", 1, 705 + dx, 820 + dy, 975 + dx, 1090 + dy, "--place", record))
+    close(got, dict(width=3, depth=2, height=2.5, top_above_floor=2.5, bottom_above_floor=0, distance_from_camera=11.993), .25)
+    assert got["center"] == pytest.approx([12, 35.5, 2.25], abs=.12) and np.min(got["corners"], 0) == pytest.approx([11, 34, 1], abs=.25) and np.max(got["corners"], 0) == pytest.approx([13, 37, 3.5], abs=.25)
+    assert got["stands_on_floor"] and [w["distance"] for w in got["walls"]][:2] == pytest.approx([1, 5], abs=.25) and "edge" not in got["note"]
+
+
+def test_a_box_that_the_photo_cuts_off_says_so():
+    note = made.room().stills["0001"].measure_box(675, 720, 1040, 1199)["note"]
+    assert "touches the edge of the photo" in note
+
+
+@HOLDS
+def test_a_picture_on_the_wall_in_the_house(typed, record, hold, dx, dy):
+    """3 ft wide and 2 high, from y 35 to 38 and z 5 to 7 on the wall x = 10: corner by corner from the top left"""
+    corners = [(799.5, 439.5), (1039.5, 439.5), (1039.5, 599.5), (799.5, 599.5)]
+    got = json.loads(typed(made.room(made.in_the_room(hold=hold)), "quad", 1, *[v for x, y in corners for v in (x + dx, y + dy)], "--place", record))
+    close(got, dict(width=3, height=2, bottom_above_floor=4, distance_from_camera=10.161), .01)
+    assert np.allclose(got["corners"], [[10, 35, 7], [10, 38, 7], [10, 38, 5], [10, 35, 5]], atol=.01) and got["center"] == pytest.approx([10, 36.5, 6], abs=.01) and got["wall"]["normal"] == pytest.approx([1, 0, 0], abs=.001)
+    assert "doubt" not in got and got["fit"]["rough"] < .01
+
+
+@pytest.mark.parametrize("words", [("point", "0002", 9, 9), ("box", "0002", 1, 1, 99, 99), ("quad", "0002", 1, 1, 9, 1, 9, 9, 1, 9)])
+def test_a_place_does_not_hold_for_another_world(typed, record, words):
+    s = made.room(made.in_the_room(), made.in_the_room("0003"), made.in_the_room("0002", world="w-b"))
+    assert "the two are not joined" in typed(s, *words, "--place", record)
+
+
+def test_the_drift_in_a_place_moves_the_photo(typed, tmp_path):
+    """the record says that all was 1 ft farther along x than the phone thought"""
+    (tmp_path / "record.json").write_text(json.dumps({**made.RECORD, "frame_moves": [dict(second=0, x=1), dict(second=9, x=1)]}))
+    got = json.loads(typed(made.room(), "point", 1, 959.5, 439.5, "--place", tmp_path / "record.json"))
+    assert got["position"] == pytest.approx([11, 37, 7], abs=.003)
+
+
+HERE = "the place"                                                         # what --place FILE becomes
+
+
+@pytest.mark.parametrize("words, function, given", [
+    (("start", "OUT"), "roomcapture.start", ("OUT",)), (("info",), "roomcapture.say_info", ()), (("marks",), "roomcapture.say_marks", ()), (("floors",), "roomcapture.say_floors", ()),
+    (("views", "OUT", "--sheet"), "roomcapture.write_views", ("OUT", True)), (("views",), "roomcapture.write_views", ("made-up.views", False)),
+    (("point", "0001", 1, 2, 3, 4, "--on", "z=4", "--place", "FILE"), "measure.points", ([("0001", 1, 2), ("0001", 3, 4)], HERE, "z=4")), (("point", "0001", 1, 2, 3, 4), "measure.points", ([("0001", 1, 2), ("0001", 3, 4)], None, None)),
+    (("point", "0001", 1, 2, "--on", "depth"), "measure.points", ([("0001", 1, 2)], None, "depth")), (("point", "--each", "0001", 1, 2, "0002", 3, 4, "--place", "FILE"), "measure.points", ([("0001", 1, 2), ("0002", 3, 4)], HERE, None)),
+    (("point", "--each", "0001", 1, 2, "--model", "a.glb", "--model", "b.glb", "--place", "FILE"), "over.say_behind", ([("0001", 1, 2)], HERE, ["a.glb", "b.glb"])),
+    (("point", "0001", 1, 2, "--model", "a.glb", "--place", "FILE"), "over.say_behind", ([("0001", 1, 2)], HERE, ["a.glb"])), (("point", "--join", "0001", 1, 2, "0002", 3, 4, "--place", "FILE"), "measure.join", ([("0001", 1, 2), ("0002", 3, 4)], HERE)),
+    (("crop", "OUT.jpg", "0001", 1, 2, 3, 4, "--grid"), "measure.crop", ("OUT.jpg", ["0001", "1", "2", "3", "4"], True)), (("over", "OUT.jpg", "a.glb", "0001", "--place", "FILE"), "over.over", ("OUT.jpg", ["a.glb", "0001"], HERE)),
+    (("sees", "OUT", 1, 2, 3, "--place", "FILE"), "measure.sees", ("OUT", (1, 2, 3), HERE)), (("path", "1-2", 5, "--place", "FILE"), "roomcapture.say_path", ([1, 2, 5], HERE)), (("map", "OUT.png"), "roomcapture.write_map", ("w-a", "OUT.png")),
+    (("map", "OUT.png", "w-b"), "roomcapture.write_map", ("w-b", "OUT.png")), (("depth", "OUT"), "depthview.run", ("OUT", "w-a")), (("depth", "OUT", "w-b"), "depthview.run", ("OUT", "w-b")), (("frames", "OUT", 5, "1-2", "--sheet"), "roomcapture.write_frames", ("OUT", [5, 1, 2], True))])
+def test_each_command_passes_on_what_was_typed(typed, monkeypatch, tmp_path, words, function, given):
+    monkeypatch.chdir(tmp_path)
+    s, got, module = made.capture(made.still("0001"), made.still("0003"), made.still("0002", world="w-b")), [], function.partition(".")
+    monkeypatch.setattr(importlib.import_module(module[0]), module[2], lambda *a: got.append(a))
+    monkeypatch.setattr("place.load", lambda path, of: (path, of is s) == ("FILE", True) and HERE)
+    assert "error" not in typed(s, *words)
+    assert got == [(s, *given)]
+
+
+def test_walls_gets_all_that_was_typed(typed, monkeypatch):
+    got = []
+    monkeypatch.setattr("walls.run", lambda s, a: got.append(a))
+    typed(made.capture(), "walls", "OUT", "--house", "home", "--level", "main", "--room", "a", "--turn", 90, "--world", "w-b", "--scale", 1.5, "--place", "FILE")
+    a, = got
+    assert (str(a.out), str(a.house), a.level, a.room, a.turn, a.world, a.scale, a.place) == ("OUT", "home", "main", "a", 90, "w-b", 1.5, "FILE")
+    typed(made.capture(), "walls", "OUT")
+    assert (got[1].house, got[1].turn, got[1].place, got[1].scale) == (None, None, None, 1.006)
+
+
+def test_the_cloud_of_a_world_is_written(typed, tmp_path):
+    s = made.capture(made.still("0001", boxes=[WALL], picture=np.full((300, 400, 3), 9)), made.still("0002", world="w-b", picture=np.full((300, 400, 3), 9)))
+    assert int(typed(s, "cloud", tmp_path / "c.ply", "w-a").split()[0]) > 1000 and typed(s, "cloud", tmp_path / "d.ply", "w-b") == "0 points\n"
+
+
+def test_info_in_numbers(typed):
+    """a photo that turned by .1 rad in a second, over .1 s, with a lens of 300 pixels: 3 pixels; and an axes check that is off by 5"""
+    row = made.still("0001", boxes=[WALL], check=dict(world=[0, 0, -2], arkit_px=[202.5, 153.5]))
+    row["stills/0001.json"]["photo"]["exposure_s"] = .1
+    said = typed(made.capture(row, made.still("0002", world="w-b", placement_trusted=False), planes_json=KNOWN["planes_json"]), "info")
+    first, second = (l for l in said.splitlines() if l.startswith("  000"))
+    assert "smear~3px" in first and "NO DEPTH" not in first and "NOT TRUSTED" not in first and "NO DEPTH" in second and "NOT TRUSTED" in second
+    assert "2 stills, 0 presses" in said and "1 stills, 0 mesh faces, 1 walls, floor y=0.0" in said and "5.00 px worst" in said and "do not trust positions" in said
+
+
+def test_the_marks_are_in_feet(typed):
+    s = made.capture(made.still(hit=dict(position=[0, 0, -3.048], distance=3.048, surface="wall")), events_jsonl=[dict(t=1, type="press", still="0001")])
+    assert "1. t=1.0 still 0001" in (said := typed(s, "marks")) and "wall 10.00 ft away" in said
+
+
+def test_the_floors_and_what_each_press_is_over(typed):
+    """a press over a large step that is .5 m higher than the largest floor"""
+    step = made.level("step", .5, 3, -3, 6, 3)
+    s = made.capture(made.still("0001", T=made.look((4, 1.9, 2), (4, 1, 0)), hit=dict(position=[4, 1.5, 0], distance=2.)), made.still("0002", T=made.look((0, 1.4, 2), (0, 1, 0)), hit=dict(position=[0, 1.5, 0], distance=2.)), planes_json=[KNOWN["planes_json"][0], step])
+    said = typed(s, "floors")
+    assert "y=0.000 (36.0 m2, the largest), y=0.500 (18.0 m2)" in said and "1 of the presses are over another floor" in said
+    assert "0001: over the largest floor 1.500 m, over the one under it 1.000 m   DIFFERENT by -0.500 m" in said and "0002: over the largest floor 1.500 m, over the one under it 1.500 m\n" in said
 
 
 def test_the_words_of_fuse_in_any_order(typed, monkeypatch, tmp_path):
@@ -558,15 +933,49 @@ def test_frames_says_which_time_is_not_near(monkeypatch, capsys, tmp_path):
     assert [m["asked"] for m in json.loads((tmp_path / "frames.json").read_text())] == [17, 900]
 
 
+def test_start_says_what_was_not_made(typed, monkeypatch, tmp_path):
+    """One part is made, one never ends and one fails; the programs are stand-ins"""
+    asked = []
+
+    def run(call, timeout, **_):
+        asked.append((call[call.index("walk.zip") - 1], timeout))
+        if "depth" in call:
+            raise rc.subprocess.TimeoutExpired(call, timeout)
+        return rc.subprocess.CompletedProcess(call, int("walls" in call), "2 stills\n", "no floor was seen\n" if "walls" in call else "")
+    monkeypatch.setattr(rc.subprocess, "run", run)
+    s = made.capture(made.still())
+    s.path = "walk.zip"
+    said = typed(s, "start", tmp_path / "out")
+    assert sorted(asked) == [("depth", 600), ("views", 600), ("walls", 600)]
+    assert f"single ones: {tmp_path / 'out' / 'views/sheet.jpg'}\n2 stills" in said and "the depth shows, in feet: NOT MADE\nstopped, as it was not done after 10 minutes" in said and "the walls, in feet: NOT MADE\n2 stills\nno floor was seen" in said
+
+
 def walked():
     """Three seconds of a walk to +x that looks along -z, and a photo long after"""
     return made.capture(made.still("0001", t=17.1), made.still("0002", t=60., T=made.look((9, 0, 0), (10, 0, 0))), **made.frames(*[(17 + i / 2, made.look((i / 2, 0, 0), (i / 2, 0, -1)), None) for i in range(5)]))
 
 
 def test_the_path_second_by_second(typed):
-    said = typed(walked(), "path", "17-19", 900).splitlines()
-    assert len(said) == 5 and "metres" in said[0] and "photo 0001" in said[1] and "no pose" in said[4]
+    said = typed(walked(), "path", "17-19", 19.4, 19.6, 900).splitlines()
+    assert len(said) == 7 and "metres" in said[0] and "photo 0001" in said[1] and ["no pose" in line for line in said[4:]] == [False, True, True]      # half a second off at the most
     assert [float(v) for v in said[3].split()[:5]] == [19, 2, 0, 0, 90]
+
+
+def test_the_path_in_the_house(typed, record):
+    """The phone went along its own +x, which is +y of the house, by 1 m in a second; it looked along -x of the house"""
+    said = typed(walked(), "path", 17, 18, "--place", record).splitlines()
+    assert "feet of the house" in said[0] and [[float(v) for v in line.split()[1:6]] for line in said[1:]] == [[20, 35, 5, 180, 0], [20, 38.28, 5, 180, 0]]
+
+
+def test_a_mark_whose_distance_is_nought_has_none(typed):
+    s = made.capture(made.still(hit=dict(position=[0, 0, 0], distance=0.)), events_jsonl=[dict(t=1, type="press", still="0001")])
+    assert "no distance: no depth recorded" in typed(s, "marks")
+
+
+def test_which_way_a_camera_looked(typed):
+    """to the right and half down: 0 degrees in the plan of the capture, where 90 is ahead"""
+    s = made.capture(made.still(t=5., T=made.look((1, 2, 3), (2, 1, 3))))
+    assert typed(s, "path", 5).splitlines()[1].split()[:6] == ["5.0", "1.00", "2.00", "3.00", "0", "-45"]
 
 
 def test_the_path_without_times_has_every_photo(typed):

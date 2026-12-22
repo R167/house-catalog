@@ -44,14 +44,18 @@ def walk(tmp_path_factory):
     return f"{folder}.zip"
 
 
+@pytest.mark.timeout(180)
 def test_start(walk, tmp_path):
+    """Four programs, which take 5 seconds of processor together. It goes on as soon as they end: the limit is only for one that never does, and is far off, as a computer that is busy with other work gives them little time"""
     out = tmp_path / "start"
-    r = subprocess.run([sys.executable, "-B", "-I", pathlib.Path(rc.__file__), "start", walk, out], capture_output=True, text=True, timeout=18)
+    r = subprocess.run([sys.executable, "-B", "-I", pathlib.Path(rc.__file__), "start", walk, out], capture_output=True, text=True, timeout=170)
     assert r.returncode == 0 and "NOT MADE" not in r.stdout, r.stdout + r.stderr
     order = [r.stdout.find(w) for w in ("3 stills", "all that was said", "[HERE]", "being made now", "== the photos: ")]
     assert -1 not in order and order == sorted(order)
     assert all((out / f).stat().st_size for f in ("views/0001.jpg", "views/sheet.jpg", "depth/overview.png", "walls/walls.png"))
     found = json.loads((out / "walls" / "walls.json").read_text())
+    depth = json.loads((out / "depth" / "depth.json").read_text())
+    assert depth["parts"][0]["ceiling_over_floor"] == pytest.approx(8.2, abs=.03) and depth["plan_to_world"][1][:3] == [0, 0, .3048]      # not .305: that is half an inch across a house
     assert sorted(f["looks"] for f in found["faces"]) == ["+x", "+y", "-x", "-y"] and found["ceilings"][0]["z"] * .3048 == pytest.approx(2.5, abs=.012)
 
 
