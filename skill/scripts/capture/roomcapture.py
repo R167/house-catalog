@@ -42,7 +42,7 @@ Slow ones, for each minute of the walk: start about 40 s, walls 35 s, fuse 30 s,
 with something else. walls and fuse share one cloud, which is kept in
 CAPTURE.cache beside the zip: the second of them takes seconds. The rest takes a second or few.
 """
-import argparse, concurrent.futures, io, json, os, re, stat, subprocess, sys, threading, time, zipfile, zlib
+import argparse, concurrent.futures, contextlib, io, json, os, re, selectors, signal, stat, subprocess, sys, threading, time, zipfile, zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))         # for fusion.py, also where Python is started with -I
 if __name__ == "__main__":
@@ -1311,6 +1311,34 @@ def write_frames(s, out, times, sheet):
         write_sheets(out, [(Image.open(m["file"]), f"{m['t']:.2f} s") for m in made])
 
 
+def limited(call, limit, told, stop=None):
+    """Runs a command, and gives `told` each line that it prints, at once. It ends with all that it started: when it is done, after `limit` seconds, or
+    when the event `stop` is set. Gives its code, or None where it was ended."""
+    p = subprocess.Popen(call, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    until, rest = time.monotonic() + limit, b""
+    try:
+        with selectors.DefaultSelector() as pipe:
+            pipe.register(p.stdout, selectors.EVENT_READ)
+            while time.monotonic() < until and not (stop and stop.is_set()):
+                if pipe.select(min(1, max(0, until - time.monotonic()))):
+                    if not (some := os.read(p.stdout.fileno(), 1 << 16)):
+                        return p.wait(max(0, until - time.monotonic()))
+                    *lines, rest = (rest + some).split(b"\n")
+                    for line in lines:
+                        told(line.decode(errors="replace") + "\n")
+                elif p.poll() is not None:                                  # it is gone, and only what it started holds the pipe
+                    return p.returncode
+    except subprocess.TimeoutExpired:                                       # it said that it was done, and did not end
+        pass
+    finally:
+        with contextlib.suppress(ProcessLookupError, PermissionError):      # nobody is left; a Mac says the second
+            os.killpg(p.pid, signal.SIGKILL)
+        p.wait(10)
+        p.stdout.close()
+        if rest:
+            told(rest.decode(errors="replace") + "\n")
+
+
 def start(s, out):
     """All that one has to know of a capture before working on it: what takes no time first, then the slow parts, each in a process of its own."""
     at = lambda name: os.path.join(out, name)
@@ -1334,7 +1362,7 @@ def start(s, out):
         print(f"  {file}: {title}")
     sys.stdout.flush()
     limit = min(3600, 600 + 300 * long)                                  # seconds: several times what a walk takes
-    say, began = threading.Lock(), time.monotonic()
+    say, stop, began = threading.Lock(), threading.Event(), time.monotonic()
 
     def told(line):
         with say:
@@ -1344,35 +1372,30 @@ def start(s, out):
         # What a part prints is kept until it is done, so that two do not mix; how far it is, a line that starts with two points, comes at once.
         call = [sys.executable, "-I", "-u", *(["-B"] if sys.flags.dont_write_bytecode else []), os.path.abspath(__file__), part[2][0], s.path, *part[2][1:]]
         kept = []
-        with subprocess.Popen(call, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as p:
-            stop = threading.Timer(limit, p.kill)
-            stop.start()
-            for line in p.stdout:
-                if line.startswith(".. "):
-                    told(f"   {part[0]}: {line[3:].rstrip()}")
-                else:
-                    kept.append(line)
-            code = p.wait()
-            stopped = not stop.is_alive()
-            stop.cancel()
-        if stopped:
+        code = limited(call, limit, lambda line: told(f"   {part[0]}: {line[3:].rstrip()}") if line.startswith(".. ") else kept.append(line), stop)
+        if code is None:
             kept.append(f"stopped, as it was not done after {limit / 60:.0f} minutes\n")
-        elif code == -9:
+        elif code == -signal.SIGKILL:
             kept.append("the computer stopped it, most likely as there was no memory left\n")
         return part, code, "".join(kept)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))                # so that what was started ends too
     for stage in stages:
         told(f"-- now: {' and '.join(part[0] for part in stage)}, {time.monotonic() - began:.0f} s after the start")
         with concurrent.futures.ThreadPoolExecutor(len(stage)) as pool:
-            left = {pool.submit(make, p) for p in stage}
-            while left:
-                done, left = concurrent.futures.wait(left, timeout=30, return_when=concurrent.futures.FIRST_COMPLETED)
-                for job in done:
-                    (_, title, _, file), code, words = job.result()
-                    with say:
-                        print(f"\n== {title}: {file if not code else 'NOT MADE'}")
-                        print("".join(l for l in words.splitlines(True) if l.strip().removeprefix("PROBLEM: ") not in s.problems), end="", flush=True)
-                if left and not done:
-                    told(f"-- still at it, {time.monotonic() - began:.0f} s after the start")
+            try:
+                left = {pool.submit(make, p) for p in stage}
+                while left:
+                    done, left = concurrent.futures.wait(left, timeout=30, return_when=concurrent.futures.FIRST_COMPLETED)
+                    for job in done:
+                        (_, title, _, file), code, words = job.result()
+                        with say:
+                            print(f"\n== {title}: {file if code == 0 else 'NOT MADE'}")
+                            print("".join(l for l in words.splitlines(True) if l.strip().removeprefix("PROBLEM: ") not in s.problems), end="", flush=True)
+                    if left and not done:
+                        told(f"-- still at it, {time.monotonic() - began:.0f} s after the start")
+            except BaseException:                                           # also where somebody stops this one: what it started ends with it
+                stop.set()
+                raise
     print(f"\nall in {out}")
 
 
