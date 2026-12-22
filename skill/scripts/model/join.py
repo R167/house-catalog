@@ -181,7 +181,8 @@ def clashes(before, after):
     was = twice(before)
     for n, files in twice(after).items():
         if n not in was:
-            raise Mistake(f"{glb.clean(n)} is both in {' and in '.join("the house" if f == "house" else f for f in files)}: drop it from one of them")
+            where = " and in ".join("the house" if f == "house" else f for f in files)
+            raise Mistake(f"{glb.clean(n)} is both in {where}: drop it from one of them")
 
 
 def names_of(h):

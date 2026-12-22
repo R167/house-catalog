@@ -102,12 +102,12 @@ def made_with():
         scripts.update(f"{p.name} {sha256(p.read_bytes())}\n".encode())
 
     def git(*a):
-        return subprocess.run(["git", "-C", str(HERE), *a], capture_output=True, text=True).stdout.strip()
+        return subprocess.run(["git", "-C", str(HERE), *a], capture_output=True, text=True, timeout=20).stdout.strip()
     try:
         commit = git("log", "-1", "--format=%H", "--", ".")
         if commit and git("status", "--porcelain", "--", "."):
             commit += " and changes since"
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         commit = ""
     return dict(skill="house-capture", commit=commit, scripts_sha256=scripts.hexdigest(), python=".".join(map(str, sys.version_info[:3])),
                 **{name: version(name) for name in ("manifold3d", "numpy", "shapely")})
