@@ -39,9 +39,12 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install $RUSTUP_TOOLCHAIN --no-self-update --profile minimal --component clippy,rustfmt
-      - run: cargo fmt --check
-      - run: cargo clippy --locked --release --all-targets -- -D warnings
-      - run: cargo test --locked --release
+      - working-directory: core/crates
+        run: cargo fmt --check
+      - working-directory: core/crates
+        run: cargo clippy --locked --release --all-targets -- -D warnings
+      - working-directory: core/crates
+        run: cargo test --locked --release
 
   wheel:
     strategy:
