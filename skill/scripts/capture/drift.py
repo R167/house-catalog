@@ -3,7 +3,11 @@
 ARKit's idea of where it is slides by an inch or two in a room, and by feet over some minutes outdoors or along glass. One place for the
 whole walk is then right for no part of it. Here each few seconds of the recording get a small move of their own, so that their depth
 comes to lie on known surfaces: the model of the house, or a walk that is placed. Neighbouring seconds may differ only a little, so
-seconds that see nothing known go with those beside them."""
+seconds that see nothing known go with those beside them.
+
+A long wall says how far away it is, and nothing about where along it one stands. Drawn a few degrees askew here and there, or with a tank's
+door before it, it would seem to: hundreds of maps make much of such a small slant, and pull the walk along by half a foot. So surfaces that
+face nearly the same way count as one way, and a way holds a map only where enough of what the map saw faces it."""
 import numpy as np
 
 import fusion
@@ -13,6 +17,8 @@ SLIDES = .25, .25, .08, np.radians(.7)      # what x, y, z (feet) and the turn u
 MAPS, POINTS = 1.5, 400                     # maps a second, and points of each, that are laid on what is known
 STARTS, GAIN = (.7, 1.5, 3.), .04           # feet: how far to look for what is known, and how much more has to lie on it before looking farther counts
 REACH = 2., 1.5, 1., .7, .5, .4, .3, .3, .3, .3
+ALIKE, LEAST = np.radians(15), .03          # ways that differ by less are one, and the share of a map's points that has to face a way before it holds the map
+THIN = 100                                  # points of each map are enough to find how far to look
 WORTH, OFF = 25, .12                        # a map counts for as many free readings, each good to as many feet
 MOST = 4800                                 # moves at most: four hours. A walk may come from anybody, and its seconds say anything
 
@@ -33,9 +39,23 @@ def looks(s, world, place):
     return out
 
 
+def main_ways(N):
+    """The way that each surface faces, or its opposite, as one of a few: the commonest first, and all within ALIKE of it are the same"""
+    q = N * np.where(N @ [1, .0123, .00456] < 0, -1, 1)[:, None]
+    _, cell, many = np.unique(np.round(q * 15).astype(int) @ [1024, 32, 1], return_inverse=True, return_counts=True)
+    mean = np.stack([np.bincount(cell, q[:, i]) for i in range(3)], 1)
+    mean /= np.linalg.norm(mean, axis=1)[:, None]
+    of, ways = np.full(len(many), -1), []
+    while (of < 0).any():
+        w = mean[np.where(of < 0, many, 0).argmax()]
+        of[(of < 0) & (abs(mean @ w) > np.cos(ALIKE))] = len(ways)
+        ways.append(w)
+    return np.array(ways), of[cell]
+
+
 def find(maps, V, N):
     """V, N: points on what is known, and the way they look. Gives the moves as Place takes them (second, x, y, z, turn); the share of what each
-    map saw of upright surfaces that lies on what is known, before and after (nan where it saw none: a floor fits anywhere); and how strongly each move was held by what it saw, for x, y, z and turn: under 1 it goes by its neighbours.
+    map saw of upright surfaces that lies on what is known, before and after (nan where it saw none: a floor fits anywhere); and how strongly each move was held by what it saw, as 4 x 4 for x, y, z and turn: along a direction with under 1 it goes by its neighbours.
 
     Looking far for the known surfaces finds a slide of feet, but also the wrong wall, and where the walk saw rooms that nobody knows, any wall. So it
     looks near by first, and farther only as long as clearly more of the walk comes to lie on what is known."""
@@ -44,24 +64,31 @@ def find(maps, V, N):
     T = np.array([m[0] for m in maps])
     if not (np.isfinite(T).all() and np.ptp(T) <= (MOST - 1) * EVERY):
         raise SystemExit(f"the seconds of the depth maps are no numbers, or lie more than {(MOST - 1) * EVERY / 3600:.0f} hours apart: no drift can be followed through that")
-    many = [len(m[2]) for m in maps]
-    of = np.repeat(np.arange(len(maps)), many)
-    eye, P, W = np.array([m[1] for m in maps])[of], np.concatenate([m[2] for m in maps]), np.concatenate([m[3] for m in maps])
+
+    def points(most):
+        """The map of each point, its eye, the point, the way it looks, and how many the map has; about so many of a map at most"""
+        every = [max(1, len(m[2]) // most) for m in maps]
+        many = np.array([len(m[2][::e]) for m, e in zip(maps, every)])
+        of = np.repeat(np.arange(len(maps)), many)
+        return of, np.array([m[1] for m in maps])[of], np.concatenate([m[2][::e] for m, e in zip(maps, every)]), np.concatenate([m[3][::e] for m, e in zip(maps, every)]), many
     at = np.linspace(T[0], T[-1], max(2, int(np.ceil((T[-1] - T[0]) / EVERY)) + 1))
     n = len(at)
     i = np.clip(np.searchsorted(at, T, "right") - 1, 0, n - 2)
     b = (T - at[i]) / (at[i + 1] - at[i])
     tree, x = cKDTree(np.c_[V, N * 1.5]), np.zeros((n, 4))
+    ways, way = main_ways(N)
+    faces = ways[way] * np.where(np.einsum("ij,ij->i", ways[way], N) < 0, -1, 1)[:, None]
     slides = np.array(SLIDES) * np.sqrt((at[1] - at[0]) / EVERY)
 
-    def moved(x):
+    def moved(x, seen):
+        of, eye, P, W, _ = seen
         m = ((1 - b)[:, None] * x[i] + b[:, None] * x[i + 1])[of]
         c, s, d = np.cos(m[:, 3]), np.sin(m[:, 3]), P - eye
         turn = lambda v: np.c_[v[:, 0] * c - v[:, 1] * s, v[:, 0] * s + v[:, 1] * c, v[:, 2]]
         return turn(d) + eye + m[:, :3], turn(W)
 
-    def near(x, r):
-        p, w = moved(x)
+    def near(x, r, seen):
+        p, w = moved(x, seen)
         d, j = tree.query(np.c_[p, w * 1.5], distance_upper_bound=r * 1.4, workers=-1)
         ok = np.flatnonzero(np.isfinite(d))
         j = j[ok]
@@ -69,18 +96,21 @@ def find(maps, V, N):
         k = (np.einsum("ij,ij->i", w[ok], N[j]) > .93) & (abs(e) < r)
         return ok[k], j[k], e[k], p
 
-    def laid(x, far):
-        for r in [far, *(r for r in REACH if r < far)]:
+    def laid(x, far, seen, reach):
+        for r in reach:
             for _ in range(3 if r > .5 else 2):
-                x, held = step(x, r, far)
+                x, held = step(x, r, far, seen)
         return x, held
 
-    def step(x, r, far):
+    def step(x, r, far, seen):
+        of, eye, _, _, many = seen
         D, E, g = np.zeros((n, 4, 4)), np.zeros((n - 1, 4, 4)), np.zeros((n, 4))      # blocks on the diagonal, and beside it
-        k, j, e, p = near(x, r)
+        k, j, e, p = near(x, r, seen)
         u, v, m = p[k] - eye[k], N[j], of[k]
-        J = np.c_[v, u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]]
-        w = 1 / (1 + (e / max(r / 3, OFF)) ** 2) * (WORTH / np.array(many)[m]) / max(OFF, r / 4) ** 2
+        w = 1 / (1 + (e / max(r / 3, OFF)) ** 2) / many[m]
+        faced = m * len(ways) + way[j]
+        w = w * (np.bincount(faced, w)[faced] > LEAST) * WORTH / max(OFF, r / 4) ** 2
+        J = np.c_[faces[j], u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]]
         JJ = np.zeros((len(maps), 4, 4))
         np.add.at(JJ, m, J[:, :, None] * J[:, None, :] * w[:, None, None])
         Je = np.stack([np.bincount(m, J[:, c] * w * e, len(maps)) for c in range(4)], 1)
@@ -102,31 +132,46 @@ def find(maps, V, N):
                     band[7 + r - c, c::4] = D[:, r, c]
         return x + solveh_banded(band, (g - zero * x).ravel()).reshape(n, 4), held
 
-    walls = abs(W[:, 2]) < .7
-    seen = np.bincount(of, walls, len(maps))
-
-    def lies(x):
-        k, _, e, _ = near(x, .5)
+    def lies(x, seen):
+        of, _, _, W, many = seen
+        walls = abs(W[:, 2]) < .7
+        saw = np.bincount(of, walls, len(maps))
+        k, _, e, _ = near(x, .5, seen)
         with np.errstate(invalid="ignore"):
-            return np.where(seen >= 20, np.bincount(of[k], walls[k] & (abs(e) < .15), len(maps)) / seen, np.nan)
-    whole = lambda share: float(np.nansum(share * seen) / max(seen[~np.isnan(share)].sum(), 1))
-    first = lies(x)
-    best, held = (whole(first), x, first), None
+            return np.where(saw * 20 >= many, np.bincount(of[k], walls[k] & (abs(e) < .15), len(maps)) / saw, np.nan), saw
+
+    def whole(x, seen):
+        share, saw = lies(x, seen)
+        return float(np.nansum(share * saw) / max(saw[~np.isnan(share)].sum(), 1))
+    few, best = points(THIN), None
     for far in STARTS:
-        y, h = laid(x, far)
-        share = lies(y)
-        if held is None or whole(share) > best[0] + GAIN:
-            best, held = (whole(share), y, share), h
-    return np.c_[at, best[1]], T, first, best[2], np.einsum("ijj->ij", held) * slides ** 2
+        y, _ = laid(x, far, few, [far, *(r for r in REACH if r < far)])
+        lie = whole(y, few)
+        if best is None or lie > best[0] + GAIN:
+            best = lie, y, far
+    every = points(POINTS)
+    y, held = laid(best[1], best[2], every, REACH[-4:])
+    return np.c_[at, y], T, lies(x, every)[0], lies(y, every)[0], held * slides[:, None] * slides
+
+
+def loose(held):
+    """What nothing in view held of a move: x, y, a direction of the plan that is neither, z, turn"""
+    strong, ways = np.linalg.eigh(held[:2, :2])
+    angle = np.degrees(np.arctan2(ways[1, 0], ways[0, 0])) % 180
+    plan = [] if strong[0] >= 1 else ["x", "y"] if strong[1] < 1 else ["x"] if min(angle, 180 - angle) < 10 else ["y"] if abs(angle - 90) < 10 else [f"along {angle:.0f} degrees"]
+    return plan + [a for a, i in (("z", 2), ("turn", 3)) if held[i, i] < 1]
 
 
 def say(moves, T, before, after, held):
-    print("  second       x       y       z    turn   walls on it: before  after   (feet, degrees; a move not held by what was seen then goes by its neighbours)")
-    half = (moves[1, 0] - moves[0, 0]) / 2
+    print("  second       x       y       z    turn   walls on it: before  after   (feet, degrees; a move not held by what was seen then goes by its neighbours. Along 30 degrees: from x toward y)")
+    half, free = (moves[1, 0] - moves[0, 0]) / 2, 0
     for (at, x, y, z, turn), strong in zip(moves, held):
         k = (abs(T - at) <= half) & ~np.isnan(before)
-        loose = [a for a, v in zip(("x", "y", "z", "turn"), strong) if v < 1]
-        print(f"{at:8.0f} {x:+7.2f} {y:+7.2f} {z:+7.2f} {np.degrees(turn):+7.2f}" + (f"{100 * before[k].mean():18.0f}% {100 * after[k].mean():5.0f}%" if k.any() else f"{'no wall seen':>25}") + (f"   not held: {', '.join(loose)}" if loose else ""))
+        what = loose(strong)
+        free += any(w not in ("z", "turn") for w in what)
+        print(f"{at:8.0f} {x:+7.2f} {y:+7.2f} {z:+7.2f} {np.degrees(turn):+7.2f}" + (f"{100 * before[k].mean():18.0f}% {100 * after[k].mean():5.0f}%" if k.any() else f"{'no wall seen':>25}") + (f"   not held: {', '.join(what)}" if what else ""))
+    if free:
+        print(f"{free} of {len(moves)} moves were not held in every direction of the plan, as beside one long wall: along that they are a guess from the moves around them. Check such a stretch with a photo that shows a corner or a door")
 
 
 # ---- one height, or two: a jump of the phone, or a step or ramp of the floor

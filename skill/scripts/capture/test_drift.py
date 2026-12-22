@@ -43,13 +43,54 @@ def test_a_walk_that_slid_is_laid_back():
     off = abs(moves[:, 1:] - np.array([lost(t) for t in moves[:, 0]])) * [12, 12, 12, 180 / np.pi]
     assert np.nanmean(before) < .65 and np.nanmean(after) > .95
     assert off[:, :3].max() < 1.5 and off[:, 3].max() < .7                  # inches and degrees
-    assert (strong[2:-2] > 1).all()
+    assert (np.einsum("mii->mi", strong)[2:-2] > 1).all()
 
 
 def test_a_walk_that_begins_far_off_is_looked_for_farther_away():
     off = [2.2, 1.8, 0]                                                    # feet: more than the first look reaches
     moves, _, before, after, _ = drift.find([(t, eye, p - off, n) for t, eye, p, n in slid(0)[::2]], *room(8000))
     assert np.nanmean(before) < .3 and np.nanmean(after) > .95 and np.allclose(moves[:, 1:4], off, atol=.2)
+
+
+def by_a_wall(askew, stray=0):
+    """30 s along one wall that runs at 30 degrees over the plan, 60 ft long, with a floor. The phone slides .3 ft away from it. The model has one more surface before the wall, turned by
+    `askew` degrees, that the walk truly saw flat; `stray` of the 180 points of each map lie near the end of a pier that they are not of. Gives the maps, the model, and the directions along and across"""
+    def flat(n, turn, at, wide):
+        a = np.radians(30 + turn)
+        w, out = np.array([np.cos(a), np.sin(a), 0]), np.array([np.sin(a), -np.cos(a), 0])
+        return RNG.uniform(-wide, wide, (n, 1)) * w + RNG.uniform(1, 7, (n, 1)) * [0, 0, 1] + at, np.tile(out, (n, 1))
+    a = np.radians(30)
+    along, across = np.array([np.cos(a), np.sin(a), 0]), np.array([np.sin(a), -np.cos(a), 0])
+    floor = lambda n: (RNG.uniform(-1, 1, (n, 1)) * along * 30 + RNG.uniform(0, 6, (n, 1)) * across, np.tile([0., 0, 1], (n, 1)))
+    end = lambda n, at: (RNG.uniform(0, 3, (n, 1)) * across + RNG.uniform(1, 7, (n, 1)) * [0, 0, 1] + at * along, np.tile(along, (n, 1)))
+    model = [flat(6000, 0, 0 * along, 30), flat(2000, askew, .6 * across, 3), floor(4000), end(600, 4)]
+    maps = []
+    for t in np.arange(0, 30, .75):
+        eye = 5 * across + [0, 0, 4]
+        seen = [flat(80, 0, 0 * along, 6), flat(60, 0, .65 * across, 3), floor(40), end(stray, 3.7)]
+        maps.append((t, eye, np.concatenate([p for p, _ in seen]) + .3 * across, np.concatenate([n for _, n in seen])))
+    return maps, *(np.concatenate(v) for v in zip(*model)), along, across
+
+
+@pytest.mark.parametrize("askew, stray", [(8, 0), (0, 4)])
+def test_a_long_wall_does_not_move_a_walk_along_itself(askew, stray):
+    """also where something before it is drawn a few degrees askew, or a few points of something else face along it: both seem to say where along it one stands"""
+    maps, V, N, along, across = by_a_wall(askew, stray)
+    moves, _, _, _, held = drift.find(maps, V, N)
+    assert abs(moves[:, 1:4] @ along).max() < .03 and np.allclose(moves[:, 1:4] @ across, -.3, atol=.07)
+    assert all("along 30 degrees" in drift.loose(h) for h in held)
+
+
+def test_ways_that_are_nearly_the_same_are_one():
+    turned = lambda *degrees: np.array([[np.cos(a), np.sin(a), 0] for a in np.radians(degrees)])
+    ways, of = drift.main_ways(np.concatenate([turned(*[0] * 9, *[90] * 5), turned(8, 188, 180, 30, 97)]))
+    assert np.allclose(abs(ways), [[1, 0, 0], [0, 1, 0], [np.cos(np.pi / 6), .5, 0]], atol=.01) and of.tolist() == [0] * 9 + [1] * 5 + [0, 0, 0, 2, 1]
+
+
+def test_what_held_a_move():
+    wall = lambda degrees: np.outer(w := [np.cos(np.radians(degrees)), np.sin(np.radians(degrees)), 0, 0], w) * 9 + np.diag([0, 0, 9, 9])
+    assert [drift.loose(wall(d)) for d in (0, 90, 120)] == [["y"], ["x"], ["along 30 degrees"]]
+    assert drift.loose(wall(0) + wall(45)) == [] and drift.loose(np.diag([.5, .5, 9, .1])) == ["x", "y", "turn"]
 
 
 @pytest.mark.parametrize("far", [1e6, np.nan, np.inf])
@@ -112,11 +153,11 @@ def test_a_floor_far_off_is_left_out():
 
 
 def test_a_line_for_each_move(capsys):
-    """in feet and degrees; the second one was held along x and y only"""
+    """in feet and degrees; the second one was held along x only"""
     moves = np.array([[0, .5, -.25, 0, np.radians(2)], [3, 1, 0, .1, 0]])
-    drift.say(moves, np.array([0., 1, 3]), np.array([.2, .4, np.nan]), np.array([.8, 1, np.nan]), np.array([[9, 9, 9, 9], [9, 9, .5, .1]]))
-    _, first, second = capsys.readouterr().out.splitlines()
-    assert first.split() == ["0", "+0.50", "-0.25", "+0.00", "+2.00", "30%", "90%"] and second.split()[:5] == ["3", "+1.00", "+0.00", "+0.10", "+0.00"] and second.endswith("no wall seen   not held: z, turn")
+    drift.say(moves, np.array([0., 1, 3]), np.array([.2, .4, np.nan]), np.array([.8, 1, np.nan]), np.array([np.diag([9, 9, 9, 9]), np.diag([9, .9, .5, .1])]))
+    _, first, second, more = capsys.readouterr().out.splitlines()
+    assert first.split() == ["0", "+0.50", "-0.25", "+0.00", "+2.00", "30%", "90%"] and second.split()[:5] == ["3", "+1.00", "+0.00", "+0.10", "+0.00"] and second.endswith("no wall seen   not held: y, z, turn") and more.startswith("1 of 2 moves")
 
 
 def test_maps_in_the_feet_of_the_house():
