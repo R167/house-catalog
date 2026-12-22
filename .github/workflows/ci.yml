@@ -18,6 +18,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  RUSTUP_TOOLCHAIN: 1.95.0
   BUILD_TOOLS: maturin==1.16.0 ziglang==0.17.1 cargo-zigbuild==0.25.1
 
 jobs:
@@ -28,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install --no-self-update
+      - run: rustup toolchain install $RUSTUP_TOOLCHAIN --no-self-update --profile minimal --component clippy,rustfmt
       - run: cargo fmt --check
       - run: cargo clippy --locked --release --all-targets -- -D warnings
       - run: cargo test --locked --release
@@ -50,7 +51,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
-      - run: rustup toolchain install --no-self-update && rustup target add ${{ matrix.target }}
+      - run: rustup toolchain install $RUSTUP_TOOLCHAIN --no-self-update --profile minimal --target ${{ matrix.target }}
       - run: pip install $BUILD_TOOLS
       - run: >
           maturin build --locked --release --zig -m python/Cargo.toml -i python3.11
