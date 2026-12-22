@@ -13,5 +13,9 @@ dependencies = ["numpy>=2"]
 dynamic = ["version"]
 classifiers = ["Programming Language :: Rust", "Programming Language :: Python :: 3", "Topic :: Scientific/Engineering"]
 
+# The list of parts would name the folder that the wheel was built in.
+[tool.maturin.sbom]
+rust = false
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
