@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """Walls, openings and heights of a capture, as faces with names and as distances for the fit. The same as roomcapture.py walls.
 
-usage: walls.py CAPTURE OUTDIR [--house HOUSE (--level NAME | --room SLUG) [--turn 0|90|180|270]] [--world ID] [--scale 1.006]
+usage: walls.py CAPTURE OUTDIR [--house HOUSE (--level NAME | --room SLUG) [--turn 0|90|180|270]] [--place FILE] [--world ID] [--scale 1.006]
 
 Writes to OUTDIR
   walls.json      every wall face, opening, ceiling and floor, with how well it was seen
   walls.png       the same on a plan, with the names
   distances.toml  [[distance]] rows for HOUSE/fit.toml
+  walk.npz        with --house or --place: the cloud in the house, for --place of other commands and for missed.py
 
 The frame is the capture's own: feet, turned so that the walls lie along x and y, from the lowest floor up. x and y are not those of the house. With
 --house, the place of the capture in that level of the house is looked for: then everything is in the house's frame, and the faces have the names that
 house.toml gives them. --room says in which room most of the photos were taken; without it one room alone can fit in several places. --turn takes one of
-the four ways to lay it, where the best one is wrong. Without --house the rows are comments, as the fit knows only those names. Needs numpy, pillow and
+the four ways to lay it, where the best one is wrong. --place takes a place that is known, and looks for none: the walk.npz of missed.py align, or the
+capture's record from catalog_get as JSON. Where it finds the place itself, it prints the numbers for the record. z is over the floor. Without --house the rows are comments, as the fit knows only those names. Needs numpy, pillow and
 ffmpeg; --house needs shapely. Takes about 35 s for each minute of the walk."""
 import argparse
 import json
@@ -28,6 +30,7 @@ from PIL import Image, ImageDraw
 
 import checked
 import fusion
+import place as places
 import roomcapture
 
 FT = 1 / .3048
@@ -38,7 +41,9 @@ CELL = .05  # m, along a wall and up it
 def heading(p, n):
     """how far the walls are turned from the axes, in radians: the turn at which upright surfaces, seen from above, lie in the fewest and fullest lines"""
     side = abs(n[:, 1]) < .2
-    p, n = p[side][::max(1, side.sum() // 200_000)], n[side][::max(1, side.sum() // 200_000)]
+    p, n = p[side], n[side]
+    some = lot(p) < 200_000 / max(1, len(p))
+    p, n = p[some], n[some]
     x, y, a = p[:, 0], -p[:, 2], np.arctan2(-n[:, 2], n[:, 0])
 
     def full(turn):
@@ -46,18 +51,27 @@ def heading(p, n):
         total = 0
         for w, facing in ((u, np.cos(b)), (v, np.sin(b))):
             for sign in (1, -1):
-                w_ = w[facing * sign > .95]
-                total += (np.histogram(w_, np.arange(w_.min(), w_.max() + .02, .01))[0].astype(float) ** 2).sum() if len(w_) > 9 else 0
+                line = np.floor(w[facing * sign > .95] / .01).astype(int)
+                total += (np.bincount(line - line.min()).astype(float) ** 2).sum() if len(line) > 9 else 0
         return total
     turn = max(np.radians(np.arange(0, 90, 1.)), key=full)
     for step in (.25, .05):
         turn = max(turn + np.radians(np.arange(-5, 6) * step), key=full)
-    return float(turn)
+    a, b, c = (full(turn + np.radians(d)) for d in (-.05, 0, .05))
+    return float(turn + np.radians(.05) * np.clip((c - a) / max(4 * b - 2 * a - 2 * c, 1e-9), -.5, .5))  # the top of the curve through the three
+
+
+def lot(p):
+    """a number from 0 to 1 for each point, out of its place alone: so the same ones are drawn, whatever their order and whoever else is there"""
+    i = np.ascontiguousarray(p, "<f4").view("<u4").reshape(-1, 3).astype(np.uint64)
+    h = i[:, 0] * np.uint64(0x9E3779B97F4A7C15) ^ i[:, 1] * np.uint64(0xC2B2AE3D27D4EB4F) ^ i[:, 2] * np.uint64(0x165667B19E3779F9)
+    h = (h ^ h >> np.uint64(29)) * np.uint64(0xBF58476D1CE4E5B9)
+    return (h >> np.uint64(32)).astype(float) / 2 ** 32
 
 
 def best(values, step):
     """the middle of the fullest place in a list of numbers"""
-    h, e = np.histogram(values, np.arange(values.min() - step, values.max() + 2 * step, step))
+    h, e = np.histogram(values, np.arange((np.floor(values.min() / step) - 1) * step, values.max() + 2 * step, step))
     return e[int(np.argmax(h))] + step / 2
 
 
@@ -115,8 +129,8 @@ def faces(p, n, high):
             at = float(np.median(q[near][:, k]))
             near = abs(q[:, k] - at) < .035
             here, along = q[near], q[near][:, 1 - k]
-            low = along.min()
-            grid = np.zeros((int((along.max() - low) / CELL) + 1, int((high + .4) / CELL) + 1), bool)
+            low = np.floor(along.min() / CELL) * CELL
+            grid = np.zeros((int((along.max() - low) / CELL) + 2, int((high + .4) / CELL) + 1), bool)
             grid[((along - low) / CELL).astype(int), (here[:, 2] / CELL).astype(int)] = True
             for a, b in runs(grid.sum(1) * CELL > .25, int(2.6 / CELL)):  # over doorways and windows: they are found in it after this
                 tall = grid[a:b + 1].any(0).sum() * CELL
@@ -244,6 +258,13 @@ def sides(folder, level, room):
     return level, found, d.region(d.rooms[room]["outline"]) if room else None
 
 
+def sides_floor(folder, level):
+    """how high a level's floor is in the house, in feet"""
+    from describe import Description
+    d = Description(folder)
+    return float(d.number(d.levels[level]["floor"]))
+
+
 def nearest(face, edges, limit):
     """the side of a room that looks the same way and lies nearest to a face (axis, sign, at, lo, hi in feet): how far off, the side, and how many feet they share"""
     axis, sign, at, lo, hi = face
@@ -251,7 +272,18 @@ def nearest(face, edges, limit):
     return min((f for f in near if f[0] < limit and f[2] > min(1., .4 * (hi - lo))), key=lambda f: f[0], default=None)
 
 
-def place(found, edges, level, plan, eye, turn):
+def trust(f, high):
+    """How much a face says about where a wall is. What ends below the ceiling or stands askew may be an open door, a cupboard or a curtain."""
+    return f["area"] * (1 if f["top"] > high - .3 else .4) * (1 if abs(f["lean"]) < 1 else .4)
+
+
+def middle(values):
+    """of (value, weight) the one with half of the weight on each side"""
+    v, w = np.array(sorted(values)).T
+    return float(v[np.searchsorted(np.cumsum(w), w.sum() / 2)])
+
+
+def place(found, edges, level, plan, eye, turn, high):
     """the quarter turns to the left, and the move in feet, that lay the most wall on walls of the description, with the camera in the room that was named"""
     from shapely.geometry import Point
     flat = [(f["axis"], f["sign"], f["at"] * FT, f["lo"] * FT, f["hi"] * FT) for f in found]
@@ -271,9 +303,36 @@ def place(found, edges, level, plan, eye, turn):
     score, q, x, y, hit, flat = tries[0]
     if not score:
         sys.exit("no wall of the capture fits that level of the house: is it the right one, or is the description more than half a foot off?")
-    move = [float(np.median([f[1].value - a[2] for f, a in zip(hit, flat) if f and a[0] == k] or [(x, y)[k]])) for k in (0, 1)]
-    print(f"on level {level}: turned {90 * q} degrees. Feet of wall that lie on walls of the house, by turn: {ways}" + "   NOT CERTAIN: compare walls.png with the house" * (turn is None and tries[1][0] > .75 * score))
-    return q, move
+    move, rests = [x, y], [[], []]
+    for limit in (.6, .4):                                                  # again from where that leaves it
+        on = {}
+        for f, face in zip(found, flat):
+            axis, sign, at, lo, hi = face
+            if e := nearest((axis, sign, at + move[axis], lo + move[1 - axis], hi + move[1 - axis]), edges, limit):
+                on.setdefault((axis, sign, e[1].value), []).append((trust(f, high) * (1 if isinstance(e[1].spec, str) else .4), e[1].value - at, e[1].spec))
+        # Two faces that lie on one wall of the house are that wall and something before it: only the better one counts. And a side
+        # that has a name was measured more often than one that is a mere number in a room's outline.
+        rests = [[max(v, key=lambda v: v[0]) for k, v in on.items() if k[0] == axis] for axis in (0, 1)]
+        move = [middle([(v, min(w, 1)) for w, v, _ in r]) if r else m for r, m in zip(rests, move)]
+    certain = turn is not None or tries[1][0] <= .75 * score
+    print(f"on level {level}: turned {90 * q} degrees. Feet of wall that lie on walls of the house, by turn: {ways}" + "   NOT CERTAIN: compare walls.png with the house" * (not certain))
+    for letter, r, m in zip("xy", rests, move):
+        off = max((abs(v - m) for _, v, _ in r), default=0)
+        if len(r) < 2 or off > .25:
+            certain = False
+            print(f"UNSURE ALONG {letter}: " + (f"the walls it rests on disagree by up to {off * 12:.0f} in ({', '.join(str(n) for *_, n in r)})" if len(r) > 1 else f"it rests on one wall, {r[0][2]}" if r else "no wall holds it") +
+                  f": all {letter} may be off by as much. Check one more {letter} with a photo: point S ID X Y --on ... --place walk.npz")
+    return q, move, certain
+
+
+def before(found, high):
+    """What stands close before a wall and ends lower than that: an open door, a cupboard. It is no wall, and measures nothing."""
+    for f in found:
+        for g in found:
+            gap = (f["at"] - g["at"]) * f["sign"]
+            shared = min(f["hi"], g["hi"]) - max(f["lo"], g["lo"])
+            if f["way"] == g["way"] and .05 < gap < .35 and shared > .5 * (f["hi"] - f["lo"]) and f["top"] < min(g["top"] - .15, high - .25):
+                f["before"] = g
 
 
 # ---- what comes out
@@ -284,9 +343,10 @@ def ft(v):
 def report(found, p, n, ceilings):
     """numbers the faces from left to right and from near to far, and puts everything in feet"""
     rows, holes = [], []
+    named = {}
     for axis, letter in enumerate("xy"):
         for i, f in enumerate(sorted((f for f in found if f["axis"] == axis), key=lambda f: (round(f["at"], 2), f["lo"])), 1):
-            f["name"] = f"{letter}{i}"
+            f["name"] = named[id(f)] = f"{letter}{i}"
             over = [z for z, _, q in ceilings if ((q[:, axis] - f["at"]) * f["sign"] > .05).any() and (abs(q[:, axis] - f["at"] - f["sign"] * .4) < .3).any() and (abs(q[:, 1 - axis] - (f["lo"] + f["hi"]) / 2) < .5).any()]
             rows.append(dict(name=f["name"], looks=f["way"], at=ft(f["at"]), along=[ft(f["lo"]), ft(f["hi"])], z=[ft(f["bottom"]), ft(f["top"])], ceiling=ft(min(over)) if over else None, square_feet=round(f["area"] * FT ** 2, 1),
                              lean_deg=round(f["lean"], 2), rough_in=round(f["rough"] * FT * 12, 2), **({"second_layer_in": f["second"]} if "second" in f else {})))
@@ -295,12 +355,15 @@ def report(found, p, n, ceilings):
                 fine = jamb(f, p, n, lo, 1), jamb(f, p, n, hi, -1)
                 a, b = (v if v is not None else w for v, w in zip(fine, (lo, hi)))
                 holes.append(dict(face=f["name"], kind=o["kind"], along=[ft(a), ft(b)], width=ft(b - a), sill=ft(o["sill"]), head=ft(o["head"]), jambs_seen=[v is not None for v in fine], bounded=bool(o["sure"])))
+    for f in found:
+        if "before" in f:
+            next(r for r in rows if r["name"] == f["name"])["before"] = named[id(f["before"])]
     return rows, holes
 
 
 def pairs(rows, names):
     """two faces that look at each other with nothing nearer between them, and the two sides of a wall. Between two walls of the house only a third one counts, as all else is furniture."""
-    out = []
+    out, rows = [], [r for r in rows if "before" not in r]
     for a in rows:
         for b in rows:
             gap = b["at"] - a["at"]
@@ -360,6 +423,7 @@ def options(p):
     p.add_argument("--level", help="name of the level in house.toml that the walk was on")
     p.add_argument("--room", help="slug of the room in house.toml where most of the photos were taken")
     p.add_argument("--turn", type=int, choices=(0, 90, 180, 270), help="degrees, where the best way to lay it is wrong")
+    p.add_argument("--place", metavar="FILE", help="where the walk lies, if that is known: a walk.npz, or the capture's record from catalog_get as JSON with frame_x, frame_y, frame_z and frame_rotation")
     p.add_argument("--world", help="id of a world, from roomcapture.py info; else the one with the most photos")
     p.add_argument("--scale", type=float, default=1.006, help="what lengths across a room are multiplied by (1.006)")
     return p
@@ -379,18 +443,23 @@ def run(s, a):
         sys.exit("--house needs --level or --room, and they need --house")
     if a.house and not (a.house / "house.toml").exists():
         sys.exit(f"no house.toml in {a.house}")
+    if a.place and a.turn is not None:
+        sys.exit("--place says how it is turned: leave --turn out")
     world = s.world(a.world)
+    known = places.load(a.place, s, world) if a.place else None
     a.out.mkdir(parents=True, exist_ok=True)
     cloud = fusion.kept(s, world)
     p, n = cloud["p"], cloud["n"]
-    turn = heading(p, n)
+    turn = -known.turn if known else heading(p, n)
     frame = Frame(turn, 0)
     q, w = frame.points(p), frame.ways(n)
     floors = [f for f in levels(q, w, 1) if f[1] > 1]
     if not floors:
         sys.exit("no floor was seen: a walk has to show it")
     frame.floor = min(f[0] for f in floors if f[1] > .3 * floors[0][1])
-    if not a.house:
+    if known:
+        frame.low = np.array([*-known.move[:2] / FT, 0])
+    elif not a.house:
         frame.low = np.array([*np.percentile(q[:, :2], .5, axis=0), 0])
     q = frame.points(p)
     ceilings = [c for c in levels(q, w, -1) if c[0] > 1.8]
@@ -398,17 +467,21 @@ def run(s, a):
     found = faces(q, w, high)
     if a.house:
         level, edges, plan = sides(a.house, a.level, a.room)
+    if a.house and not known:
         eye = frame.points([np.median([t.cam.origin for t in s.stills.values() if t.world == world], axis=0)])[0] * FT if a.room else (0, 0)
-        quarters, move = place(found, edges, level, plan, eye, a.turn)
+        quarters, move, certain = place(found, edges, level, plan, eye, a.turn, high)
         frame = Frame(turn - quarters * np.pi / 2, frame.floor)
         frame.low = np.array([-move[0] / FT, -move[1] / FT, 0])
         q, w = frame.points(p), frame.ways(n)
         ceilings, found = [c for c in levels(q, w, -1) if c[0] > 1.8], faces(q, w, high)
+        known = places.Place(quarters * np.pi / 2 - turn, [*move, sides_floor(a.house, level) - frame.floor * FT], world=world)
     look_through(s, world, frame, found)
+    before(found, high)
     rows, holes = report(found, q, w, ceilings)
     what = lambda many: [dict(z=ft(z), square_feet=round(area * FT ** 2, 1), x=[ft(v) for v in np.percentile(c[:, 0], [1, 99])], y=[ft(v) for v in np.percentile(c[:, 1], [1, 99])]) for z, area, c in many]
     names = {}
-    for r in sorted(rows, key=lambda r: -r["square_feet"]) if a.house else []:  # of two that lie on one wall the larger has its name
+    sure = {f["name"]: trust(f, high) for f in found}
+    for r in sorted((r for r in rows if "before" not in r), key=lambda r: -sure[r["name"]]) if a.house else []:  # of two that lie on one wall the better has its name
         f = nearest(("xy".index(r["name"][0]), 1 if r["looks"][0] == "+" else -1, r["at"], *r["along"]), edges, .5)
         if f and isinstance(f[1].spec, str) and f[1].spec not in names.values():
             names[r["name"]] = r["face"] = f[1].spec
@@ -418,12 +491,17 @@ def run(s, a):
     (a.out / "distances.toml").write_text(rows_of(rows, names, a.scale, s.info["id"]))
     picture(rows, holes, q, a.out / "walls.png")
     for r in rows:
-        print(f"{r['name']:4} {r.get('face', '') + format(r['off_in'], '+.1f') + ' in' if 'face' in r else '':18} looks {r['looks']}  at {r['at']:7.2f}  from {r['along'][0]:6.2f} to {r['along'][1]:6.2f}  up to {r['z'][1]:5.2f}  {r['square_feet']:6.1f} sq ft  flat to {r['rough_in']:.2f} in" + f"  leans {r['lean_deg']:+.1f} deg" * (abs(r["lean_deg"]) > .5) + (f"  second layer {r['second_layer_in']:+.1f} in" if "second_layer_in" in r else ""))
+        print(f"{r['name']:4} {r.get('face', '') + format(r['off_in'], '+.1f') + ' in' if 'face' in r else '':18} looks {r['looks']}  at {r['at']:7.2f}  from {r['along'][0]:6.2f} to {r['along'][1]:6.2f}  up to {r['z'][1]:5.2f}  {r['square_feet']:6.1f} sq ft  flat to {r['rough_in']:.2f} in" + f"  leans {r['lean_deg']:+.1f} deg" * (abs(r["lean_deg"]) > .5) + (f"  second layer {r['second_layer_in']:+.1f} in" if "second_layer_in" in r else "") + (f"  STANDS CLOSE BEFORE {r['before']} AND ENDS LOWER: an open door or a cupboard, not the wall" if "before" in r else ""))
     for o in holes:
         print(f"{o['kind']} in {o['face']}: from {o['along'][0]:.2f} to {o['along'][1]:.2f}, {o['width']:.2f} wide, sill {o['sill']:.2f}, head {'not seen' if o['head'] is None else format(o['head'], '.2f')}" + "  (a jamb was not seen: up to 2 in too wide)" * (not all(o["jambs_seen"])) + "  (not wall on all sides: look)" * (not o["bounded"]))
     for name, many in (("floor", doc["floors"]), ("ceiling", doc["ceilings"])):
         for c in many:
             print(f"{name} at {c['z']:.2f}, {c['square_feet']:.0f} sq ft, x {c['x'][0]:.1f} to {c['x'][1]:.1f}, y {c['y'][0]:.1f} to {c['y'][1]:.1f}")
+    if known:
+        places.save(a.out / "walk.npz", known, s, p, n, cloud["c"])
+    if known and not a.place:
+        off = sorted(abs(r["off_in"]) for r in rows if "face" in r)
+        print("\n" + "\n".join(places.record(known, f"{len(off)} walls, typically {np.median(off):.1f} in off, the worst {off[-1]:.1f} in" + ", NOT CERTAIN, so do not record it yet: settle the lines in capitals above" * (not certain) if off else "no wall", places.elsewhere(s, world))))
 
 
 if __name__ == "__main__":

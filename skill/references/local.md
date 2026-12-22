@@ -13,6 +13,8 @@ The toolkit is this skill as a folder: its pages, its scripts and an example hou
 | Take the walls, openings and heights out of a walk, make one cloud of its depth | `capture/roomcapture.py walls`, `fuse` | |
 | Take frames out of a walk's video | `capture/roomcapture.py frames` | `house_look`: the photos |
 | Place a walk or one photo in the house, by the model or by walls that are known | `missed.py align` | |
+| Measure in house feet: on a known wall, one point in several photos, a box | `capture/roomcapture.py point`, `box`, `quad` with `--place` | `house_measure`: in one photo |
+| Cut parts out of photos, find who shows a place | `capture/roomcapture.py crop`, `sees` | `house_look` with `crop` |
 | Say where a wall, step, floor or ceiling is in a walk, in house feet | `missed.py face` | `house_measure`: one photo |
 | Compare the model's walls, floors and ceilings with walks, room by room | `missed.py faces` | `house_model`: with the laser readings |
 | Draw a slice through a walk, over the model or alone | `missed.py cut` | |
@@ -89,6 +91,7 @@ Measured on an Apple M1 Max that was busy with other work:
 | `walls` | 35 s | 2 min 45 s |
 | `fuse` | 30 s, and a second when it was made before | 2 min |
 | `depth` | 15 s | 1 min 5 s |
+| `sees` | 1 s | 4 s |
 | all others | | a second or few |
 
 Run these four in the background and go on. Several walks at once work, each in a process of its own.

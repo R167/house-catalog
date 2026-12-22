@@ -179,6 +179,12 @@ def sharpness(rgb):
     return float(np.var(4 * g[1:-1, 1:-1] - g[:-2, 1:-1] - g[2:, 1:-1] - g[1:-1, :-2] - g[1:-1, 2:]))
 
 
+def turned(cam):
+    """Degrees clockwise that make the picture of a camera upright"""
+    up = cam.T[1, :3]
+    return (0 if up[1] >= 0 else 180) if abs(up[1]) >= abs(up[0]) else 90 if up[0] < 0 else 270
+
+
 def save_frames(s, out, times, window=0.25, upright=True):
     """For each time the sharpest picture within `window` seconds. Returns what was written."""
     st, made = Stream(s), []
@@ -195,8 +201,7 @@ def save_frames(s, out, times, window=0.25, upright=True):
             continue
         r, rgb = best
         im, cam = Image.fromarray(rgb), st.camera(r)
-        up = cam.T[1, :3]
-        turn = (0 if up[1] >= 0 else 180) if abs(up[1]) >= abs(up[0]) else 90 if up[0] < 0 else 270
+        turn = turned(cam)
         if upright and turn:
             im = im.transpose({90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}[turn])
         name = os.path.join(out, f"t{r['t']:08.3f}.jpg")

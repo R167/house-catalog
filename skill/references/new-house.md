@@ -60,7 +60,8 @@ $PY -I $R walls CAPTURE.zip OUT --house HOUSE --room SLUG    # when the room is 
 It lists the wall faces, the doors and windows, and the heights of floor and
 ceiling, in feet, and draws them in `OUT/walls.png`. Look at that picture beside
 the photos before you use a number: a cupboard front or an open door is a flat
-upright face too, and gets a line like a wall.
+upright face too. One that stands close before a wall and ends lower is marked `STANDS CLOSE BEFORE`.
+Others get a line like a wall.
 
 - **First run, no house yet.** The frame is the capture's own, and x and y can be
   swapped or turned against the house. Take lengths from it, not places.
@@ -69,6 +70,7 @@ upright face too, and gets a line like a wall.
   be right to about half a foot. `NOT CERTAIN` means that another way to lay it
   fits nearly as well: the room is wrong, or it is nearly square and little was
   seen. Compare the picture with the plan, and pick another way with `--turn`.
+  `UNSURE ALONG` means that one wall alone holds it that way, or that its walls disagree.
 - **Into the fit.** `OUT/distances.toml` has `[[distance]]` rows with the names of
   your faces. Copy those that are right into `HOUSE/fit.toml` (step 3). A laser
   reading across the same two walls counts for more.

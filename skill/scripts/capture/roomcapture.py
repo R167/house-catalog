@@ -9,8 +9,12 @@ Look closer, and measure:
 
   roomcapture.py frames S OUT T [T ...]      the sharpest video picture near each time (seconds, or FROM-TO/STEP), with its camera in OUT/frames.json; --sheet: also all on one picture
   roomcapture.py point  S ID X Y             3D point behind a pixel. Pixels are those of the upright photos that start and views write
+                        ... --on y=20        several pixels on a plane that is known, how far apart, and what the depth says there
+                        --join ID X Y ID X Y one point that several photos show, and by how much each misses it
   roomcapture.py box    S ID X0 Y0 X1 Y1     size and place of the object in a box
   roomcapture.py quad   S ID X Y X Y X Y X Y the same for a flat thing on a wall, by its corners (clockwise from top left)
+  roomcapture.py crop   S OUT.jpg ID X0 Y0 X1 Y1 [ID ...]   parts of photos, cut from the full ones; --grid: lines with the pixels to give to the others
+  roomcapture.py sees   S OUT X Y Z          the photos and seconds of the video that show a point, best first, with a ring where it is
   roomcapture.py walls  S OUT [--house ...]  walls, openings and heights, also with the names and in the frame of a described house
   roomcapture.py fuse   S OUT.ply [WORLD]    every depth map put together: cleaned, with normals and colour (stills: only the photos' depth; rate=5: only so many of the recorded maps a second)
 
@@ -27,7 +31,8 @@ And:
   roomcapture.py cloud  S OUT.ply [WORLD]    coloured point cloud of the photos' depth
   roomcapture.py map    S OUT.png [WORLD]    top-down plan with the marks
 
-COMMAND --help says more. Lengths are metres, but feet in walls.
+COMMAND --help says more. Lengths are metres, but feet in walls. With --place FILE, point, box, quad and sees speak feet of the house, z up. FILE is the
+walk.npz of missed.py align or of walls --house, or the capture's record from the catalog as JSON, if it has frame_x, frame_y, frame_z and frame_rotation.
 
 Slow ones, for each minute of the walk: start about 40 s, walls 35 s, fuse 30 s, depth 15 s, and on a busy computer more. Run them in the background and go on
 with something else. walls and fuse share one cloud, which is kept in
@@ -1037,7 +1042,7 @@ def write_views(s, out, sheet):
 
 
 def write_sheets(out, pictures, side=2000, least=230):
-    """OUT/sheet.jpg: (picture, words) side by side, as large as they fit, the words over each. sheet-2.jpg and on where they would get too small."""
+    """OUT/sheet.jpg, or OUT if that is a .jpg: (picture, words) side by side, as large as they fit, the words over each. sheet-2.jpg and on where they would get too small."""
     import depthview
     left, n, bar, gap = list(pictures), 0, 24, 6
     while left:
@@ -1063,7 +1068,8 @@ def write_sheets(out, pictures, side=2000, least=230):
             depthview.say_at(ImageDraw.Draw(cell), (2, 1), words, 18, halo=0)
             cells.append(cell)
         n += 1
-        path = os.path.join(out, "sheet.jpg" if n == 1 else f"sheet-{n}.jpg")
+        base = out[:-4] if out.endswith(".jpg") else os.path.join(out, "sheet")
+        path = base + (".jpg" if n == 1 else f"-{n}.jpg")
         depthview.flow(cells, min(side, sum(c.width + gap for c in cells)), gap).save(path, quality=88)
         print(path)
         left = left[len(now):]
@@ -1158,9 +1164,23 @@ def parser():
     command("floors", "The floors that were seen (y in metres, in the capture's axes), and over which of them each press is.")
     command("views", "Writes each photo upright, at most 1600 pixels long, as OUT/ID.jpg. The pixels of the other commands are those of these pictures.",
             ("OUT", dict(nargs="?", help="folder to write to; else beside the capture")), sheet)
-    command("point", "The surface point behind a pixel, as JSON. Metres, in the capture's axes, y up.", photo, *pixels("X", "Y"))
-    command("box", "Size and place of the object in a box, as JSON. Metres. The box may include some floor and wall around it.", photo, *pixels("X0", "Y0", "X1", "Y1"))
-    command("quad", "A flat thing on a wall, by its four corners, clockwise from top left, as JSON. Metres.", photo, *pixels("X1", "Y1", "X2", "Y2", "X3", "Y3", "X4", "Y4"))
+    place = ("--place", dict(metavar="FILE", help="answer in feet of the house, z up. FILE is the walk.npz of missed.py align or of walls, or the capture's record from catalog_get as JSON, if it has frame_x, frame_y, frame_z and frame_rotation"))
+    photo_too = ("ID", dict(help="number of the photo, such as 0012, or a picture that frames wrote, such as OUT/t0012.345.jpg, with pixels of that file"))
+    command("point", "The surface point behind a pixel, as JSON. Metres, in the capture's axes, y up; or feet of the house with --place.\n\n"
+            "  point S 0012 700 940                                         by the depth\n"
+            "  point S 0012 700 900 730 980 --on y=20 --place walk.npz    where they meet a wall that is known, how far apart, and what the depth says\n"
+            "  point S --join 0012 700 940 0014 220 610 --place walk.npz       one point that several photos show, and by how much each misses it\n\n"
+            "With several pixels, --on or --join it prints lines, not JSON.",
+            ("ID", dict(help=photo_too[1]["help"])), ("XY", dict(nargs="+", metavar="X Y", help="pixel of the upright photo, as views writes it. Several pairs may follow; with --join, ID X Y of the next photos")),
+            ("--on", dict(metavar="z=4", help="a plane that the pixels lie on, in the units of the answer: feet of the house with --place, else metres with y up")), ("--join", dict(action="store_true", help="the same point in several photos")), place)
+    command("box", "Size and place of the object in a box, as JSON. Metres, or feet with --place. The box may include some floor and wall around it.", photo_too, *pixels("X0", "Y0", "X1", "Y1"), place)
+    command("quad", "A flat thing on a wall, by its four corners, clockwise from top left, as JSON. Metres, or feet with --place.", photo_too, *pixels("X1", "Y1", "X2", "Y2", "X3", "Y3", "X4", "Y4"), place)
+    command("crop", "Parts of photos, cut from the full picture, by the pixels of the views images. One is written as it is, several side by side with their names.",
+            ("OUT", dict(metavar="OUT.jpg")), ("what", dict(nargs="+", metavar="ID X0 Y0 X1 Y1", help="photo, or picture that frames wrote, and the box in it. Several may follow")),
+            ("--grid", dict(action="store_true", help="lines, labelled with the pixels to give to point, box and quad")))
+    command("sees", "The photos and seconds of the video that show a point, best first, with its pixel and whether something is in the way. Writes OUT/sheet.jpg:\n"
+            "1.6 m around the point in each, with a ring where it is. Takes about 10 s for each minute of the walk.", out,
+            *[(n, dict(type=float, help="the point: metres in the capture's axes, y up; or feet of the house with --place")) for n in "XYZ"], place)
     command("cloud", "Coloured point cloud of the photos' depth, as PLY. Metres, y up. fuse makes a better one.", ("OUT", dict(metavar="OUT.ply")), world)
     command("map", "Plan from above with the walls and the marks: x to the right, z down.", ("OUT", dict(metavar="OUT.png")), world)
     command("fuse", "Every depth map put together, as PLY with normals and colours. Metres, y up. Takes about 30 s for each minute of the walk.", ("OUT", dict(metavar="OUT.ply")),
@@ -1180,6 +1200,15 @@ def main(argv):
     s, cmd = Session(a.S), a.command
     if cmd in ("cloud", "map", "fuse"):                                  # known to be writable before the work, not after it
         os.makedirs(os.path.dirname(os.path.abspath(a.OUT)), exist_ok=True)
+    def where():
+        import place
+        return place.load(a.place, s) if a.place else None
+
+    def measured(t, r):
+        """One answer as JSON, in the units that were asked for"""
+        p = where()
+        measure.fits(t, p)
+        print_json(measure.in_house(r, p))
     if cmd == "start":
         start(s, a.OUT)
     elif cmd == "info":
@@ -1193,13 +1222,39 @@ def main(argv):
         write_views(s, out, a.sheet)
         print(out)
     elif cmd == "point":
-        t = s.still(a.ID)
-        t.inside(a.X, a.Y)
-        print_json(t.measure_point(a.X, a.Y))
+        import measure
+        if a.join:
+            words = [a.ID, *a.XY]
+            if a.on or len(words) % 3 or len(words) < 6:
+                sys.exit("--join takes ID X Y of two photos or more" + " and no --on" * bool(a.on))
+            measure.join(s, [(words[i], *numbers(words[i + 1:i + 3])) for i in range(0, len(words), 3)], where())
+        else:
+            xy = numbers(a.XY)
+            if len(xy) % 2:
+                sys.exit(f"point {a.ID}: X is there without its Y; it takes ID X Y")
+            xy = list(zip(xy[::2], xy[1::2]))
+            if a.on or len(xy) > 1:
+                measure.points(s, a.ID, xy, where(), a.on)
+            else:
+                t = measure.picture(s, a.ID)
+                t.inside(*xy[0])
+                measured(t, t.measure_point(*xy[0]))
     elif cmd == "box":
-        print_json(s.still(a.ID).measure_box(a.X0, a.Y0, a.X1, a.Y1))
+        import measure
+        t = measure.picture(s, a.ID)
+        measured(t, t.measure_box(a.X0, a.Y0, a.X1, a.Y1))
     elif cmd == "quad":
-        print_json(s.still(a.ID).measure_quad([(a.X1, a.Y1), (a.X2, a.Y2), (a.X3, a.Y3), (a.X4, a.Y4)]))
+        import measure
+        t = measure.picture(s, a.ID)
+        measured(t, t.measure_quad([(a.X1, a.Y1), (a.X2, a.Y2), (a.X3, a.Y3), (a.X4, a.Y4)]))
+    elif cmd == "crop":
+        import measure
+        if not a.OUT.endswith(".jpg"):
+            sys.exit(f"{a.OUT}: the name of what crop writes ends in .jpg")
+        measure.crop(s, a.OUT, a.what, a.grid)
+    elif cmd == "sees":
+        import measure
+        measure.sees(s, a.OUT, (a.X, a.Y, a.Z), where())
     elif cmd == "cloud":
         P, C = s.cloud(s.world(a.WORLD))
         write_ply(a.OUT, P, C)
@@ -1227,6 +1282,13 @@ def main(argv):
         import walls
         walls.run(s, a)
         say_problems(s)
+
+
+def numbers(words):
+    try:
+        return [float(w) for w in words]
+    except ValueError:
+        sys.exit(f"{' '.join(words)}: a pixel is two numbers, X Y")
 
 
 def print_json(r):

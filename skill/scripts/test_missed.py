@@ -231,6 +231,22 @@ class Missed(unittest.TestCase):
         world = np.c_[raw[:, 0], raw[:, 2], -raw[:, 1]] / F
         self.assertLess(np.abs(p - true((world - synth.ORIGIN) @ synth.M * F)).max(), .06)
 
+    def test_align_place(self):
+        """what align prints for the catalog puts the walk there again, without a model"""
+        fields = json.loads(re.search(r'^  (\{"attrs".*)$', self.said, re.M)[1])
+        self.assertIn("how well it fits:", self.said)
+        self.assertRegex(self.said, "not true of the photos 0007")
+        (self.at / "record.json").write_text(json.dumps({"entities": [fields]}))
+        out = self.at / "again.npz"
+        said = run("align", self.zip, self.ply, out, "--place", self.at / "record.json")
+        self.assertNotIn("WARNING", said)
+        self.assertNotIn("catalog_apply", said)
+        a, b = np.load(self.walk), np.load(out)
+        self.assertLess(np.abs(a["P"] - b["P"]).max(), .003)
+        self.assertEqual(str(b["held"]), "xyz")
+        self.assertIn("lacks frame_x", run("align", self.zip, self.ply, out, "--place", self.at / "house.json"))
+        self.assertIn("leave the model", run("align", self.glb, self.zip, self.ply, out, "--place", self.at / "record.json"))
+
     def test_align_faces(self):
         """walls that are known place it as well as the model does; a wrong one is said to be off"""
         out = self.at / "faces.npz"
@@ -251,6 +267,7 @@ class Missed(unittest.TestCase):
         said = run("align", self.ply, out)
         self.assertEqual(len(re.findall("WARNING: nothing held [xy]: its 0 is where the phone began", said)), 2, said)
         self.assertEqual(str(np.load(out)["held"]), "z")
+        self.assertNotIn("catalog_apply", said)
         self.assertAlmostEqual(lines(run("face", out, "z+;-20,20;-20,20;-1,1"), "photo")[0][0], 0, delta=.03)
         said = run("align", self.ply, out, "--face", f"y-={Y0}")
         self.assertRegex(said, "nothing held x")

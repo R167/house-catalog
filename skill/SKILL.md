@@ -201,8 +201,9 @@ Output shows the inside of a house, so write it to a folder outside git.
 - `scripts/capture/roomcapture.py`: reads a capture zip. `start` comes first: it prints
   all speech and the marks, and makes a sheet of the photos, pictures of what the depth holds, and
   the walls ([references/walks.md](references/walks.md), "Start here"). Then there are commands for the point behind a
-  pixel, the size of a thing in a box, pictures out of the video, one cloud of all depth, and
-  the walls in the frame of a described house. `--help` lists them, `COMMAND --help` says more.
+  pixel, the size of a thing in a box, one point in several photos, parts of photos, who shows a
+  place, pictures out of the video, one cloud of all depth, and the walls, all in feet of the house
+  once the walk is placed. `--help` lists them, `COMMAND --help` says more.
 
 - `scripts/missed.py`: places a walk in the house (`align`), says where a surface
   is in it (`face`) and how far the model's walls are off (`faces`), lists what the

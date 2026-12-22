@@ -164,7 +164,7 @@ def walk_of(capture,cloud):
         if not os.path.exists(capture): stop(f'there is no capture {capture}')
         try: s=rc.Session(capture)
         except (OSError,ValueError,KeyError,__import__('zipfile').BadZipFile): stop(f'{capture} is no capture: give the zip of the walk, or leave it out')
-        w=s.main_world(); fl=s.floor(w); fl=None if fl is None else fl*F; of=dict(capture=str(s.info['id']),world=str(w))
+        w=s.main_world(); fl=s.floor(w); fl=None if fl is None else fl*F; of=dict(capture=str(s.info['id']),world=str(w),others=[x.id for x in s.stills.values() if x.world!=w])
         # the phone's own mesh comes from continuous depth, so it also covers what no photo shows
         v,f,_=s.mesh().get(w,(np.zeros((0,3)),np.zeros((0,3),int),0)); up=lambda v:np.stack([v[:,0],-v[:,2],v[:,1]],1)
         MP,MN=depthview.strewn(v,f,.004/F**2)
@@ -237,7 +237,7 @@ def by_model(opt,model,P,N,fl):
     def icp(th,tx,ty,tz,rs=(1.,.7,.5,.35,.25,.25,.2,.2,.2,.2)):
         for r in rs:
             p=rot(P[vox],th)+[tx,ty,tz]; n=rot(N[vox],th)
-            d,i=tree.query(np.c_[p,n],distance_upper_bound=r*1.3); k=np.isfinite(d); i=i[k]; p,n=p[k],n[k]; vn=VN[i]
+            d,i=tree.query(np.c_[p,n],distance_upper_bound=r*1.3,workers=-1); k=np.isfinite(d); i=i[k]; p,n=p[k],n[k]; vn=VN[i]
             k=(np.einsum('ij,ij->i',n,vn)>.93); p,vn,i=p[k],vn[k],i[k]; e=np.einsum('ij,ij->i',V[i]-p,vn); k=abs(e)<r; p,vn,e=p[k],vn[k],e[k]
             if len(e)<FEW: return None
             wt=1/(1+(e/(r/3))**2); J=np.c_[(p[:,0]*vn[:,1]-p[:,1]*vn[:,0]),vn]
@@ -284,12 +284,16 @@ def align(opt):
     *files,out=opt.files; kinds=dict(model=('.glb','.gltf'),cloud=('.ply',)); got={k:[f for f in files if f.endswith(e)] for k,e in kinds.items()}; other=[f for f in files if f not in got['model']+got['cloud']]
     if not out.endswith('.npz') or len(got['cloud'])!=1 or len(got['model'])>1 or len(other)>1: stop('align takes the model (.glb) if there is one, the capture (.zip or its folder) if there is one, the cloud of roomcapture.py fuse (.ply), and last the file to write (.npz)')
     model,capture=(got['model'] or [None])[0],(other or [None])[0]; known=[known_of(f) for f in opt.face or []]
+    sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),'capture')); import place as places
+    if opt.place and (model or known or opt.init): stop('--place says where the walk lies: leave the model, --face and --init out')
     if model and (opt.floor is None or not (opt.at or opt.init)): stop('with a model, align needs --floor, the height of the floor walked on, and --at, a box that holds the middle of the walk')
     if opt.at and not (opt.at[0]<opt.at[1] and opt.at[2]<opt.at[3]): stop('--at is X0 X1 Y0 Y1, the smaller number first')
     if opt.floor is None: opt.floor=next((v for a,sg,v in known if a==2 and sg>0),0.)
-    P,N,C,src,fl,of=walk_of(capture,got['cloud'][0]); print("Feet. Inches where it says in.")
+    P,N,C,src,fl,of=walk_of(capture,got['cloud'][0]); others=of.pop('others',[]); print("Feet. Inches where it says in.")
     if fl is None: print('WARNING: no floor was seen: z is 0 where the phone began'); fl=opt.floor
-    R=by_model(opt,model,P,N,fl) if model else by_faces(opt,known,P,N,fl)
+    there=places.load(opt.place) if opt.place else None
+    if there and there.world and of.get('world',there.world)!=there.world: stop(f"{opt.place} holds for world {there.world} of the walk, and this cloud is of {of['world']}")
+    R=[(1.,there.turn,*there.move,None)] if there else by_model(opt,model,P,N,fl) if model else by_faces(opt,known,P,N,fl)
     if known: R=[(r[0],r[1],*onto(known,P,N,r[1],r[2:5],(.4,.2,.12,.12) if model else (.15,.1,.1)),r[5]) for r in R]
     if known and not model:                    # judged again where they came to lie: how much of the walls is on each known face
         i=np.flatnonzero(abs(N[:,2])<.15); i=i[::max(1,len(i)//300000)]
@@ -302,20 +306,24 @@ def align(opt):
     if fit:
         rms,cov,share=fit; print(f"model: {100*cov:.0f}% of the cloud lies on it, typically {12*rms:.1f} in off; held by surfaces across "+', '.join(f"{a} {100*v:.0f}%" for a,v in zip('xyz',share)))
         held=''.join(a for a,v in zip('xyz',share) if v>.02)
+    elif there: held=there.held; print(f'as {opt.place} says')
     elif not known: print('no model and no --face: the walls run along x and y, z is over the floor')
+    off=[]
     for a,sg,v in known:
         k=(abs(H[:,a]-v)<.5)&(HN[:,a]*sg>.9); said=[]
         for i,source in enumerate(SOURCES):
             q=H[k&(src==i),a]; near=min((p for p in (peaks(q,v-.5,v+.5)[0] if len(q)>=FEW else []) if p[1]>=.1*len(q)),key=lambda p:abs(p[0]-v),default=None)
-            if near: said.append(f"{source} {near[0]:.2f}, {12*(near[0]-v):+.1f} in, {near[1]} points")
+            if near: off.append(12*abs(near[0]-v)); said.append(f"{source} {near[0]:.2f}, {12*(near[0]-v):+.1f} in, {near[1]} points")
         if said and 'xyz'[a] not in held: held+='xyz'[a]
         print(f"known face {'xyz'[a]}{'+-'[sg<0]}={v:g}: "+('; '.join(said) or 'WARNING: nothing of the cloud lies there'))
     if 'z' not in held and fl!=opt.floor: held+='z'
-    for a in 'xyz':
+    for a in 'xyz' if not there else '':
         if a not in held: print(f"WARNING: nothing held {a}: "+('the walk may lie anywhere along it. Name a face that looks along it with --face' if model or a=='z' else f'its 0 is where the phone began. Distances along {a} are good, places are not'))
     apart=lambda r: abs((np.degrees(r[1]-th)+180)%360-180)>5 or max(abs(r[2+i]-t[i]) for i in (0,1))>(.3 if model else .12)
     if second:=next((r for r in R[1:] if apart(r) and r[0]>.8*good),None):
         print(f"WARNING: a second placement fits nearly as well ({100*second[0]/good:.0f}% of the first): {init(second)}. Compare both in a cut, and choose with --init, or give a smaller --at or one more --face")
+    pl=places.Place(th,t,''.join(sorted(held)),of.get('world'))
+    if not there: print('\n'.join(places.record(pl,', '.join(([f'{100*fit[1]:.0f}% of the cloud lies on the model, typically {12*fit[0]:.1f} in off'] if fit else [])+([f'known faces at most {max(off):.1f} in off'] if off else [])+['NOT CERTAIN, so do not record it yet: settle the second placement']*bool(second)),others)))
     np.savez(out,th=th,t=t,P=H.astype('f4'),N=HN.astype('f4'),C=C.astype('u1'),src=src,held=''.join(sorted(held)),**of)
 
 def sides(room,openings):
@@ -568,12 +576,13 @@ def main():
 
   missed.py align house.glb CP-3.zip cloud.ply walk.npz --floor 0 --at 5 20 -20 -5                by the walls of the model
   missed.py align CP-3.zip cloud.ply closet.npz --face 'x+=12.5' --face 'x-=15.5' --face 'y-=-3'  by walls that are known: a closet, one photo
+  missed.py align CP-3.zip cloud.ply walk.npz --place cp3.json                                    where the catalog's record says it is
   missed.py align CP-3.zip cloud.ply room.npz                                                      no place in the house: walls along x and y, z over the floor
 
 The files may come in any order, but for OUT.npz, which is last. Without the zip there is no phone mesh. With a model and --face, the model finds the place and the faces correct it.""")
     a.add_argument('files',nargs='+',metavar='FILE',help='[MODEL.glb] [CAPTURE.zip] CLOUD.ply OUT.npz')
     a.add_argument('--floor',type=float,metavar='Z',help='height in the house of the floor walked on, in feet; needed with a model, else 0'); a.add_argument('--at',type=float,nargs=4,metavar=('X0','X1','Y0','Y1'),help='box in the house that holds the middle of the walk; needed with a model')
-    a.add_argument('--face',action='append',metavar="'x+=12.5'",help='a surface whose place is known: axis, side it looks to, place in feet. May be given several times'); a.add_argument('--init',type=float,nargs=3,metavar=('DEG','X','Y'),help='turn and move to begin with, as align prints them: no search')
+    a.add_argument('--face',action='append',metavar="'x+=12.5'",help='a surface whose place is known: axis, side it looks to, place in feet. May be given several times'); a.add_argument('--place',metavar='FILE',help="where the walk lies, if that is known: the capture's record from catalog_get as JSON with frame_x, frame_y, frame_z and frame_rotation, or a walk.npz. Then nothing is fitted"); a.add_argument('--init',type=float,nargs=3,metavar=('DEG','X','Y'),help='turn and move to begin with, as align prints them: no search')
     a=s.add_parser('faces',formatter_class=argparse.RawDescriptionHelpFormatter,help='each wall, floor and ceiling of the model beside the scan',description="""Each wall, floor and ceiling of the model's rooms beside where the walks have it, one line for each walk and source.
 
   missed.py faces house.json walk.npz walk2.npz --room kitchen

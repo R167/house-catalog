@@ -2,9 +2,12 @@
 
 Without a PART all of them, in about three minutes. PARTS at the end has their names. --keep makes the capture once, in that folder, and uses it again."""
 import argparse
+import contextlib
+import io
 import json
 import os
 import pathlib
+import re
 import shutil
 import sys
 import types
@@ -21,6 +24,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import checked
 import depthview
 import fusion
+import measure
+import place as places
 import roomcapture as rc
 import synth
 import walls
@@ -198,7 +203,7 @@ def walls_of(zip_, tmp):
     fusion.fuse = was
     if run.returncode:
         return
-    yes("and is certain where the capture is in the house", "NOT CERTAIN" not in run.stdout)
+    yes("and is certain where the capture is in the house", "turned 90 degrees" in run.stdout and "NOT CERTAIN: compare" not in run.stdout)
     d = json.loads((out / "walls.json").read_text())
     at = {f["face"]: f["at"] * .3048 for f in d["faces"] if "face" in f}
     yes("finds the six walls and nothing else", len(d["faces"]) == 6 and set(at) == {"W", "E", "PW", "PE", "S", "N"})
@@ -644,7 +649,7 @@ def commands(folder, tmp):
     code, said, _ = call("--help")
     yes("the help names start first", code == 0 and said.index("roomcapture.py start") == said.index("roomcapture.py "))
     yes("each command has its own help", all(call(c, "--help")[0] == 0 for c in ("start", "point", "frames", "walls")))
-    for what, a, names in (("no pixel", ("point", zip_, "0001"), "X, Y"), ("a word for a pixel", ("point", zip_, "0001", "3", "x"), "Y"), ("a photo that is not there", ("box", zip_, "0099", 1, 2, 3, 4), "0001, 0002"),
+    for what, a, names in (("no pixel", ("point", zip_, "0001"), "X Y"), ("a word for a pixel", ("point", zip_, "0001", "3", "x"), "X Y"), ("a photo that is not there", ("box", zip_, "0099", 1, 2, 3, 4), "0001, 0002"),
                            ("a pixel beside the photo", ("point", zip_, "0001", 5000, 3), "1200 x 1600"), ("no such capture", ("info", folder.parent / "CP-0.zip"), folder.name), ("a file that is no zip", ("info", script), "no zip"),
                            ("no such world", ("depth", zip_, tmp / "x", "w-q"), "w-a, w-b"), ("a time that is none", ("frames", zip_, tmp / "x", "5-x"), "FROM-TO/STEP"), ("no such command", ("look", zip_), "'start', "),
                            ("a rate that is none", ("fuse", zip_, "x.ply", "rate=no"), "rate=5"), ("a house without its file", ("walls", zip_, tmp / "x", "--house", tmp, "--level", "main"), "house.toml")):
@@ -700,15 +705,174 @@ def photos_and_mesh(folder, tmp):
     depth_of(folder, pathlib.Path(tmp) / "depth-old", False)
 
 
+def open_door():
+    """A door that stands open before a wall is no second wall: a room of 4 x 3 m of which its wall x=0 was seen beside and over the door, and not the wall opposite"""
+    rng, p, n = np.random.default_rng(3), [], []
+
+    def patch(k, at, sign, along, up, askew=0.):
+        m = int((along[1] - along[0]) * (up[1] - up[0]) * 6000)
+        q = np.zeros((m, 3))
+        q[:, 1 - k], q[:, 2] = rng.uniform(*along, m), rng.uniform(*up, m)
+        q[:, k] = at + askew * (q[:, 1 - k] - along[0]) + rng.normal(0, .003, m)
+        p.append(q)
+        n.append(np.tile(np.eye(3)[k] * sign, (m, 1)))
+    patch(0, 0, 1, (.2, .6), (0, 2.5))
+    patch(0, 0, 1, (.6, 1.5), (2.05, 2.5))
+    patch(0, .13, 1, (.6, 1.5), (.02, 2.03), .03)
+    patch(1, 0, 1, (.3, 3.5), (0, 2.5))
+    patch(1, 3, -1, (.3, 3.5), (0, 2.5))
+    found = walls.faces(np.concatenate(p), np.concatenate(n), 2.5)
+    ft = walls.FT
+    side = lambda axis, value, sign, lo, hi, spec: types.SimpleNamespace(axis=axis, value=value, side=sign, lo=lo, hi=hi, spec=spec)
+    edges = [side("x", 10, 1, 20, 20 + 3 * ft, "W"), side("x", 10 + 4 * ft, -1, 20, 20 + 3 * ft, "E"), side("y", 20, 1, 10, 10 + 4 * ft, "S"), side("y", 20 + 3 * ft, -1, 10, 10 + 4 * ft, "N")]
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        q, move, _ = walls.place(found, edges, "main", None, (0, 0), 0, 2.5)
+    walls.before(found, 2.5)
+    check("an open door does not move the walk, ft", move[0], 10, .03)
+    check("nor the other way, ft", move[1], 20, .03)
+    yes("what rests on one wall is said to be unsure", "UNSURE ALONG x: it rests on one wall, W" in out.getvalue() and "ALONG y" not in out.getvalue())
+    doors = [f for f in found if "before" in f]
+    yes("and the door is said to stand before the wall", len(doors) == 1 and abs(doors[0]["at"] - .143) < .01 and abs(doors[0]["before"]["at"]) < .01)
+    for f in found:
+        f["seen"] = f["through"] = f["blind"] = np.zeros(f["grid"].shape, int)                       # nobody looked through them
+    rows, _ = walls.report(found, np.concatenate(p), np.concatenate(n), [])
+    yes("and measures nothing", len(rows) == 4 and all("before" not in a and "before" not in b for a, b, *_ in walls.pairs(rows, {})))
+
+
+def steady():
+    """One point less, or another order, does not turn the walls of a walk"""
+    rng, m, turn = np.random.default_rng(5), 400_000, np.radians(23)
+    k, u, w = rng.integers(0, 4, m), rng.uniform(0, 4, m), rng.normal(0, .02, m)
+    out = np.array([[1, 0], [0, 1], [-1, 0], [0, -1]])[k]                 # four walls round a room, seen with a turn that is off by a degree or two
+    flat = out * (2 + w)[:, None] + out[:, ::-1] * (u - 2)[:, None]
+    a = turn + np.radians(rng.normal(0, 1.5, m))
+    spin = lambda v: np.stack([v[:, 0] * np.cos(a) - v[:, 1] * np.sin(a), v[:, 0] * np.sin(a) + v[:, 1] * np.cos(a)], 1)
+    p, n = spin(flat), spin(out.astype(float))
+    p, n = np.c_[p[:, 0], rng.uniform(0, 2, m), -p[:, 1]].astype("f4"), np.c_[n[:, 0], np.zeros(m), -n[:, 1]].astype("f4")
+    first = np.degrees(walls.heading(p, n))
+    check("the turn of the walls, degrees", first, 23, .6)
+    others = [np.degrees(walls.heading(p[i], n[i])) for i in (np.arange(1, m), np.delete(np.arange(m), np.argmin(p[:, 0])), rng.permutation(m))]
+    check("and it stays with one point less and in another order", max(abs(v - first) for v in others), 0, .002)
+
+
+def said_by(*a):
+    """What a command prints; a refusal comes back as its one line"""
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            rc.main([*map(str, a)])
+    except SystemExit as e:
+        return str(e.code)
+    return out.getvalue()
+
+
+def in_feet(zip_, tmp, truth):
+    """Places, and what is measured with them: against where things are true in a house whose corner a=0, b=0 is at x 10, y 20"""
+    ft, tmp, s = places.FT, pathlib.Path(tmp), rc.Session(zip_)
+    true = lambda q: np.array([10 + q[0] * ft, 20 - q[2] * ft, q[1] * ft])
+    pl = places.Place(synth.YAW, 0, world="w-a")
+    pl.move = np.array([10., 20, 0]) - pl.points(synth.ORIGIN)
+    yes("a place puts the invented room where it is", all(abs(pl.points(synth.world(q)) - true(q)).max() < 1e-9 for q in ([1, 2, 3], [4, 0, .5])))
+    yes("and back", abs(pl.back(pl.points([1, 2, 3])) - [1, 2, 3]).max() < 1e-9 and abs(pl.back_ways(pl.ways([0, .6, .8])) - [0, .6, .8]).max() < 1e-9)
+    record = tmp / "record.json"
+    record.write_text(json.dumps({"entities": [{"code": "CP-1", "attrs": {"session": "x", **pl.fields()}}]}))
+    got = places.load(record, s)
+    yes("the four numbers of the catalog say the same", abs(got.points([3, 1, -4]) - pl.points([3, 1, -4])).max() < 2e-3)
+    # The same photo, place and pixel are in shots.test.ts of the catalog's web page, so that both mean the same by the four numbers.
+    down, side = np.radians(20), np.radians(35)
+    T = np.eye(4)
+    T[:3, :3] = np.array([[np.cos(side), 0, np.sin(side)], [0, 1, 0], [-np.sin(side), 0, np.cos(side)]]) @ np.array([[1, 0, 0], [0, np.cos(down), np.sin(down)], [0, -np.sin(down), np.cos(down)]])
+    T[:3, 3] = 1, 1.5, -2
+    record.write_text(json.dumps(dict(frame_x=10, frame_y=20, frame_z=4, frame_rotation=30)))
+    x, y, _ = rc.Camera([[300, 0, 209.5], [0, 300, 139.5], [0, 0, 1]], T, 400, 300).project(places.load(record).back([12, 32, 5]))
+    yes(f"a point of the house is at the pixel where the 3D view has it ({x:.3f} {y:.3f})", abs(x - PIXEL[0]) < .001 and abs(y - PIXEL[1]) < .001)
+    walk = tmp / "walk.npz"
+    places.save(walk, pl, s, np.zeros((1, 3)), np.array([[0, 1., 0]]), np.zeros((1, 3), "u1"))
+    by = ("--place", walk)
+
+    view = lambda id, i: [round(float(v), 1) for v in s.stills[id].to_view(*truth[id]["px"][i])]
+    window = next(k for k, v in truth.items() if v["what"] == "window")
+    corners = [v for i in range(4) for v in view(window, i)]
+    said = said_by("point", zip_, window, *corners, "--on", "y=20", *by)
+    rows = [[float(v) for v in l.split()[2:5]] for l in said.splitlines()[2:]]
+    a0, a1, y0, y1 = synth.WINDOW
+    want = [true(q) for q in ((a0, y1, 0), (a1, y1, 0), (a1, y0, 0), (a0, y0, 0))]
+    yes("point --on: the corners of the window on its wall", len(rows) == 4 and np.abs(np.array(rows) - want).max() < .03)
+    yes("and how far apart they are", [round(float(m), 1) for m in re.findall(r"(\d+\.\d\d) ft(?!.*NEARER.*\d ft)", said)][:3] == [3.9, 3.3, 3.9])
+    frame = min(truth, key=lambda k: truth[k]["what"] != "bed")
+    top = s.stills[frame].to_view(*s.stills[frame].cam.project(synth.world((1.1, .55, 2.2)))[:2])
+    yes("a plane that is not there is said to be wrong", "THE DEPTH IS" in said_by("point", zip_, frame, *top, "--on", "z=0", *by) and "THE DEPTH IS" not in said_by("point", zip_, frame, *top, "--on", f"z={.55 * ft}", *by))
+    d = json.loads(said_by("point", zip_, frame, *top, *by))
+    yes("point --place: the top of the bed, in feet", np.abs(np.array(d["position"]) - true((1.1, .55, 2.2))).max() < .08 and d["units"].startswith("feet") and abs(d["above_floor"] - .55 * ft) < .1 and d["normal"][2] > .98)
+    d = json.loads(said_by("quad", zip_, window, *corners, *by))
+    yes("quad --place", abs(d["width"] - 1.2 * ft) < .13 and abs(d["bottom_above_floor"] - .9 * ft) < .13 and abs(d["center"][1] - 20) < .05)
+    beds = [k for k, v in truth.items() if v["what"] == "bed" and s.stills[k].world == "w-a"][:2]
+    at = lambda id: [v for v in (id, *view(id, 7))]
+    said = said_by("point", zip_, "--join", *at(beds[0]), *at(beds[1]), *by)
+    p = [float(v) for v in re.search(r"the point: +(\S+) +(\S+) +(\S+)", said).groups()]
+    yes("point --join: a corner of the bed out of two photos", np.abs(np.array(p) - true(synth.BED[1])).max() < .03 and said.count("misses it by 0.") == 2)
+    third = at(beds[1])
+    third[2] += 60
+    said = said_by("point", zip_, "--join", *at(beds[0]), *third, *by)
+    yes("and a pixel that is wrong shows as a miss", max(float(m) for m in re.findall(r"misses it by (\S+) in", said)) > .3)
+    other = next(k for k, v in s.stills.items() if v.world == "w-b")
+    yes("a photo of another world is refused", "not joined" in said_by("point", zip_, other, 100, 100, *by) and "not joined" in said_by("point", zip_, "--join", *at(beds[0]), other, 100, 100))
+    walk2 = tmp / "own.npz"
+    places.save(walk2, places.Place(0, np.zeros(3), "z", "w-a"), s, np.zeros((1, 3)), np.array([[0, 1., 0]]), np.zeros((1, 3), "u1"))
+    yes("a walk that nothing holds in the house says so", "NOT those of the house" in said_by("point", zip_, frame, *top, "--place", walk2) and not places.record(places.load(walk2), ""))
+    for what, a, names in (("half a pixel", ("point", zip_, frame, 3, 4, 5), "without its Y"), ("no plane", ("point", zip_, frame, 3, 4, "--on", "w=3"), "z=4"), ("one photo to join", ("point", zip_, "--join", frame, 3, 4), "two photos"),
+                           ("a record without a place", ("point", zip_, frame, 3, 4, "--place", pathlib.Path(__file__).with_name("none.json")), "none.json"), ("a file that is no place", ("point", zip_, frame, 3, 4, "--place", __file__), "is no place of a walk"),
+                           ("a crop outside the photo", ("crop", zip_, tmp / "c.jpg", frame, 5000, 0, 6000, 9), "is no box"), ("half a crop", ("crop", zip_, tmp / "c.jpg", frame, 5), "ID X0 Y0 X1 Y1"), ("a picture that frames did not write", ("crop", zip_, tmp / "c.jpg", tmp / "t0001.000.jpg", 1, 2, 3, 4), "frames.json")):
+        try:
+            said = said_by(*a)
+        except OSError as e:
+            said = str(e)
+        yes(f"{what}: {said.strip()[-110:]}", names in said and "\n" not in said.strip())
+
+    x, y = np.mean([corners[::2], corners[1::2]], 1)
+    said_by("crop", zip_, tmp / "one.jpg", window, x - 40, y - 40, x + 40, y + 40)
+    im = Image.open(tmp / "one.jpg")
+    c = np.asarray(im).astype(int)[im.height // 2, im.width // 2]
+    yes("crop: the window, large enough to look at", max(im.size) >= 899 and c[2] > c[0] + 60)
+    said_by("crop", zip_, tmp / "grid.jpg", window, x - 40, y - 40, x + 40, y + 40, "--grid")
+    yes("with lines over it", ((np.asarray(Image.open(tmp / "grid.jpg")).astype(int) @ [1, 1, -2]) > 0).mean() > .01)
+    yes("several go on one sheet", "two.jpg" in said_by("crop", zip_, tmp / "two.jpg", window, x - 40, y - 40, x + 40, y + 40, frame, 10, 10, 300, 200) and (tmp / "two.jpg").exists())
+
+    q = (1.1, .55, 2.2)
+    said = said_by("sees", zip_, tmp / "sees", *true(q), *by)
+    rows = {l[:16].strip(): l for l in said.splitlines()[2:] if " ft " in l}
+    yes("sees: photos of the bed show the middle of it, with nothing before it", sum(k in rows and "nothing before it" in rows[k] for k in beds) == 2)
+    x, y = (float(v) for v in rows[beds[0]][16:].split()[:2])
+    vx, vy = s.stills[beds[0]].to_view(*s.stills[beds[0]].cam.project(synth.world(q))[:2])
+    yes("at its pixel", abs(x - vx) < 1 and abs(y - vy) < 1 and (tmp / "sees" / "sheet.jpg").exists())
+    said = said_by("sees", zip_, tmp / "behind", *true((-1, .5, 2.2)), *by)
+    yes("behind a wall something is before it", "SOMETHING IS" in said and "nothing before it" not in said)
+    if "frames.jsonl" in s.names and any(n.startswith("video/") for n in s.names):
+        yes("seconds of the video show it too", any(k.startswith("video") for k in rows))
+        said_by("frames", zip_, tmp / "film", 17.0)
+        m = json.loads((tmp / "film" / "frames.json").read_text())[0]
+        t = measure.picture(s, m["file"])
+        q = next(q for q in ((a, h, b) for h in (.0, .55, 1.2, 2.5) for a in np.arange(.3, 4, .3) for b in np.arange(.3, 5, .3)) if (v := measure.shows(t.cam, synth.world(q))) and abs(v[0] / t.cam.w - .5) < .2 and abs(v[1] / t.cam.h - .5) < .2)
+        x, y = t.to_view(*t.cam.project(synth.world(q))[:2])
+        said = said_by("point", zip_, m["file"], x, y, "--on", f"z={q[1] * ft}", *by)
+        yes("point in a picture that frames wrote", np.abs(np.array([float(v) for v in said.splitlines()[2].split()[2:5]]) - true(q)).max() < .03)
+        z = json.loads(said_by("point", zip_, m["file"], x, y, *by))
+        yes("and by its depth", z.get("source") == "depth")
+
+
+PIXEL = 97.335, 167.452
 PARTS = {
     "zip": ("the zip", lambda f, tmp, truth: reads(f"{f}.zip", truth)),
     "commands": ("what somebody types", lambda f, tmp, truth: commands(f, tmp)),
-    "walls": ("walls and openings", lambda f, tmp, truth: walls_of(f"{f}.zip", tmp)),
+    "walls": ("walls and openings", lambda f, tmp, truth: (walls_of(f"{f}.zip", tmp), open_door(), steady())),
+    "door": ("a door that stands open", lambda f, tmp, truth: (open_door(), steady())),
     "depth": ("what the depth shows", lambda f, tmp, truth: depth_of(f"{f}.zip", pathlib.Path(tmp) / "depth", True)),
     "stairs": ("the depth over stairs", lambda f, tmp, truth: stairwell(tmp)),
     "floors": ("several floors", lambda f, tmp, truth: (several_floors(tmp), hard_floors(tmp))),
     "hostile": ("captures that somebody has tampered with", lambda f, tmp, truth: hostile(f, tmp)),
     "photos": ("photos and depth only", lambda f, tmp, truth: photos_only(f, truth)),
+    "measure": ("in the feet of a house", lambda f, tmp, truth: in_feet(f"{f}.zip", tmp, truth)),
     "mesh": ("photos' depth and the mesh", lambda f, tmp, truth: photos_and_mesh(f, tmp)),
 }
 
@@ -725,7 +889,7 @@ if __name__ == "__main__":
             shutil.rmtree(made, ignore_errors=True)
             made.with_name("truth.json").write_text(json.dumps(synth.main(str(made))))
         truth = json.loads(made.with_name("truth.json").read_text())
-        for part in a.part or PARTS:
+        for part in a.part or [p for p in PARTS if p != "door"]:
             print("==", PARTS[part][0])
             own = pathlib.Path(tmp) / part
             shutil.copytree(made, own / made.name)                          # some parts change it

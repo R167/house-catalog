@@ -121,6 +121,13 @@ c = fusion.fuse(s, world)                  # c["p"], c["n"], c["c"]: points, dir
 v = fusion.Stream(s)                       # v.rows: every frame; v.camera(row), v.depth(row), v.pictures(rows)
 ```
 
+```python
+import place, measure
+p = place.load("walk.npz", s)              # or the capture's record as JSON
+p.points(c["p"]); p.ways(c["n"])           # house feet, z up; p.back(q) is the way back, to metres
+measure.picture(s, "OUT/t0012.345.jpg")    # a picture that `frames` wrote, used like a photo
+```
+
 A frame that `frames` wrote has its camera in `frames.json`: `roomcapture.Camera(f["K"], f["T"], *f["size"])`, for the
 unturned picture. `turned_cw_deg` says how far the file was turned.
 

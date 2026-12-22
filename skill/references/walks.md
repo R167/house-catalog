@@ -18,7 +18,8 @@ For the depth or the video also [local.md](local.md) and [capture-format.md](cap
   its checksum.
 - Reader of the zip: `scripts/capture/roomcapture.py` of the toolkit. "Start here"
   below is its first command; `--help` lists the rest. It
-  finds the 3D point behind a pixel (`point`), measures what is in a box (`box`), takes
+  finds the 3D point behind a pixel (`point`), measures what is in a box (`box`), cuts parts out of
+  photos (`crop`), finds the photos and seconds that show a place (`sees`), takes
   pictures out of the video (`frames`), and gives the walls (`walls`). Look there before you write code of
   your own; if you do, see [capture-format.md](capture-format.md), "From Python". A height is over the floor under the thing.
   Where the walk saw several floors, `floor` says which one, counted from the
@@ -63,7 +64,8 @@ Run it in the background, read the first part of its output, and go on with the 
    rooms, so a wall seen early and late shows up twice. Move the photos slightly
    until each wall is one line. Do not use laser readings for it. Raw positions
    from a long walk are only as good as that drift.
-5. **Line it up with the plan**, walls first, then known things as a check. Take
+5. **Line it up with the plan**, walls first, then known things as a check. Its record may already
+   say where it lies: see "Its place in the house" below. Take
    the floor's height from the scan. If the fit is worse than about 6 in, or
    the room is ambiguous, give no positions on the plan.
 6. **Save the wall fit and tell whoever fits the walls**, before recording
@@ -126,6 +128,40 @@ and what was not seen. Put a picture next to it.
 
 Wall faces and openings come out at 1 to 2 cm, windows at 3 to 5 cm, angles at
 1 to 1.5 degrees.
+
+A face that `walls` marks with `STANDS CLOSE BEFORE` is an open door or a cupboard, not the wall.
+`UNSURE ALONG x` means that one wall holds the walk that way, or that its walls disagree: all x can
+be off by as much. Measure one more known wall in a photo, with `point --on`, before you use them.
+
+## Its place in the house
+
+Look first whether somebody has placed the walk: `catalog_get` with its code. With `frame_x`,
+`frame_y`, `frame_z` and `frame_rotation` it is placed, and nobody aligns it again. Save the answer
+as a JSON file and give it as `--place` to the commands below, to `walls`, and to `missed.py align`,
+which then makes `walk.npz` without a model.
+
+Without them, `missed.py align` or `walls --house` finds the place. Both write a `walk.npz` and
+print the four numbers with how well they fit. Draw a `cut` over the plan. If the walls lie on each
+other, record the numbers on the capture with `catalog_apply`, first with `dry_run`. The 3D view then
+shows its photos over the model.
+
+With a place, the commands answer in feet of the house, z up:
+
+```bash
+R=$SKILL/scripts/capture/roomcapture.py
+$PY -I $R point CAPTURE.zip 0012 400 900 420 860 --on y=20 --place walk.npz       # pixels on a known wall, and how far apart
+$PY -I $R point CAPTURE.zip --join 0012 300 400 0014 250 350 --place walk.npz     # one point that several photos show
+$PY -I $R box CAPTURE.zip 0012 300 400 700 900 --place walk.npz
+$PY -I $R sees CAPTURE.zip OUT 12 18.5 4 --place walk.npz                         # who shows this point, best first
+$PY -I $R crop CAPTURE.zip crop.jpg 0012 500 700 800 1100 --grid                  # lines with the pixels to give to the others
+```
+
+- `--on` is better than the depth for a small thing on a wall: a plate, a switch, a trim. It also says
+  what the depth finds there. `THE DEPTH IS 5 in NEARER` means that the thing is not on that plane, or
+  that the walk lies off by so much there.
+- `--join` says how far each photo misses the point. A miss of more than an inch is a wrong pixel or
+  not the same corner. Photos less than 8 degrees apart say little about how far away it is.
+- For a picture of the video give its file in place of the number: `frames` writes it, with its camera.
 
 ## Ask where a surface is
 
@@ -295,7 +331,7 @@ A walk with a `video/` folder shows much more than its taps and photos. Nobody
 taps on a room's own door, the far side of an open door or a floor, but the
 camera passes them. So when the photos leave a look, a side or a count open:
 
-1. Make a contact sheet of the moments when the camera passes it (walking in,
+1. For a place that you know, `sees` finds the seconds. Else make a contact sheet of the moments when the camera passes it (walking in,
    turning around, walking out), three to five frames a second:
 
    ```bash
