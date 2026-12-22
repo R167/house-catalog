@@ -945,6 +945,10 @@ def in_feet(zip_, tmp, truth):
     yes("with lines over it", ((np.asarray(Image.open(tmp / "grid.jpg")).astype(int) @ [1, 1, -2]) > 0).mean() > .01)
     yes("several go on one sheet", "two.jpg" in said_by("crop", zip_, tmp / "two.jpg", window, x - 40, y - 40, x + 40, y + 40, frame, 10, 10, 300, 200) and (tmp / "two.jpg").exists())
 
+    many = [v for _ in range(7) for v in (window, x - 40, y - 40, x + 40, y + 40)]
+    said = said_by("crop", zip_, tmp / "many.jpg", *many)
+    yes("seven crops go on two sheets, none made small", "many-2.jpg" in said and all(max(Image.open(tmp / f).size) <= 2000 for f in ("many.jpg", "many-2.jpg")) and Image.open(tmp / "many.jpg").width >= 1800)
+
     q = (1.1, .55, 2.2)
     said = said_by("sees", zip_, tmp / "sees", *true(q), *by)
     rows = {l[:16].strip(): l for l in said.splitlines()[2:] if " ft " in l}

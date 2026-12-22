@@ -1256,9 +1256,10 @@ def parser():
             ("--model", dict(action="append", metavar="HOUSE.glb", help="says what of the model is behind each pixel, and whether the depth agrees. Needs --place. Again for each layer")), place)
     command("box", "Size and place of the object in a box, as JSON. Metres, or feet with --place. The box may include some floor and wall around it.", photo_too, *pixels("X0", "Y0", "X1", "Y1"), place)
     command("quad", "A flat thing on a wall, by its four corners, clockwise from top left, as JSON. Metres, or feet with --place.", photo_too, *pixels("X1", "Y1", "X2", "Y2", "X3", "Y3", "X4", "Y4"), place)
-    command("crop", "Parts of photos, cut from the full picture, by the pixels of the views images. One is written as it is, several side by side with their names.",
+    command("crop", "Parts of photos, cut from the full picture, by the pixels of the views images. One is written as it is. Several are each made\n"
+            "900 to 960 pixels long, under their names, and as many as fit go on a sheet: OUT.jpg, then OUT-2.jpg and on. All that are said are to be looked at.",
             ("OUT", dict(metavar="OUT.jpg")), ("what", dict(nargs="+", metavar="ID X0 Y0 X1 Y1", help="photo, or picture that frames wrote, and the box in it. Several may follow")),
-            ("--grid", dict(action="store_true", help="lines, labelled with the pixels to give to point, box and quad")))
+            ("--grid", dict(action="store_true", help="lines, numbered at the top and left edges with the pixels to give to point, box and quad")))
     command("over", "The model of the house over photos: each photo with the model's edges in green, and beside it the model as that camera sees it. Says which\n"
             "parts the photo's depth has elsewhere. Needs cc, a C compiler.", ("OUT", dict(metavar="OUT.jpg")),
             ("what", dict(nargs="+", metavar="HOUSE.glb | ID", help="the model, more than one file if it has layers, and the photos, or pictures that frames wrote")), place)

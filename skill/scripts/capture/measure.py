@@ -180,8 +180,8 @@ def join(s, seen, place):
 
 
 # ---- parts of photos
-def cut(t, box, grid, full):
-    """A part of a photo out of the full one, by the pixels of the views image. A small one is made larger; the grid is labelled in the same pixels."""
+def cut(t, box, grid, full, most=None):
+    """A part of a photo out of the full one, by the pixels of the views image. A small one is made larger; the grid is labelled in the same pixels. A large one is made no longer than `most`, before the lines are drawn."""
     w, h = round(t.vw * t.scale), round(t.vh * t.scale)
     x0, x1, y0, y1 = max(min(box[0], box[2]), 0), min(max(box[0], box[2]), w), max(min(box[1], box[3]), 0), min(max(box[1], box[3]), h)
     if x1 - x0 < 2 or y1 - y0 < 2:
@@ -190,8 +190,10 @@ def cut(t, box, grid, full):
     im = full.crop((round(x0 * k), round(y0 * k), round(x1 * k), round(y1 * k)))
     if (more := 900 / max(im.size)) > 1:
         im = im.resize((max(1, round(im.width * more)), max(1, round(im.height * more))), Image.Resampling.LANCZOS)
+    if most and max(im.size) > most:
+        im.thumbnail((most, most), Image.Resampling.LANCZOS)
     if grid:
-        d, text, long = ImageDraw.Draw(im), max(14, max(im.size) // 60), max(x1 - x0, y1 - y0)
+        d, text, long = ImageDraw.Draw(im), max(18, max(im.size) // 60), max(x1 - x0, y1 - y0)
         step = next((n for n in (1, 2, 5, 10, 20, 25, 50, 100, 200) if long / n <= 10), 250)
         for v in np.arange(np.ceil(x0 / step) * step, x1, step):
             at = (v - x0) * im.width / (x1 - x0)
@@ -202,6 +204,31 @@ def cut(t, box, grid, full):
             d.line([(0, at), (im.width, at)], fill=(255, 235, 0))
             depthview.say_at(d, (2, max(at + 2, 1.5 * text)), f"{v:.0f}", text)      # the corner is for the other direction
     return im
+
+
+CROP, SHEET, BAR, GAP = 960, 2000, 26, 6                                  # pixels: a crop's longer side on a sheet, a sheet's, the words over a crop, between two
+
+
+def sheets(out, ims):
+    """Several crops, each at its own size under its name, so that it can be read: as many to a sheet as fit, then out-2.jpg and on."""
+    cells = []
+    for im, words in ims:
+        cell = Image.new("RGB", (im.width, im.height + BAR), "white")
+        cell.paste(im, (0, BAR))
+        depthview.say_at(ImageDraw.Draw(cell), (2, 2), words, 18, halo=0)
+        cells.append(cell)
+    n = 0
+    while cells:
+        take = 1
+        while take < len(cells) and depthview.flow_rows(cells[:take + 1], SHEET, GAP)[2] <= SHEET:
+            take += 1
+        rows, high, all_ = depthview.flow_rows(cells[:take], SHEET, GAP)
+        wide = max(sum(c.width for c in r) + GAP * (len(r) - 1) for r in rows)
+        n += 1
+        path = out if n == 1 else f"{out[:-4]}-{n}.jpg"
+        depthview.flow(cells[:take], wide, GAP).save(path, quality=90)
+        print(f"{path}: {wide} x {all_} pixels, {take} crop{'s' * (take > 1)}")
+        cells = cells[take:]
 
 
 def crop(s, out, words, grid):
@@ -217,9 +244,9 @@ def crop(s, out, words, grid):
         t = picture(s, id)
         if id not in full:
             full[id] = Image.open(id).convert("RGB") if isinstance(t, Shot) else t.upright(t.photo())
-        ims.append((cut(t, box, grid, full[id]), f"{t.id}  {' '.join(f'{v:g}' for v in box)}"))
+        ims.append((cut(t, box, grid, full[id], CROP if len(words) > 5 else None), f"{t.id}  {' '.join(f'{v:g}' for v in box)}"))
     if len(ims) > 1:
-        return rc.write_sheets(out, ims)
+        return sheets(out, ims)
     ims[0][0].save(out, quality=92)
     print(f"{out}: {ims[0][0].width} x {ims[0][0].height} pixels of photo {ims[0][1]}")
 
