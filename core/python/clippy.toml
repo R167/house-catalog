@@ -1,0 +1,16 @@
+# What a library must not do by itself: wait with no limit, start threads beside rayon's, or end the program. See REVIEW.md.
+# The same file is in crates/ and in python/, as clippy looks from each package upward.
+disallowed-methods = [
+    { path = "std::thread::sleep", reason = "wait for the thing itself" },
+    { path = "std::thread::spawn", reason = "rayon splits the work" },
+    { path = "std::thread::scope", reason = "rayon splits the work" },
+    { path = "std::process::exit", reason = "return an error" },
+    { path = "std::process::abort", reason = "return an error" },
+    { path = "std::thread::JoinHandle::join", reason = "it has no limit" },
+    { path = "std::sync::mpsc::Receiver::recv", reason = "it has no limit: recv_timeout" },
+    { path = "std::sync::Condvar::wait", reason = "it has no limit: wait_timeout" },
+    { path = "std::sync::Barrier::wait", reason = "it has no limit" },
+    { path = "std::process::Child::wait", reason = "it has no limit" },
+    { path = "std::process::Command::output", reason = "it has no limit" },
+    { path = "std::process::Command::status", reason = "it has no limit" },
+]

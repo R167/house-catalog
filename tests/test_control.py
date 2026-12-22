@@ -21,12 +21,12 @@ from pytest_homeassistant_custom_component.common import (
     async_capture_events,
 )
 
-from custom_components.house_catalog import const, control, sender
+from custom_components.house_catalog import const, control
+from custom_components.house_catalog.const import DOMAIN
 from custom_components.house_catalog.shared import shared, timestamp
 
-from .conftest import House
+from .conftest import House, clock, until
 from .receiver import Receiver, pb
-from .test_sender import until
 
 LAMP, OTHER, PLUG = "light.hall_lamp", "light.sink_lamp", "switch.kettle"
 LOCK = "lock.front_door"
@@ -121,6 +121,8 @@ class Lamps:
         self.calls: list[tuple[str, str]] = []
         self.follows = True
         self.takes: dict[str, float] = {}
+        self.go = asyncio.Event()  # a test clears it to hold the devices up
+        self.go.set()
         self.error: Exception | None = None
         for domain in ("light", "switch", "lock"):
             for service in ("turn_on", "turn_off", "lock", "unlock"):
@@ -130,6 +132,7 @@ class Lamps:
         entity_id = call.data["entity_id"]
         self.calls.append((entity_id, call.service))
         await asyncio.sleep(self.takes.get(entity_id, 0))
+        await self.go.wait()
         if self.error:
             raise self.error
         if self.follows:
@@ -180,6 +183,7 @@ async def test_on_and_off(
     """The new state arrives first, then the result, and Activity has the person."""
     said = async_capture_events(hass, EVENT_LOGBOOK_ENTRY)
     changes = async_capture_events(hass, "state_changed")
+    began = clock.now
     for on in (True, False):
         signed = catalog.sign(on=on)
         result = await catalog.send(signed)
@@ -187,6 +191,7 @@ async def test_on_and_off(
         assert result == {"id": command["id"], "outcome": "OUTCOME_DONE"}
         assert receiver.value(LAMP)["yes"] is on
         assert receiver.order[-2:] == ["report", "result"]
+        assert clock.now == began  # it does not wait for its turn
     assert lamps.calls == [(LAMP, "turn_on"), (LAMP, "turn_off")]
     assert (await catalog.send(part=f"entity_id:{PLUG}"))["outcome"] == "OUTCOME_DONE"
     assert [event.data["message"] for event in said] == [
@@ -248,10 +253,8 @@ async def test_old_run(
     lamps: Lamps,
     receiver: Receiver,
     catalog: Catalog,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A command of the connection before is worthless."""
-    monkeypatch.setattr(sender, "RETURN", 0)
     signed, before = catalog.sign(), len(receiver.reports)
     await receiver.close("restart")
     await until(lambda: receiver.socket and len(receiver.reports) > before)
@@ -396,17 +399,28 @@ async def test_slow_device(
 
 
 async def test_line_breaks(
-    lamps: Lamps, receiver: Receiver, catalog: Catalog, monkeypatch: pytest.MonkeyPatch
+    hass: HomeAssistant,
+    lamps: Lamps,
+    receiver: Receiver,
+    catalog: Catalog,
 ) -> None:
     """The result of a command goes over its own connection or not at all."""
-    monkeypatch.setattr(sender, "RETURN", 0)
-    lamps.takes[LAMP] = 0.4
+    lamps.go.clear()
     await receiver.command(catalog.sign())
     await until(lambda: lamps.calls)
+    running = [t for t in asyncio.all_tasks() if t.get_name() == f"{DOMAIN} command"]
+    assert running
+    before = len(receiver.reports)
     await receiver.close("restart")
-    await until(lambda: receiver.value(LAMP)["yes"], 5)
-    await asyncio.sleep(0.3)
-    assert receiver.results == []
+    await until(lambda: receiver.socket and len(receiver.reports) > before)
+    lamps.go.set()
+    await until(lambda: all(task.done() for task in running))
+    # A result of the first would arrive before that of the second.
+    second = catalog.sign(part=f"entity_id:{PLUG}")
+    await receiver.command(second)
+    await until(lambda: receiver.results)
+    command = json.loads(base64.b64decode(second["command"]))
+    assert receiver.results == [{"id": command["id"], "outcome": "OUTCOME_DONE"}]
 
 
 async def test_without_a_record(

@@ -126,6 +126,9 @@ func (f *fakes) catalog(w http.ResponseWriter, r *http.Request, who string) {
 	case f.viewer && r.Method != http.MethodGet:
 		status, v = refusal(403, "may_not_write", "You can look at Example House, but not change it. To change things, ask admin@example.com and say that you are %s.", f.person)
 	}
+	if status == 0 && r.Method == http.MethodPut {
+		f.note("receiving part %s", r.PathValue("part")) // sendtest stops a send while this part is on its way
+	}
 	f.mu.Unlock()
 	if status == 0 {
 		limit := int64(maxRequest)

@@ -19,3 +19,7 @@ rust = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+required_plugins = ["pytest-timeout"]
+# Seconds. A signal would wait until a call into Rust returns, so a thread ends the run.
+timeout = 20
+timeout_method = "thread"

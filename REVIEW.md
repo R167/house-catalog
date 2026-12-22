@@ -18,6 +18,7 @@ Read this before you review a change, and before you write a test. Each point is
 
 ## Tests
 
+- **A test moves a fake clock; it never waits for real time.** Python: a clock passed in, or one put in the place of `monotonic`, as `Clock` in `tests/conftest.py`. Swift: a clock passed in. To check that something happens after 3 seconds, move the clock 3 seconds. Keep the product's real intervals. If a test can't move the time in the code, change the code first.
 - **One function, a few numbers.** The test makes its small input itself, calls the function, and looks at what comes back. A file, a process, a thread or a whole walk in a test needs a reason, in a comment.
 - **Checking that bad input is refused** is a call of the function that checks, with the bad value.
 - **Threads are tested in the function that splits the work**, and nowhere else: a job that fails, one that panics, one that is stopped.
