@@ -1,5 +1,4 @@
 """walls.py: the turn of the walls, the faces, what is no wall, the openings, where that is in the house, and the rows for the fit."""
-import json
 import pathlib
 import sys
 import tomllib

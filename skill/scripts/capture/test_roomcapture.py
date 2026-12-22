@@ -8,10 +8,8 @@ import numpy as np
 import pytest
 from PIL import Image
 
-import checked
 import fusion
 import made
-import measure
 import roomcapture as rc
 from checked import Broken
 
