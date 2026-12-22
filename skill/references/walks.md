@@ -37,7 +37,7 @@ $PY -I $SKILL/scripts/capture/roomcapture.py start CAPTURE.zip OUTDIR
 ```
 
 It prints what is in the capture, all that was said with its seconds, and the marks, at once. Then
-it makes three things, at the same time where the computer has the memory:
+it makes three things, the depth after the walls, and says how far it is:
 
 | File | What it is |
 |---|---|

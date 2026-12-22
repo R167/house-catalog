@@ -41,7 +41,7 @@ Slow ones, for each minute of the walk: start about 40 s, walls 35 s, fuse 30 s,
 with something else. walls and fuse share one cloud, which is kept in
 CAPTURE.cache beside the zip: the second of them takes seconds. The rest takes a second or few.
 """
-import argparse, concurrent.futures, io, json, os, re, stat, subprocess, sys, zipfile, zlib
+import argparse, concurrent.futures, io, json, os, re, stat, subprocess, sys, threading, time, zipfile, zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))         # for fusion.py, also where Python is started with -I
 if __name__ == "__main__":
@@ -52,6 +52,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 import checked
+import needs
 from checked import FILES, PIXELS, ROWS, TEXT, WHOLE, Broken
 
 VIEW_MAX = 1600
@@ -1263,29 +1264,58 @@ def start(s, out):
     say_speech(s)
     print("\n== the marks, with what was said around each")
     say_marks(s)
-    parts = [("the photos: look at the sheet, then at single ones", ["views", at("views"), "--sheet"], at("views/sheet.jpg")),
-             ("what the depth shows, in feet", ["depth", at("depth")], at("depth/overview.png")),
-             ("the walls, in feet", ["walls", at("walls")], at("walls/walls.png"))]
+    views = ("views", "the photos: look at the sheet, then at single ones", ["views", at("views"), "--sheet"], at("views/sheet.jpg"))
+    depth = ("depth", "what the depth shows, in feet", ["depth", at("depth")], at("depth/overview.png"))
+    walls = ("walls", "the walls, in feet", ["walls", at("walls")], at("walls/walls.png"))
     long = min(60, s._size.get("depth.bin", 0) / 11e6)                    # minutes, by the depth there is and not by what the capture says of itself
-    together = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") > 2 * (1 + 1.1 * long) * 1e9      # what the slow parts take, twice over
-    print(f"\n== being made now, {'at the same time' if together else 'one after the other, as this computer has little memory'}. Go on with what is above meanwhile")
-    for title, _, file in parts:
+    # walls makes the cloud, which depth takes its axes from: depth comes after it. The photos need little and go beside it.
+    together = needs.memory() > 3e9 and needs.cores() > 1
+    stages = [[views, walls], [depth]] if together else [[views], [walls], [depth]]
+    print(f"\n== being made now, {'the photos and the walls at the same time, then the depth' if together else 'one after the other, as this computer has little memory or one processor'}."
+          " Go on with what is above meanwhile")
+    for _, title, _, file in (views, walls, depth):
         print(f"  {file}: {title}")
     sys.stdout.flush()
     limit = min(3600, 600 + 300 * long)                                  # seconds: several times what a walk takes
+    say, began = threading.Lock(), time.monotonic()
+
+    def told(line):
+        with say:
+            print(line, flush=True)
 
     def make(part):
-        # What a part prints is kept until it is done, so that two do not mix.
-        call = [sys.executable, "-I", *(["-B"] if sys.flags.dont_write_bytecode else []), os.path.abspath(__file__), part[1][0], s.path, *part[1][1:]]
-        try:
-            return part, subprocess.run(call, capture_output=True, text=True, timeout=limit)
-        except subprocess.TimeoutExpired:
-            return part, subprocess.CompletedProcess(call, 1, "", f"stopped, as it was not done after {limit / 60:.0f} minutes\n")
-    with concurrent.futures.ThreadPoolExecutor(3 if together else 1) as pool:
-        for job in concurrent.futures.as_completed([pool.submit(make, p) for p in parts]):
-            (title, _, file), r = job.result()
-            print(f"\n== {title}: {file if not r.returncode else 'NOT MADE'}")
-            print("".join(l for l in (r.stdout + r.stderr).splitlines(True) if l.strip().removeprefix("PROBLEM: ") not in s.problems), end="", flush=True)
+        # What a part prints is kept until it is done, so that two do not mix; how far it is, a line that starts with two points, comes at once.
+        call = [sys.executable, "-I", "-u", *(["-B"] if sys.flags.dont_write_bytecode else []), os.path.abspath(__file__), part[2][0], s.path, *part[2][1:]]
+        kept = []
+        with subprocess.Popen(call, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as p:
+            stop = threading.Timer(limit, p.kill)
+            stop.start()
+            for line in p.stdout:
+                if line.startswith(".. "):
+                    told(f"   {part[0]}: {line[3:].rstrip()}")
+                else:
+                    kept.append(line)
+            code = p.wait()
+            stopped = not stop.is_alive()
+            stop.cancel()
+        if stopped:
+            kept.append(f"stopped, as it was not done after {limit / 60:.0f} minutes\n")
+        elif code == -9:
+            kept.append("the computer stopped it, most likely as there was no memory left\n")
+        return part, code, "".join(kept)
+    for stage in stages:
+        told(f"-- now: {' and '.join(part[0] for part in stage)}, {time.monotonic() - began:.0f} s after the start")
+        with concurrent.futures.ThreadPoolExecutor(len(stage)) as pool:
+            left = {pool.submit(make, p) for p in stage}
+            while left:
+                done, left = concurrent.futures.wait(left, timeout=30, return_when=concurrent.futures.FIRST_COMPLETED)
+                for job in done:
+                    (_, title, _, file), code, words = job.result()
+                    with say:
+                        print(f"\n== {title}: {file if not code else 'NOT MADE'}")
+                        print("".join(l for l in words.splitlines(True) if l.strip().removeprefix("PROBLEM: ") not in s.problems), end="", flush=True)
+                if left and not done:
+                    told(f"-- still at it, {time.monotonic() - began:.0f} s after the start")
     print(f"\nall in {out}")
 
 

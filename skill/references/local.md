@@ -105,14 +105,17 @@ Measured on an Apple M1 Max that was busy with other work:
 | all others | | a second or few |
 
 Run these four in the background and go on. Several walks at once work, each in a process of its own.
-`start`, `walls` and `fuse` take most of a GB of memory for each minute of the walk. When too
-many of them are at work for the memory, the next one says that it waits.
+Whatever the length of the walk, `start` with all that it runs takes about 4 GB of memory at most: the cells of
+the walk are written to disk as it goes, and then worked on square by square. It goes by what there is free, also
+under the limit of a container. On Linux with processors and memory to spare, `fuse` works on stretches and squares
+side by side. When too many of these commands are at work for the memory, the next one says that it waits.
 
 `walls` and `fuse` make one cloud of the walk. It is kept in `CAPTURE.cache` beside the zip, for
 every later command; that folder may be deleted. A changed zip gets a new cloud. `depth` has a coarser cloud
 of its own, with what the phone was not sure of, and takes its axes from the first: run alone, it makes that too.
 
-`start` makes its slow parts at the same time where the computer has the memory, and else one after the other.
+`start` makes the photos and the walls at the same time, then the depth, and says what it is at while it works;
+with little memory or one processor, one after the other.
 
 `scripts/capture/synth.py OUT/2030-01-01_100000-walk` makes the walk of a house that does
 not exist, to try them on.
