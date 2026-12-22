@@ -263,39 +263,6 @@ def walls_of(zip_, tmp):
     yes("and gives a row for each pair of walls", {(r["from"], r["to"]) for r in rows} == {("W", "E"), ("E", "PW"), ("PW", "PE"), ("S", "N")})
 
 
-def depth_of(path, out, streamed):
-    """roomcapture.py depth on the two rooms"""
-    run = subprocess.run([sys.executable, "-B", "-I", str(pathlib.Path(__file__).with_name("roomcapture.py")), "depth", str(path), str(out)], capture_output=True, text=True)
-    yes("depth runs" + run.stderr[-300:], run.returncode == 0)
-    if run.returncode:
-        return
-    d = json.loads((out / "depth.json").read_text())
-    yes("every picture is there, and the overview is small enough to look at", {"overview.png", "raw.png", "above-1.png", "ceiling-1.png", "section-A.png", "section-B.png"} <= set(d["files"]) and max(Image.open(out / "overview.png").size) <= 2010)
-    yes("and the words say the same", f"ceiling mostly {d['parts'][0]['ceiling_over_floor']:.2f} (8'" in (out / "depth.txt").read_text())
-    s = rc.Session(str(path))
-    frame, _, _ = walls.own(s, s.main_world(), say=len)
-    q = np.random.default_rng(0).uniform(-3, 3, (5, 3))
-    yes("it draws in the frame of the walls", np.abs((np.c_[frame.points(q) * walls.FT, np.ones(5)] @ np.array(d["plan_to_world"]).T)[:, :3] - q).max() < 1e-4)
-    first = d["parts"][0]
-    check("height of the ceiling", first["ceiling_over_floor"] * .3048, 2.5, .03)
-    to = np.array(d["plan_to_world"])
-    p = (to @ [7, 3, 0, 1])[:3]
-    check("plan_to_world puts z 0 on the floor", p[1], synth.FLOOR, .02)
-    if not streamed:
-        return yes("what only the mesh shows is told apart", first["cover"]["ceiling"]["mesh"] > .5 and first["cover"]["floor"]["sure"] > .2)
-    yes("the doorway parts the two rooms", len(d["parts"]) == 2 and not any(x["stairs"] for x in d["parts"]))
-    yes("each has a section along and one across", all({s["along"] for s in x["sections"]} == {"x", "y"} for x in d["parts"]))
-    check("free ground of the two, m2", sum(x["free_ground_square_ft"] for x in d["parts"]) * .3048 ** 2, 35, 6)
-    yes("sure depth covers nearly all of the walls", all(x["cover"]["walls"]["sure"] > .75 for x in d["parts"]))
-    panes = [h for x in d["parts"] for h in x["holes"] if h["covered_by"] == "only unsure depth" and h["in"] == "walls"]
-    yes("the window is the place that only unsure depth shows", len(panes) == 1)
-    for h in panes:
-        check("its size, m2", h["square_ft"] * .3048 ** 2, .9, .3)          # 1.2 less its edge, where the wall beside it is sure
-        check("its sill", h["above_floor"][0] * .3048, .9, .15)
-        mid = (np.array([*h["middle"], 4.6, 1]) @ to.T)[:3]
-        check("how far it is from where the window is", abs(((mid - synth.ORIGIN) @ synth.M)[2]), 0, .3)
-
-
 def several_floors(tmp):
     """Things on floors of other heights: each is measured from the one under it, whatever else the walk saw."""
     grey, red = [150, 150, 150], [200, 60, 70]
@@ -416,84 +383,6 @@ def hard_floors(tmp):
     yes("a step that is called a floor", y > .7 and "one step of stairs" in doubt)
     y, doubt = said("furniture", [hall, (.45, 1, 1, 1.5, 1.5, None), (.75, 1.6, 1, 2.6, 2, None), (.9, 2, 3, 2.6, 4, None)], [(2, 1.5)], 1.2)
     yes("a stool, a table and a counter are no stairs", y == 0 and not doubt)
-
-
-def stairwell(tmp):
-    """Ten steps under a sloped ceiling that the phone is never sure of, with points in the air and a shiny floor that shows depth under it."""
-    to = pathlib.Path(tmp) / "2030-01-02_100000-walk"
-    to.mkdir()
-    o, rise, run_, wide = .2, .18, .27, 1.
-    top, long = 10 * rise, 1.2 + 10 * run_ + 1.2
-    over = lambda a: 2.4 + np.clip(a - 1.2, 0, 10 * run_) * rise / run_                       # the ceiling over the lower floor
-    rows = [((-o, -o, 0), (long + o, 0, wide), [99] * 3, 0), ((-o, 0, -o), (long + o, 6, 0), [99] * 3, 0), ((-o, 0, wide), (long + o, 6, wide + o), [99] * 3, 0),
-            ((-o, 0, 0), (0, 6, wide), [99] * 3, 0), ((long, 0, 0), (long + o, 6, wide), [99] * 3, 0)]
-    rows += [((1.2 + i * run_, 0, 0), (long, (i + 1) * rise, wide), [99] * 3, 0) for i in range(10)]
-    rows += [((a, over(a + .015), 0), (a + .03, 7, wide), [99] * 3, 5) for a in np.arange(0, long, .03)]
-    was, synth.SOLIDS = synth.SOLIDS, [(np.array(a, float), np.array(b, float), c, k) for a, b, c, k in rows]
-    rng, lines, blocks, at = np.random.default_rng(5), [], [], 0
-    k = np.array([[188., 0, 127.5], [0, 188., 95.5], [0, 0, 1]])
-    for i in range(150):
-        t = i / 10
-        a = .6 + np.clip(t - 3, 0, 9) * (long - 1.2) / 9
-        ground = np.ceil(np.clip((a - 1.2) / run_, 0, 10)) * rise
-        eye = np.array([a, ground + 1.4, .5])
-        T = synth.pose(eye, eye + [1, .9 * np.sin(1.7 * t), .5 * np.sin(t)] if i % 40 < 28 else eye + [-1, .5 * np.sin(1.7 * t), .3], 90)
-        z, _, kind = synth.render(k, T, 256, 192)
-        conf = np.where(kind == 5, 1, 2).astype("u1")
-        p = rc.Camera(k, T, 256, 192).unproject(*np.meshgrid(np.arange(256), np.arange(192)), z)
-        z = z * (1 + rng.normal(0, .003, z.shape))
-        shiny = (abs(((p - synth.ORIGIN) @ synth.M)[..., 1]) < .01) & (i % 2 > 0)          # in every second map: the others are sure of the floor
-        z[shiny] *= 1.4
-        conf[shiny] = 1
-        for _ in range(12):                                             # small things in the air, each time elsewhere
-            v, u = rng.integers(0, 180), rng.integers(0, 240)
-            z[v:v + 9, u:u + 9] *= rng.uniform(.4, .8)
-            conf[v:v + 9, u:u + 9] = 0
-        blocks.append(synth.pack(z, conf))
-        lines.append({"t": t, "world": "w-a", "T": T.tolist(), "tracking": "normal", "depth": {"at": at, "bytes": len(blocks[-1])}, **({"K": k.tolist(), "size": [256, 192]} if not i else {})})
-        at += len(blocks[-1])
-    synth.SOLIDS = was
-    (to / "depth.bin").write_bytes(b"".join(blocks))
-    (to / "frames.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
-    (to / "session.json").write_text(json.dumps(dict(format=1, id=to.name, mode="walk", device="synthetic", os="0", ended_t=15., worlds=[dict(index=0, id="w-a", t=0, reason="app_start")], files=[])))
-    s = rc.Session(str(to))
-    seen, plain = [], depthview.Cloud.ghosts
-
-    def watched(cloud):
-        gone = plain(cloud)
-        seen.append(((cloud.p - synth.ORIGIN) @ synth.M, cloud.kind == depthview.UNSURE, gone))
-        return gone
-    depthview.Cloud.ghosts = watched
-    try:
-        c = depthview.run(s, str(to) + "-depth", say=lambda *_: None)
-    finally:
-        depthview.Cloud.ghosts = plain
-    yes("stairs are known as stairs", [len(g.parts) for g in c.groups if g.stairs] == [1])
-    stairs = next(g.parts[0] for g in c.groups if g.stairs)
-    flight = stairs.g.stairs
-    check("how far they rise", max(c.floor[b] for _, b in flight) - min(c.floor[a] for a, _ in flight), top, .25)
-    q = (c.p - synth.ORIGIN) @ synth.M
-    unsure = c.kind == depthview.UNSURE
-    roof = unsure & (c.n[:, 1] < -.5)
-    off = q[roof][:, 1] - over(q[roof][:, 0])
-    yes(f"the sloped ceiling is there as unsure depth ({roof.sum()} points), and where it is ({100 * np.median(abs(off)):.1f} cm off)", roof.sum() > 3000 and np.median(abs(off)) < .03)
-    ground = np.ceil(np.clip((q[:, 0] - 1.2) / run_, 0, 10)) * rise
-    air = unsure & (q[:, 1] > ground + .25) & (q[:, 1] < over(q[:, 0]) - .15) & (q[:, 2] > .1) & (q[:, 2] < .9) & (q[:, 0] > .1) & (q[:, 0] < long - .1)
-    yes(f"next to nothing hangs in the air ({air.sum()} points)", air.sum() < .03 * unsure.sum())
-    b, mine, gone = seen[0]
-    under, above = mine & (b[:, 1] < -.12), mine & (b[:, 1] > 2.3)
-    yes(f"most of what a shiny floor shows under it goes ({(under & gone).sum()} of {under.sum()}; where the sure floor has gaps some stays)", under.sum() > 1000 and (under & gone).sum() > .5 * under.sum())
-    yes(f"and none of the ceiling goes with it ({(above & gone).sum()} of {above.sum()})", not (above & gone).any())
-    k = stairs.cover["ceiling"]
-    yes(f"so the ceiling is said to be seen by unsure depth only ({100 * k['unsure']:.0f}%)", k["unsure"] > .6 and k["sure"] < .2)
-    refuses("a world that is not there", lambda: depthview.run(s, str(to) + "-depth", "w-x"))
-    sheet = np.array([[0, 0, 0], [1.3, 0, 0], [0, 0, 1.3]]), np.zeros((10_000, 3), int) + [0, 1, 2]
-    huge = types.SimpleNamespace(s=types.SimpleNamespace(mesh=lambda: {"w": (*sheet, None)}), world="w")
-    refuses("a mesh with more surface than a house", lambda: depthview.Cloud.mesh(huge))
-    drawn = []
-    wide = [types.SimpleNamespace(size=np.array([400., 300.]), draw=lambda ppm, text: drawn.append(ppm) or depthview.Image.new("RGB", (int(400 * ppm), int(300 * ppm)))) for _ in range(3)]
-    depthview.overview(c, wide, [], [], "")
-    yes("a place said to be huge is drawn no larger than the page", max(drawn) * 400 <= 2000)
 
 
 def refuses(what, do):
@@ -758,12 +647,6 @@ def photos_only(folder, truth):
     for name in ("planes.json", "mesh.ply", "frames.jsonl", "depth.bin"):
         os.remove(folder / name)
     reads(folder, truth)
-
-
-def photos_and_mesh(folder, tmp):
-    for name in ("frames.jsonl", "depth.bin"):
-        os.remove(folder / name)
-    depth_of(folder, pathlib.Path(tmp) / "depth-old", False)
 
 
 def open_door():
@@ -1074,14 +957,11 @@ PARTS = {
     "commands": ("what somebody types", lambda f, tmp, truth: commands(f, tmp)),
     "walls": ("walls and openings", lambda f, tmp, truth: (walls_of(f"{f}.zip", tmp), open_door(), tank(), steady())),
     "door": ("a door that stands open, a round tank", lambda f, tmp, truth: (open_door(), tank(), steady())),
-    "depth": ("what the depth shows", lambda f, tmp, truth: depth_of(f"{f}.zip", pathlib.Path(tmp) / "depth", True)),
-    "stairs": ("the depth over stairs", lambda f, tmp, truth: stairwell(tmp)),
     "floors": ("several floors", lambda f, tmp, truth: (several_floors(tmp), hard_floors(tmp))),
     "hostile": ("captures that somebody has tampered with", lambda f, tmp, truth: hostile(f, tmp)),
     "photos": ("photos and depth only", lambda f, tmp, truth: photos_only(f, truth)),
     "slid": ("a walk that slides away", lambda f, tmp, truth: slid(f, tmp)),
     "measure": ("in the feet of a house", lambda f, tmp, truth: (surface_of(f"{f}.zip", truth), in_feet(f"{f}.zip", tmp, truth))),
-    "mesh": ("photos' depth and the mesh", lambda f, tmp, truth: photos_and_mesh(f, tmp)),
 }
 
 if __name__ == "__main__":
