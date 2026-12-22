@@ -366,12 +366,34 @@ class Missed(unittest.TestCase):
         got = off(run("faces", self.at / "house.json", self.walk, "--room", "a"))
         self.assertEqual({k for k, s in got if s == "mesh"}, {"x+", "x-", "y+", "y-", "z+", "z-"})
         self.assertLess(max(abs(v) for v in got.values()), .35, got)
-        a = next(r for r in house["places"] if r["slug"] == "a")
-        a["polygon_ft"] = [[x + .2 if x < X0 + 1 else x, y] for x, y in a["polygon_ft"]]
-        (self.at / "moved.json").write_text(json.dumps(house))
-        got = off(run("faces", self.at / "moved.json", self.walk))
+        def built(name, text):
+            (self.at / name).mkdir()
+            (self.at / name / "house.toml").write_text(text)
+            subprocess.run([sys.executable, "-B", "-I", str(HERE / "model" / "build.py"), str(self.at / name)], check=True, capture_output=True)
+            return self.at / name / "house.json"
+        said = run("faces", built("moved", HOUSE.replace(f"W = {X0}", f"W = {X0 + .2}")), self.walk)
+        got = off(said)
         self.assertAlmostEqual(got["x+", "mesh"], -2.4, delta=.35)
+        self.assertRegex(said, r"x\+ .* mesh .* -2\.\d in +\d+  all of it")
         self.assertLess(abs(got["x-", "mesh"]), .35)
+        # the outline lies .5 ft behind the wall that is there, which is drawn as a part: then as a part of it only
+        moved = HOUSE.replace(f"W = {X0}", f"W = {X0 - .5}").replace('"W - .5"', '"W - 1"')
+        for name, low, want in (("part", "S", {0.}), ("half", f"{Y0 - 2.5 * F}", {6., 0.})):
+            said = run("faces", built(name, moved + f'''[[part]]
+name = "feature_a-lining"
+parent = "level_main"
+material = "wall"
+solid = [{{box = ["W", {X0}, "{low}", "N", 0, {2.5 * F}]}}]
+conf = "assumed"
+'''), self.walk, "--room", "a")
+            line = next(l for l in said.splitlines() if re.match(r"  x\+ .*mesh", l))
+            got = {float(v) for v in re.findall(r"([+-]\d+\.\d) in \(|([+-]\d+\.\d) in +\d+  ", line) for v in v if v}
+            self.assertTrue(all(any(abs(g - w) < .4 for g in got) for w in want) and len(got) == len(want), said)
+        self.assertRegex(line, r"\+6\.\d in .* y 4\.\d..11\.\d")                     # where that part of the wall is not drawn
+        bare = self.at / "bare"
+        bare.mkdir()
+        (bare / "house.json").write_text(json.dumps(house))
+        self.assertIn("NO house.glb BESIDE IT", run("faces", bare / "house.json", self.walk))
         alone = self.at / "nowhere.npz"
         run("align", self.ply, alone)
         for args, want in (((self.at / "house.json", alone), "no place in the house"), ((self.at / "house.toml", self.walk), "is no house.json"), ((self.at / "house.json", self.walk, "--room", "c"), "There are a, b")):

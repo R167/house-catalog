@@ -57,7 +57,7 @@ def picture(s, id):
 
 # ---- in feet
 POINTS, WAYS = {"position", "center", "corners"}, {"normal"}
-LENGTHS = {"distance", "width", "height", "depth", "above_floor", "distance_from_camera", "bottom_above_floor", "top_above_floor", "rough"}
+LENGTHS = {"distance", "width", "height", "depth", "above_floor", "distance_from_camera", "bottom_above_floor", "top_above_floor", "rough", "spread"}
 
 
 def in_house(r, place):
@@ -133,17 +133,30 @@ def plane(word, t, xy, a):
     return n, float(n @ ((x0, y0, 0) if a.place else (x0, 0, y0))), "that wall"
 
 
-def points(s, id, xy, place, on):
-    """Where each pixel is: on a plane that is known, and by the depth"""
-    t, a = picture(s, id), Axes(place)
-    fits(t, place)
-    for x, y in xy:
-        t.inside(x, y)
-    print(f"photo {t.id}; {a.units}")
-    n, at, called = plane(on, t, xy, a) if on else (None, None, "")
-    print(f"{'pixel':>15}   " + (f"{'where it meets ' + called:29}" if on else "") + f"{'by the depth':29}" + "from the one before")
+def pictures(s, seen, place):
+    """The photos of ID X Y, ID X Y, each opened once, all in one world"""
+    shown = {}
+    for id, x, y in seen:
+        if id not in shown:
+            shown[id] = picture(s, id)
+            fits(shown[id], place)
+        shown[id].inside(x, y)
+    if len({t.world for t in shown.values()}) > 1:
+        raise SystemExit("those photos are in different worlds of the walk, which are not joined: " + ", ".join(f"{t.id} in {t.world}" for t in shown.values()))
+    return shown
+
+
+def points(s, seen, place, on):
+    """Where each pixel is, of one photo or of several: on a plane that is known, and by the depth"""
+    shown, a = pictures(s, seen, place), Axes(place)
+    wide = max(len(t.id) for t in shown.values()) + 2 if len(shown) > 1 else 0
+    print(f"photo {', '.join(t.id for t in shown.values())}; {a.units}")
+    planes = {id: plane(on, t, [q[1:] for q in seen if q[0] == id], a) for id, t in shown.items()} if on else {}
+    called = next(iter(planes.values()))[2] if on else ""
+    print(f"{'':{wide}}{'pixel':>15}   " + (f"{'where it meets ' + called:29}" if on else "") + f"{'by the depth':29}" + "from the one before")
     last = None
-    for x, y in xy:
+    for id, x, y in seen:
+        t, (n, at, _) = shown[id], planes.get(id, (None, None, ""))
         said = t.measure_point(x, y)
         seen = a.points(said["position"]) if said.get("position") is not None else None
         o, ray = a.points(t.cam.origin), a.ways(t.cam.ray(*t.to_stored(x, y)))
@@ -163,7 +176,9 @@ def points(s, id, xy, place, on):
             words += f"   seen flat: one pixel is {a.small(far / t.cam.K[0, 0] / t.scale / abs(steep))} there"
         if said.get("source") == "mesh":
             words += "   (from the phone's mesh, less exact)"
-        print(f"{x:7.1f} {y:7.1f}   {words.rstrip()}")
+        if said.get("spread", 0) > .04:
+            words += f"   the depth around it SPREADS over {a.small(said['spread'] * a.k)}: an edge or a thin thing"
+        print(f"{t.id if wide else '':{wide}}{x:7.1f} {y:7.1f}   {words.rstrip()}")
         last = here
 
 
@@ -178,14 +193,8 @@ def meet(rays):
 
 def join(s, seen, place):
     """One point that several photos show"""
-    a, shown = Axes(place), []
-    for id, x, y in seen:
-        t = picture(s, id)
-        fits(t, place)
-        t.inside(x, y)
-        shown.append((t, x, y, a.points(t.cam.origin), a.ways(t.cam.ray(*t.to_stored(x, y)))))
-    if len({t.world for t, *_ in shown}) > 1:
-        raise SystemExit("those photos are in different worlds of the walk, which are not joined: " + ", ".join(f"{t.id} in {t.world}" for t, *_ in shown))
+    a, opened = Axes(place), pictures(s, seen, place)
+    shown = [(t, x, y, a.points(t.cam.origin), a.ways(t.cam.ray(*t.to_stored(x, y)))) for id, x, y in seen for t in [opened[id]]]
     rays = [(o, v) for *_, o, v in shown]
     p = meet(rays)
     print(f"{a.units}\nthe point: {a.text(p).strip()}")
@@ -197,6 +206,9 @@ def join(s, seen, place):
             words += f"; without this photo the point is {a.small(np.linalg.norm(meet(rays[:i] + rays[i + 1:]) - p))} from here"
         print(words)
     wide = max(np.degrees(np.arccos(np.clip(u @ v, -1, 1))) for i, (_, u) in enumerate(rays) for _, v in rays[:i])
+    if len(rays) == 2 and wide > .1:
+        (o, u), (q, v) = rays
+        print(f"the two sight lines pass each other at {a.small(abs((q - o) @ rc.unit(np.cross(u, v))))}")
     print(f"the photos look at it from {wide:.0f} degrees apart" + ("   TOO FEW: how far away it is, is unsure. Take photos from farther apart" if wide < 8 else ""))
 
 

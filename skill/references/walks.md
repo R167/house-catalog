@@ -159,6 +159,7 @@ $PY -I $R point CAPTURE.zip 0012 400 900 420 860 --on y=20 --place walk.npz     
 $PY -I $R point CAPTURE.zip 0012 400 900 420 860 --on 12.5,3,20.1,6.4 --place walk.npz     # the same on a wall askew, through two points of the plan
 $PY -I $R quad CAPTURE.zip 0012 500 400 900 420 890 1200 510 1220 --place walk.npz         # a panel or door by its corners, clockwise from top left
 $PY -I $R point CAPTURE.zip --join 0012 300 400 0014 250 350 --place walk.npz     # one point that several photos show
+$PY -I $R point CAPTURE.zip --each 0012 300 400 0012 500 400 0014 250 350 --place walk.npz     # many points, one line each: opens the walk once
 $PY -I $R box CAPTURE.zip 0012 300 400 700 900 --place walk.npz
 $PY -I $R sees CAPTURE.zip OUT 12 18.5 4 --place walk.npz                         # who shows this point, best first
 $PY -I $R over CAPTURE.zip over.jpg house.glb 0012 0014 --place walk.npz          # the model's edges over the photos
@@ -177,6 +178,9 @@ $PY -I $R crop CAPTURE.zip crop.jpg 0012 500 700 800 1100 --grid                
   corner beside the thing, and a second surface as good means that the thing stands out from its wall. It gives no size where it saw nothing flat, as at glass seen from outdoors.
 - `--join` says how far each photo misses the point. A miss of more than an inch is a wrong pixel or
   not the same corner. Photos less than 8 degrees apart say little about how far away it is.
+  It needs no depth, so it is the way to place a thin or hanging thing: write two pictures of the video from different sides
+  with `frames`, and give the same point in both. It says how far the two sight lines pass each other.
+- `the depth around it SPREADS` means an edge or a thin thing, where the depth can be that of what is behind. Use `--on` or `--join` there.
 - **Give `over` and `point --model` every layer of the house**, not the building alone:
   `over CAPTURE.zip over.jpg house.glb built_ins.glb furnishings.glb 0012 --place walk.npz`. Without the layer that holds them, railings
   and furniture look missing. The layers are models of their own: `catalog_search` with `types` `["house_model"]` and `full` lists
@@ -260,8 +264,12 @@ For all walls of a room at once, `faces` puts the model's own faces beside the s
 $PY -I $M faces house.json walk.npz walk2.npz --room kitchen
 ```
 
-`house.json` is what `model/build.py` writes. Each face has a line for each walk and source:
-model, scan, the difference in inches, points. Read the last lines first: where all faces of an
+`house.json` is what `model/build.py` writes, with `house.glb` beside it. The scan is compared with the foremost
+surface that is drawn at each face of a room, so a wall lining or a raised floor that is a part of its own counts as
+the wall or floor there. Give the `.glb` of further layers too, where furniture stands before a wall. Without a `house.glb`
+it knows only the outlines of the rooms, and says so. Each face has a line for each walk and source:
+model, scan, the difference in inches, points, and over what: `all of it`, or the stretch and height that is off
+so. Two numbers with places after that mean that the wall runs at a slight angle to the drawn one. Read the last lines first: where all faces of an
 axis are off by about the same, the walk lies there. A difference that stays, and that a
 second walk or the photo depth repeats, is one of the model. `also` names a second surface close
 by, such as a cabinet or a wall seen twice. It looks no farther than 9 in: a wall that is

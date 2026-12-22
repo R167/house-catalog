@@ -1002,6 +1002,11 @@ def in_feet(zip_, tmp, truth):
     said = said_by("point", zip_, "--join", *at(beds[0]), *at(beds[1]), *by)
     p = [float(v) for v in re.search(r"the point: +(\S+) +(\S+) +(\S+)", said).groups()]
     yes("point --join: a corner of the bed out of two photos", np.abs(np.array(p) - true(synth.BED[1])).max() < .03 and said.count("misses it by 0.") == 2)
+    yes("and how far the two sight lines miss each other", float(re.search(r"pass each other at (\S+) in", said)[1]) < .5)
+    said = said_by("point", zip_, "--each", *at(beds[0]), window, *corners[:2], *at(beds[1]), *by)
+    rows = [[float(v) for v in l.split()[3:6]] for l in said.splitlines()[2:]]
+    yes("point --each: points of several photos in one start", len(rows) == 3 and np.abs(np.array(rows[1]) - true((a0, y1, 0))).max() < .1 and [l.split()[0] for l in said.splitlines()[2:]] == [beds[0], window, beds[1]])
+    yes("an edge is said to be one, a flat place not", "SPREADS" in said and "SPREADS" not in said_by("point", zip_, frame, *top, *top, *by))
     third = at(beds[1])
     third[2] += 60
     said = said_by("point", zip_, "--join", *at(beds[0]), *third, *by)
@@ -1011,7 +1016,7 @@ def in_feet(zip_, tmp, truth):
     walk2 = tmp / "own.npz"
     places.save(walk2, places.Place(0, np.zeros(3), "z", "w-a"), s, np.zeros((1, 3)), np.array([[0, 1., 0]]), np.zeros((1, 3), "u1"))
     yes("a walk that nothing holds in the house says so", "NOT those of the house" in said_by("point", zip_, frame, *top, "--place", walk2) and not places.record(places.load(walk2), ""))
-    for what, a, names in (("half a pixel", ("point", zip_, frame, 3, 4, 5), "without its Y"), ("no plane", ("point", zip_, frame, 3, 4, "--on", "w=3"), "z=4"), ("a wall through one point", ("point", zip_, frame, 3, 4, "--on", "1,2,1,2"), "two points of the plan"), ("one photo to join", ("point", zip_, "--join", frame, 3, 4), "two photos"),
+    for what, a, names in (("half a pixel", ("point", zip_, frame, 3, 4, 5), "without its Y"), ("no plane", ("point", zip_, frame, 3, 4, "--on", "w=3"), "z=4"), ("a wall through one point", ("point", zip_, frame, 3, 4, "--on", "1,2,1,2"), "two points of the plan"), ("one photo to join", ("point", zip_, "--join", frame, 3, 4), "two photos"), ("half a point of several", ("point", zip_, "--each", frame, 3, 4, frame, 5), "ID X Y"),
                            ("a record without a place", ("point", zip_, frame, 3, 4, "--place", pathlib.Path(__file__).with_name("none.json")), "none.json"), ("a file that is no place", ("point", zip_, frame, 3, 4, "--place", __file__), "is no place of a walk"),
                            ("a crop outside the photo", ("crop", zip_, tmp / "c.jpg", frame, 5000, 0, 6000, 9), "is no box"), ("half a crop", ("crop", zip_, tmp / "c.jpg", frame, 5), "ID X0 Y0 X1 Y1"), ("a picture that frames did not write", ("crop", zip_, tmp / "c.jpg", tmp / "t0001.000.jpg", 1, 2, 3, 4), "frames.json")):
         try:

@@ -5,8 +5,8 @@
          missed.py face WALK.npz... 'x+;X0,X1;Y0,Y1;Z0,Z1'... [--fit | --step FEET]
   align  place one fused cloud in the house frame, by the model or by walls that are known
          missed.py align [MODEL.glb | PLACED.npz] [CAPTURE.zip] CLOUD.ply OUT.npz [--drift] [--floor Z] [--at X0 X1 Y0 Y1] [--face 'x+=12.5']... [--init DEG X Y]
-  faces  each wall, floor and ceiling of the model beside where the walks have it
-         missed.py faces house.json WALK.npz... [--room SLUG]
+  faces  each wall, floor and ceiling of the model beside where the walks have it, and whether all of it is off or which part
+         missed.py faces house.json [LAYER.glb...] WALK.npz... [--room SLUG]        (reads house.glb beside house.json)
   find   list flat patches of all walks that nothing explains, largest first
          missed.py find MODEL.glb OUT.json WALK.npz... [--items ITEMS.jsonl --drawn DRAWN.glb --floors -1=-9,0=0,1=9]
                         [--off 0.21] [--outside] [--skip REGEX]
@@ -367,7 +367,7 @@ def align(opt):
     np.savez(out,th=th,t=t,P=H.astype('f4'),N=HN.astype('f4'),C=C.astype('u1'),src=src,held=''.join(sorted(held)),**({} if pl.drift is None else dict(drift=pl.drift)),**of)
 
 def sides(room,openings):
-    "the faces of a room of house.json: (name, where, a point on it, the way it looks, axis or None, square feet, function that says which points of a cloud belong to it)"
+    "the faces of a room of house.json: (name, where, a point on it, the way it looks, axis or None, square feet, function that says which points of a cloud belong to it, two directions along it with their names)"
     import shapely
     g=shapely.Polygon(room['polygon_ft']); z0=room['floor_z_ft']; c=room.get('ceiling') or {}; z1=z0+c['height_ft'] if c.get('height_ft') else None; ring=list(shapely.geometry.polygon.orient(g).exterior.coords); top=(z1 or z0+7.5)-.3
     for p,q in zip(ring,ring[1:]) if room.get('kind')!='outdoor' else ():
@@ -382,10 +382,42 @@ def sides(room,openings):
             for a0,a1,b0,b1 in holes: k&=~((s>a0)&(s<a1)&(P[:,2]>b0)&(P[:,2]<b1))          # an open door and a casing are not the wall
             return k
         lo,hi=np.minimum(p,q),np.maximum(p,q)
-        yield ('slant' if a is None else 'xy'[a]+'+-'[int(n[a]<0)]),(f"x {p[0]:.1f}, y {p[1]:.1f} to x {q[0]:.1f}, y {q[1]:.1f}" if a is None else f"{'yx'[a]} {lo[1-a]:.1f}..{hi[1-a]:.1f}"),np.r_[p,0],n,a,L*(top-z0),mine
+        yield ('slant' if a is None else 'xy'[a]+'+-'[int(n[a]<0)]),(f"x {p[0]:.1f}, y {p[1]:.1f} to x {q[0]:.1f}, y {q[1]:.1f}" if a is None else f"{'yx'[a]} {lo[1-a]:.1f}..{hi[1-a]:.1f}"),np.r_[p,0],n,a,L*(top-z0),mine,((np.r_[u,0],'along it',p@u) if a is None else (np.eye(3)[1-a],'yx'[a],0.),(np.array([0,0,1.]),'z',0.))
     flat=g.buffer(-.4); level=lambda P: shapely.contains_xy(flat,P[:,0],P[:,1])
-    yield 'z+','floor',np.array([0,0,z0]),np.array([0,0,1.]),2,g.area,level
-    if z1 and not c.get('sloped'): yield 'z-','ceiling',np.array([0,0,z1]),np.array([0,0,-1.]),2,g.area,level
+    flat_=((np.array([1.,0,0]),'x',0.),(np.array([0,1.,0]),'y',0.))
+    yield 'z+','floor',np.array([0,0,z0]),np.array([0,0,1.]),2,g.area,level,flat_
+    if z1 and not c.get('sloped'): yield 'z-','ceiling',np.array([0,0,z1]),np.array([0,0,-1.]),2,g.area,level,flat_
+
+CELL=.25                                       # feet, along a face and up it
+
+def drawn(tris,ways,at,n,over):
+    "the surface of the model that a face of a room shows: a function that gives for points how far it stands before that face, nan where the model has none"
+    a,b=over[0][0],over[1][0]; e=(tris-at)@n; k=(ways@n>.9)&(e.max(1)>-.75)&(e.min(1)<.75); T=np.stack([tris[k]@a,tris[k]@b],-1)/CELL; e=e[k]; grid={}
+    for q,h in zip(T,e):                       # of several, one before the other, the nearest to the room is what a walk sees
+        lo,hi=np.floor(q.min(0)-.5).astype(int),np.ceil(q.max(0)+.5).astype(int); m=np.c_[q[1]-q[0],q[2]-q[0]]; det=np.linalg.det(m)
+        if abs(det)<1e-9 or np.prod(hi-lo)>4e6: continue
+        x,y=np.meshgrid(np.arange(lo[0],hi[0]),np.arange(lo[1],hi[1]),indexing='ij'); c=np.stack([x.ravel(),y.ravel()],1); w=(c+.5-q[0])@np.linalg.inv(m).T; on=(w>=-1e-6).all(1)&(w.sum(1)<=1+1e-6)
+        for (i,j),v in zip(c[on].tolist(),(h[0]+w[on]@(h[1:]-h[0])).tolist()):
+            if abs(v)<.75 and v>grid.get((i,j),-9): grid[i,j]=v
+    if not grid: return lambda P: np.full(len(P),np.nan)
+    c=np.array(list(grid)); lo=c.min(0); G=np.full(c.max(0)-lo+1,np.nan); G[tuple((c-lo).T)]=list(grid.values())
+    def before(P):
+        i,j=(np.floor(P@v/CELL).astype(int)-l for v,l in zip((a,b),lo)); ok=(i>=0)&(j>=0)&(i<G.shape[0])&(j<G.shape[1]); out=np.full(len(P),np.nan); out[ok]=G[i[ok],j[ok]]; return out
+    return before
+
+def where_of(P,mine,over):
+    "over which part of a face some of its points lie: words, empty where that is nearly all of what was seen"
+    c=np.floor(np.stack([P@v-zero for v,_,zero in over],1)); _,i=np.unique(c,axis=0,return_inverse=True); i=i.ravel(); n=np.bincount(i); k=n>=20; share=np.bincount(i[mine],minlength=len(n))/n; part=(share[k]>.5).mean() if k.any() else 0
+    if part>.85: return 'all of it',part
+    q=np.stack([P[mine]@v-zero for v,_,zero in over],1); lo,hi=np.percentile(q,[4,96],axis=0); return ', '.join(f"{name} {a:.1f}..{b:.1f}" for (_,name,_),a,b in zip(over,lo,hi)),part
+
+def bends(P,e,over):
+    "how a difference changes from one end of a face to the other, where that is an inch or more"
+    s=P@over[0][0]-over[0][2]; lo,hi=np.percentile(s,[2,98])
+    if hi-lo<4: return ''
+    n=min(10,int((hi-lo)/1.5)); i=np.clip(((s-lo)/(hi-lo)*n).astype(int),0,n-1); v=[(j,np.median(e[i==j])) for j in range(n) if (i==j).sum()>=FEW]
+    if len(v)<3: return ''
+    a,b=np.polyfit(*np.array(v).T,1); two=12*(b-.5*a),12*(b+(n-.5)*a); return f"; {two[0]:+.1f} in at {over[0][1]} {lo:.1f}, {two[1]:+.1f} in at {hi:.1f}" if abs(two[1]-two[0])>1 else ''
 
 def faces(opt):
     try:
@@ -396,33 +428,46 @@ def faces(opt):
     if opt.room:
         names=[r['slug'] for r in rooms]; rooms=[r for r in rooms if r['slug']==opt.room]
         if not rooms: stop(f"no room is called {opt.room}. There are {', '.join(names)}")
-    W=list(clouds(opt.walks)); wide=max(len(w.name) for w in W); off={}; shown=0
+    layers=[f for f in opt.walks if f.endswith(('.glb','.gltf'))]; beside=os.path.join(os.path.dirname(opt.house),'house.glb')
+    if os.path.isfile(beside): layers.insert(0,beside)
+    W=list(clouds([f for f in opt.walks if f not in layers])); wide=max((len(w.name) for w in W),default=0); off={}; shown=0
+    if not W: stop('faces needs a placed walk (.npz)')
     for w in W:
         if not {'x','y'}<=set(w.held): stop(f'{w.name} has no place in the house: align it with the model, or with a --face along x and one along y')
     print('Feet; the difference is scan less model, in inches. photo: fused depth of photos and recording. mesh: the phone\'s own mesh. also: a second surface within 9 in, with at least a quarter of the points.')
+    if layers:
+        M=[m for f in layers for _,m in geoms(f)]; tris=np.concatenate([m.triangles for m in M]); ways=np.concatenate([m.face_normals for m in M])
+        print(f"model: the foremost surface that is drawn there, a part too, in {', '.join(map(os.path.basename,layers))}.")
+    else: print('NO house.glb BESIDE IT: the model is only the outline of each room here. A wall that is drawn as a part of its own reads as off by as much as it stands before that.')
     for room in rooms:
         x=np.array(room['polygon_ft']); near=[]
         for w in W:
             k=((w.P[:,:2]>x.min(0)-1)&(w.P[:,:2]<x.max(0)+1)).all(1); near.append((w.name,w.P[k].astype(float),w.N[k],w.src[k]))
-        rows,unseen=[],[]
-        for name,where,at,n,a,area,mine in sides(room,openings):
-            seen=False
+        rows,unseen,bare=[],[],[]
+        for name,where,at,n,a,area,mine,over in sides(room,openings):
+            seen=False; before=drawn(tris,ways,at,n,over) if layers else None; value=lambda e: at[a]+n[a]*e if a is not None else e
             for walk,P,N,src in near:
-                e=(P-at)@n; k=(abs(e)<.75)&(N@n>.9); k[k]=mine(P[k])
+                e=(P-at)@n; k=(abs(e)<(1.5 if layers else .75))&(N@n>.9); k[k]=mine(P[k]); front=np.zeros(len(P))
+                if layers and k.any():
+                    front[k]=before(P[k]); no=np.isnan(front)
+                    if no.sum()>.5*k.sum() and k.sum()>=10*area and f'{name} {where}' not in bare: bare.append(f'{name} {where}')
+                    k&=~no
+                k&=abs(e-front)<.75
                 for i,source in enumerate(SOURCES):
-                    found=peaks(e[k&(src==i)],-.75,.75)[0] if (k&(src==i)).sum()>=FEW else []
+                    j=np.flatnonzero(k&(src==i)); d=(e-front)[j]; found=peaks(d,-.75,.75)[0] if len(j)>=FEW else []
                     found.sort(key=lambda p:-p[1])
                     if not found or found[0][1]<10*area: continue                 # a face seen whole has a few hundred points a square foot
-                    value=lambda e: at[a]+n[a]*e if a is not None else e
-                    m=value(0); v=value(found[0][0]); inch=12*(v-m); seen=True
+                    q=j[found[0][4]]; stands=float(np.median(front[q])); m=value(stands); sign=1 if a is None else n[a]; inch=12*sign*found[0][0]; v=value(stands+found[0][0]); seen=True; part,_=where_of(P[j],found[0][4],over)
                     if a is not None: off.setdefault((walk,source),{}).setdefault('xyz'[a],[]).append(inch)
-                    rows.append(f"  {name:5} {where:{44 if a is None else 16}} {'' if a is None else f'{m:8.2f}'}  {walk:{wide}}  {source:5} {'' if a is None else f'{v:8.2f}'} {inch:+6.1f} in {found[0][1]:7}"+''.join(f"   also {value(p[0]):.2f} ({p[1]})" for p in found[1:3] if p[1]>=.25*found[0][1]))
-            if not seen: unseen.append(f'{name} {where}')
-        if rows or opt.room:
+                    rows.append(f"  {name:5} {where:{44 if a is None else 16}} {'' if a is None else f'{m:8.2f}'}  {walk:{wide}}  {source:5} {'' if a is None else f'{v:8.2f}'} {inch:+6.1f} in {found[0][1]:7}  {part}{bends(P[q],sign*d[found[0][4]],over)}"+(f"; a part {12*abs(stands):.0f} in {'before' if stands>0 else 'behind'} the outline, which is {inch+12*sign*stands:+.1f} in off" if abs(stands)>.08 else '')
+                                +''.join(f"   also {12*sign*p[0]:+.1f} in ({p[1]}) {where_of(P[j],p[4],over)[0]}" for p in found[1:3] if p[1]>=.25*found[0][1]))
+            if not seen and f'{name} {where}' not in bare: unseen.append(f'{name} {where}')
+        if rows or bare or opt.room:
             shown+=1; print(f"\n{room['slug']} ({room['level']})"); 
-            if rows: print(f"  {'face':5} {'from..to':16} {'model':>8}  {'walk':{wide}}  source {'scan':>7}  off        points"); print('\n'.join(rows))
-            if any(x.lstrip().startswith('slant') for x in rows): print('  slant: a wall along neither x nor y; its difference is + into the room')
+            if rows: print(f"  {'face':5} {'from..to':16} {'model':>8}  {'walk':{wide}}  source {'scan':>7}  off        points  over"); print('\n'.join(rows))
+            if any(x.lstrip().startswith('slant') for x in rows): print('  slant: a wall along neither x nor y; its difference is + into the room; along it: feet from the first corner named')
             if (room.get('ceiling') or {}).get('sloped'): print('  its ceiling slopes: ask face with --fit')
+            if bare: print('  A WALK SHOWS A SURFACE WHERE THE MODEL HAS NONE within 9 in: '+', '.join(bare))
             if unseen: print('  not seen, or less than a twentieth of it: '+', '.join(unseen))
     if not shown: stop('no walk shows a face of the model: is it placed in this house?')
     print()
@@ -633,8 +678,10 @@ The files may come in any order, but for OUT.npz, which is last. Without the zip
 
   missed.py faces house.json walk.npz walk2.npz --room kitchen
 
-house.json is what model/build.py writes. A wall is looked for within 9 in of the model, and doors and windows are left out. What was not seen is listed.""")
-    a.add_argument('house',metavar='house.json'); a.add_argument('walks',nargs='+',metavar='WALK.npz',help='walks that align placed in the house'); a.add_argument('--room',metavar='SLUG',help='only this room; without it, all rooms of which something was seen')
+house.json is what model/build.py writes, with house.glb beside it: the scan is compared with the foremost surface that is drawn at each face of a room,
+so a wall that is a part of its own counts. Give the .glb of further layers too, where furniture or equipment hides a wall. Each line says whether all of
+the face is off, or over which stretch and height. A wall is looked for within 9 in of the model, and doors and windows are left out. What was not seen is listed.""")
+    a.add_argument('house',metavar='house.json'); a.add_argument('walks',nargs='+',metavar='WALK.npz',help='walks that align placed in the house, and the .glb of further layers of the model'); a.add_argument('--room',metavar='SLUG',help='only this room; without it, all rooms of which something was seen')
     a=s.add_parser('find'); a.add_argument('model'); a.add_argument('out'); a.add_argument('walks',nargs='+'); a.add_argument('--items'); a.add_argument('--drawn'); a.add_argument('--floors',default='0=0'); a.add_argument('--off',type=float,default=.21,help='feet from a surface that still count as that surface'); a.add_argument('--outside',action='store_true'); a.add_argument('--skip',default='(site|foundation)')
     a=s.add_parser('cut',formatter_class=argparse.RawDescriptionHelpFormatter,help='a thin cut through clouds, as a picture',description="""A thin cut through one or more clouds, as a picture; several cuts go on one sheet.
 

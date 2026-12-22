@@ -293,7 +293,7 @@ class Still:
                 n = np.linalg.svd(q - c)[2][2] if len(q) >= 6 else -ray
                 k = n @ ray
                 t = (c - o) @ n / k if abs(k) > 0.15 else (c - o) @ ray
-                out = {"source": "depth", "position": o + t * ray, "distance": t, "normal": n if k < 0 else -n}
+                out = {"source": "depth", "position": o + t * ray, "distance": t, "normal": n if k < 0 else -n, "spread": float(np.ptp(np.percentile((pts[near] - c) @ n, [10, 90])))}
         if out is None:
             m = self.s.mesh_hit(self.world, o, ray)
             if m:
@@ -1368,10 +1368,11 @@ def parser():
             "  point S 0012 700 900 730 980 --on y=20 --place walk.npz    where they meet a wall that is known, how far apart, and what the depth says\n"
             "  point S 0012 700 900 730 980 --on 12.5,3,20.1,6.4 --place walk.npz    the same on a wall that runs askew, through two points of the plan\n"
             "  point S 0012 700 900 730 980 --on depth --place walk.npz    or on the flat surface that the depth shows around them\n"
-            "  point S --join 0012 700 940 0014 220 610 --place walk.npz       one point that several photos show, and by how much each misses it\n\n"
-            "With several pixels, --on or --join it prints lines, not JSON.",
-            ("ID", dict(help=photo_too[1]["help"])), ("XY", dict(nargs="+", metavar="X Y", help="pixel of the upright photo, as views writes it. Several pairs may follow; with --join, ID X Y of the next photos")),
-            ("--on", dict(metavar="z=4", help="a plane that the pixels lie on, in the units of the answer: feet of the house with --place, else metres with y up. X0,Y0,X1,Y1: an upright wall through two points of the plan, at any angle (X0,Z0,X1,Z1 without --place); write --on=-3,2,5,6 where it begins with a minus. depth: the flat surface that the depth shows around the pixels")), ("--join", dict(action="store_true", help="the same point in several photos")),
+            "  point S --join 0012 700 940 0014 220 610 --place walk.npz       one point that several photos show, and by how much each misses it\n"
+            "  point S --each 0012 700 940 0012 810 940 0014 220 610           many points in one start, one line each; with --on too\n\n"
+            "With several pixels, --on, --each or --join it prints lines, not JSON. spread: how far the depth around the pixel lies apart; much of it is an edge or a thin thing.",
+            ("ID", dict(help=photo_too[1]["help"])), ("XY", dict(nargs="+", metavar="X Y", help="pixel of the upright photo, as views writes it. Several pairs may follow; with --join and --each, ID X Y of the next ones")),
+            ("--on", dict(metavar="z=4", help="a plane that the pixels lie on, in the units of the answer: feet of the house with --place, else metres with y up. X0,Y0,X1,Y1: an upright wall through two points of the plan, at any angle (X0,Z0,X1,Z1 without --place); write --on=-3,2,5,6 where it begins with a minus. depth: the flat surface that the depth shows around the pixels")), ("--join", dict(action="store_true", help="the same point in several photos")), ("--each", dict(action="store_true", help="other points, each with its photo: ID X Y ID X Y")),
             ("--model", dict(action="append", metavar="HOUSE.glb", help="says what of the model is behind each pixel, and whether the depth agrees. Needs --place. Again for each layer")), place)
     command("box", "Size and place of the object in a box, as JSON. Metres, or feet with --place. The box may include some floor and wall around it.", photo_too, *pixels("X0", "Y0", "X1", "Y1"), place)
     command("quad", "A flat thing, by its four corners, clockwise from top left, as JSON. Metres, or feet with --place. The surface it lies on is fitted to the\n"
@@ -1433,7 +1434,12 @@ def main(argv):
         print(out)
     elif cmd == "point":
         import measure
-        if a.join:
+        if a.each:
+            words = [a.ID, *a.XY]
+            if a.join or a.model or len(words) % 3:
+                sys.exit("--each takes ID X Y, once for each point" + " and no --join or --model" * bool(a.join or a.model))
+            measure.points(s, [(words[i], *numbers(words[i + 1:i + 3])) for i in range(0, len(words), 3)], place, a.on)
+        elif a.join:
             words = [a.ID, *a.XY]
             if a.on or a.model or len(words) % 3 or len(words) < 6:
                 sys.exit("--join takes ID X Y of two photos or more" + " and no --on or --model" * bool(a.on or a.model))
@@ -1449,7 +1455,7 @@ def main(argv):
                     sys.exit("--model takes --place, and no --on")
                 over.say_behind(s, a.ID, xy, place, a.model)
             elif a.on or len(xy) > 1:
-                measure.points(s, a.ID, xy, place, a.on)
+                measure.points(s, [(a.ID, *q) for q in xy], place, a.on)
             else:
                 t = measure.picture(s, a.ID)
                 t.inside(*xy[0])
