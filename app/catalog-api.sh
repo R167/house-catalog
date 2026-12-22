@@ -8,8 +8,8 @@ cd "$(dirname "$0")"; . ./settings.sh
 CALLS=listEntities,getEntity,getCapture,createAttachment,getUpload,putUploadPart,finishUpload
 COPY=$PWD/fakes/openapi.json
 case ${1:-} in ''|check) ;; *) sed -n '2,5s/^# //p' "$0"; exit 2;; esac
-SOURCE=$(setting CATALOG_SOURCE); SOURCE=${SOURCE:-$(git rev-parse --path-format=absolute --git-common-dir)/../../../apps/catalog}
-[ -d "$SOURCE/cmd/openapi" ] || { echo "not compared with the catalog's API: no source in $SOURCE, see CATALOG_SOURCE in Config/Local.xcconfig.example" >&2; [ "${1:-}" = check ]; exit; }
+SOURCE=$(setting CATALOG_SOURCE)
+[ -n "$SOURCE" ] && [ -d "$SOURCE/cmd/openapi" ] || { echo "not compared with the catalog's API: no source there, see CATALOG_SOURCE in Config/Local.xcconfig.example" >&2; [ "${1:-}" = check ]; exit; }
 NEW=$PWD/build/openapi.json; mkdir -p build
 (cd "$SOURCE" && go run ./cmd/openapi -only $CALLS -o -) |
   jq --indent 1 '{openapi, info: (.info | {title, version}), servers, paths, components: {schemas: .components.schemas}}
