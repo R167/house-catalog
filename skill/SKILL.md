@@ -65,8 +65,7 @@ In the catalog's own repository, its `CLAUDE.md` says what is done differently t
    an old export: a plan drawn from a stale copy shows doors that were
    corrected long ago.
 2. **Hand out the walks**, one agent per capture, with `references/walks.md`
-   and the capture's code. The pictures of its depth come first: look at them
-   yourself too. Confirm the room from the photos, never from the
+   and the capture's code. Each measures what it needs, when it needs it. Confirm the room from the photos, never from the
    capture's name.
 3. **Transcribe the readings**, twice and blind (`references/laser.md`).
 4. **Fit the walls** from readings, scans and the old plan (`house_build` with `fit`, or
@@ -173,7 +172,7 @@ that another agent's capture already answers.
 | "There is no door there" is read as "there is no opening" | Check record, source, photos and any reading that passes through, then change only the door. See `references/asking.md`. |
 | A capture's name says one room, its photos show another | The photos win. Report it; the named room still needs a walk. |
 | A big residual is spread over the neighbors | A miss over 1 cm is a wall that is crooked, misplaced or assigned to the wrong reading. Find it. |
-| A part is called a guess, and a walk has depth on it | Look at the depth of every walk that passes there, the unsure depth too. See `references/walks.md`, "Look at the depth first". |
+| A part is called a guess, and a walk has depth on it | Look at the depth of every walk that passes there, the unsure depth too. See `references/walks.md`, "The depth of one place". |
 | A scan mesh is put into the model to show a tank, a stair or furniture | A scan, its point cloud and the phone's own mesh are for measuring where things are and how big. They never go into a model as geometry: draw each thing as a modelled shape. A new model keeps every part that a record names. Look at the pictures (`house_draw`) before saving. See `references/model.md`, "Change". |
 | The solver's residuals are small, so the model is right | Measure the built geometry. Code between solver and mesh can move a wall. |
 | The walls move and the outlets stay | List all that hangs on a moved wall, and move it along, in both directions. `catalog_review` with `moved` lists what was missed. |
@@ -204,10 +203,10 @@ Output shows the inside of a house, so write it to a folder outside git.
   try them on.
 
 - `scripts/capture/roomcapture.py`: reads a capture zip. `start` comes first: it prints
-  all speech and the marks, and makes a sheet of the photos, pictures of what the depth holds, and
+  all speech and the marks, and makes a sheet of the photos and
   the walls ([references/walks.md](references/walks.md), "Start here"). Then there are commands for the point behind a
   pixel, the size of a thing in a box, one point in several photos, parts of photos, the model over a photo, where the camera
-  was second by second, who shows a place, pictures out of the video, one cloud of all depth, and the walls, all in feet of the house
+  was second by second, who shows a place, what the depth holds there, pictures out of the video, one cloud of all depth, and the walls, all in feet of the house
   once the walk is placed. `--help` lists them, `COMMAND --help` says more.
 
 - `scripts/missed.py`: places a walk in the house, also one that slid on its way (`align`), says where a surface

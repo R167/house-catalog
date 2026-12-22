@@ -1538,7 +1538,7 @@ def parser():
     command("fuse", "Every depth map put together, as PLY with normals. Metres, y up. Takes about 4 s for each minute of the walk, with colours 7.", ("OUT", dict(metavar="OUT.ply")),
             ("more", dict(nargs="*", metavar="WORLD | color | stills | rate=N", help="id of a world; color: with the colours of the video, which only missed.py cut --color photo needs; stills: only the photos' depth; rate=5: only so many of the recorded maps a second")))
     command("depth", "What the depth holds, as pictures and in words. Feet, in the axes of walls. Takes about 15 s for each minute of the walk; for one place, with\n"
-            "--at or --near, about 7 s, and says the same about it.\n"
+            "--at or --near, 2 to 8 s, and says the same about it.\n"
             "  depth S OUT --at 0012         the place where photo 0012 was taken, 8 ft around\n"
             "  depth S OUT --near 12.5,3,6   6 ft around x 12.5, y 3, as walls.png has them; write --near=-3,2,6 where it begins with a minus", out, world,
             ("--at", dict(nargs="+", metavar=("ID", "FEET"), help="only the place where this photo was taken, and how far around it")), ("--near", dict(metavar="X,Y,FEET", type=spot, help="only the place at this x and y, and how far around it")))

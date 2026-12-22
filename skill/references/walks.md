@@ -37,12 +37,11 @@ $PY -I $SKILL/scripts/capture/roomcapture.py start CAPTURE.zip OUTDIR
 ```
 
 It prints what is in the capture, all that was said with its seconds, and the marks, at once. Then
-it makes three things, at the same time where the computer has the memory, and says how far it is:
+it makes two things, at the same time where the computer has the memory, and says how far it is:
 
 | File | What it is |
 |---|---|
 | `OUTDIR/views/sheet.jpg` | all photos on one picture, with their numbers. The single ones are beside it |
-| `OUTDIR/depth/overview.png` | what the depth covers and leaves open. `depth.txt` says it in words |
 | `OUTDIR/walls/walls.png` | wall faces and openings, in feet, in a frame of the walk's own |
 
 Run it in the background, read the first part of its output, and go on with the steps below while it draws.
@@ -57,9 +56,11 @@ Run it in the background, read the first part of its output, and go on with the 
 2. **Work out the room from the photos.** A walk can be named after the wrong
    room or floor, and can pass through several. Then read what the catalog has
    there: outline, outlets, switches, lights, furniture, built-ins, devices.
-3. **Look at the depth, before you fit anything.** See "Look at the depth first"
-   below. Keep the pictures beside your notes, and open them again before you
-   write that something is a guess or was not seen.
+3. **Measure what you need, when you need it**, with `point`, `box`, `quad`, `crop`
+   and `sees` ("Its place in the house" below). They use the depth behind the photo,
+   and are as good as working through all of the depth first. A size judged from a photo alone is
+   off by nearly twice as much. Draw the depth, or look at large pictures, only for a place where these commands
+   do not answer the question: see "The depth of one place".
 4. **Take the drift out.** The phone's track can drift about 5 cm across a few
    rooms, so a wall seen early and late shows up twice. Move the photos slightly
    until each wall is one line. Do not use laser readings for it. Raw positions
@@ -78,16 +79,24 @@ Run it in the background, read the first part of its output, and go on with the 
    mark is open, the tag stays.
 10. **Report.**
 
-## Look at the depth first
+## The depth of one place
 
-The depth covers far more than the photos and the marks: ceilings, the
-underside of stairs, the wall behind the camera. An agent that only looks at
-photos loses track of it. In one house a ceiling over the stairs was drawn as a
+The depth covers more than the photos and the marks: ceilings, the
+underside of stairs, the wall behind the camera. Draw it for a place that `point` and the others leave open, and before you
+write that something there is a guess or was not seen. In one house a ceiling over the stairs was drawn as a
 guess, up to 10 in off, while the walk held 24,000 depth points on it.
 
-`start` has made the pictures, in `OUTDIR/depth`. Open `overview.png` right after reading the marks, then the larger pictures of what you work on: `above-N`
+```bash
+$PY -I $SKILL/scripts/capture/roomcapture.py depth CAPTURE.zip OUTDIR/depth --at 0012             # 8 ft around the place where photo 0012 was taken
+$PY -I $SKILL/scripts/capture/roomcapture.py depth CAPTURE.zip OUTDIR/depth --near 12.5,3,6       # 6 ft around x 12.5, y 3 of walls.png
+```
+
+It takes 20 to 50 seconds. Without `--at` or `--near` it draws the whole walk and says the same about the place: for a
+small home that takes hardly longer, for a large one minutes.
+
+Open `overview.png`, then the larger pictures of what you work on: `above-N`
 from above between knee and head height, `ceiling-N` by its height, `section-X`
-along and across each part of the walk and along each flight of stairs, seen to
+along and across each part of the place and along each flight of stairs, seen to
 both sides, and `raw.png`, depth maps beside their video frames. `depth.txt` (and
 `depth.json`, with the plan's turn into the capture's axes) says for each part
 how much of floor, walls and ceiling is covered, and where the larger holes are.
@@ -100,10 +109,6 @@ to say that a surface is there and roughly how it runs. Say so in the source whe
 a number rests on it. The command drops about a third of it as too slanted, too
 far or at an edge: before you call a place not seen, look at the raw maps and the
 video of the moment when the camera passed it.
-
-Then write down in a few lines, for the notes and the report: what `depth.txt`
-says is not covered, and what looks different from the model. The second is the
-list of what to settle.
 
 A part of the model is a guess only if photos, video, fused and unsure depth
 all leave it open, in this walk and in every other that passes the place.

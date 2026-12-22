@@ -9,7 +9,7 @@ The toolkit is this skill as a folder: its pages, its scripts and an example hou
 
 | To do | Script | What the connector does without it |
 |---|---|---|
-| Look through a whole walk: speech, photos on one sheet, what its depth covers, its walls | `capture/roomcapture.py start` | `house_measure`: sizes and heights in one photo |
+| Look through a whole walk: speech, photos on one sheet, its walls | `capture/roomcapture.py start` | `house_measure`: sizes and heights in one photo |
 | Take the walls, openings and heights out of a walk, make one cloud of its depth | `capture/roomcapture.py walls`, `fuse` | |
 | Take frames out of a walk's video | `capture/roomcapture.py frames` | `house_look`: the photos |
 | Place a walk or one photo in the house, by the model, another walk or walls that are known; put a walk right that slid | `missed.py align`, with `--drift` | |
@@ -97,25 +97,26 @@ Measured in a Linux container with 4 processors, with the optional package:
 
 | Command | A walk of 2 min | 4 min | 8 min |
 |---|---|---|---|
-| `start` | 1 min; speech and marks at once | 45 s | 2 min 15 s |
+| `start` | 10 s; speech and marks at once | 18 s | 24 s |
 | `walls` | 9 s | 14 s | 20 s |
 | `walls` without the package | 35 s | 70 s | 75 s |
 | `fuse` with colors | | 30 s | 40 s |
-| `depth` | 55 s | 35 s | 2 min |
+| `depth` of one place | | 30 s | 20 to 50 s |
+| `depth` of the whole walk | 55 s | 40 s | 2 min |
 
 The time depends on how much was seen, not only on the length. `sees` takes about 1 s for each minute of the walk, all others a
 second or few.
 
 Run `start` and `depth` in the background and go on. Several walks at once work, each in a process of its own.
-For the longest of these walks `start` takes 2.6 GB of memory. It goes by what there is free, also under the limit of a
-container: with little memory or one processor it makes the photos, the walls and the depth one after the other. When too many of these
+For the longest of these walks `start` takes 2 GB of memory. It goes by what there is free, also under the limit of a
+container: with little memory or one processor it makes the photos and the walls one after the other. When too many of these
 commands are at work for the memory, the next one says that it waits.
 
 `walls` and `fuse` make one cloud of the walk. It is kept in `CAPTURE.cache` beside the zip, for
 every later command; that folder may be deleted. A changed zip gets a new cloud. `depth` has a coarser cloud
 of its own, with what the phone was not sure of, and takes its axes from the first: run alone, it makes that too.
 
-`start` makes the photos, the walls and the depth at the same time, and says what it is at while it works.
+`start` makes the photos and the walls at the same time, and says what it is at while it works.
 
 `scripts/capture/synth.py OUT/2030-01-01_100000-walk` makes the walk of a house that does
 not exist, to try them on.
