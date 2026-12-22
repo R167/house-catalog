@@ -30,8 +30,9 @@ THROUGH = .03                               # the most of what walks say of each
 HELD = 24.                                  # square feet, a piece of wall 3 ft wide and as high as a room, that hold a walk in the direction that has least
 ALONE = 300                                 # seen points, below which there is nothing to judge
 RIVAL = .5                                  # another place with this share of the points of the best makes both doubtful
-SHARED = 60                                 # points, 2 square feet and more, that two photos have to share to be worth a comparison
+SHARED = 15                                 # points at the edges of things, that two photos have to share to be worth a comparison
 NOT = 1.5, 10.                              # feet and degrees around a place that was ruled out
+CLASH = 1., 3.                              # feet and degrees between two ways to a walk, along what was confirmed, that are too much for a photo or a drift
 MET = .1, .5                                # feet and degrees between two that go on to the same place
 STILL = 5e-4, 5e-5                          # feet and radians
 
@@ -392,57 +393,108 @@ def settle(units, rounds=12):
             break
 
 
-def tied(walks, placed, same):
-    """Units of the walks that keep their places to each other: those of one ARKit world, those that were confirmed. One with a walk whose place is given is fixed"""
-    links = [(a.name, b.name, places.Place(0, [0, 0, 0])) for a in walks for b in walks if a is not b and a.world == b.world] + list(same)
-    links += [(b, a, off(p, places.Place(0, [0, 0, 0]))) for a, b, p in same]
-    out, left = [], {w.name: w for w in walks}
+class Clash(ValueError):
+    """Answers that cannot all be right: a line for each reason"""
+
+
+def answer(a, b, p):
+    """What was confirmed or ruled out, as it is told and printed"""
+    return f"{a} {b} {np.degrees(p.turn) % 360:.2f} {' '.join(f'{v:.2f}' for v in p.move)}"
+
+
+def apart(w, p, q):
+    """How far the middle of walk w at place p is from where it is at q, and how far it is turned: feet, degrees"""
+    mid = rot_back(w.p.mean(0)[None] if len(w.p) else np.zeros((1, 3)))
+    return float(np.linalg.norm(p.points(mid) - q.points(mid))), float(abs((np.degrees(p.turn - q.turn) + 180) % 360 - 180))
+
+
+def tied(walks, placed, same, never=()):
+    """Units of the walks that keep their places to each other: those of one ARKit world, those that were confirmed. One with a walk whose place is given is fixed.
+    Clash where what was confirmed contradicts itself, what was ruled out, a given place, or what the walks saw"""
+    told = [f"--same {answer(*s)}" for s in same]
+    links = [(a.name, b.name, places.Place(0, [0, 0, 0]), None) for a in walks for b in walks if a is not b and a.world == b.world]
+    links += [(*s, t) for s, t in zip(same, told)] + [(b, a, off(p, places.Place(0, [0, 0, 0])), t) for (a, b, p), t in zip(same, told)]
+    out, left, wrong = [], {w.name: w for w in walks}, []
     for name in [n for n in left if n in placed] + [n for n in left if n not in placed]:
         if name not in left:
             continue
-        body, todo = Body(), [(name, placed.get(name) or places.Place(0, [0, 0, 0]))]
+        body, by, todo = Body(), {}, [(name, placed.get(name) or places.Place(0, [0, 0, 0]), ())]
         while todo:
-            n, at = todo.pop(0)
+            n, at, way = todo.pop(0)
             if n in left:
-                at = placed.get(n) or at
-                body.add(left.pop(n), at)
-                todo += [(b, on(at, p)) for a, b, p in links if a == n]
+                by[n] = () if n in placed else way                         # by: the answers that put it there
+                body.add(left.pop(n), placed.get(n) or at)
+                todo += [(b, on(placed.get(n) or at, p), (*by[n], *[t] * (t is not None))) for a, b, p, t in links if a == n]
         out.append(Unit(body, fixed=name in placed))
+        wrong += against(body, by, same, told, never)
+    if wrong:
+        raise Clash("\n".join(dict.fromkeys(wrong)))
     return out
+
+
+def against(body, by, same, told, never):
+    """What speaks against the answers that hold a body together. by: those that put each walk where it is"""
+    at, walk, out = {w.name: p for w, p in zip(body.walks, body.at)}, {w.name: w for w in body.walks}, []
+    between = lambda a, b: " and ".join(t for t in dict.fromkeys(by[a] + by[b]) if (t in by[a]) != (t in by[b])) or "the places that were given, or one ARKit world"
+    for (a, b, p), t in zip(same, told):
+        if a in at:
+            feet, turned = apart(walk[b], on(at[a], p), at[b])
+            if feet > CLASH[0] or turned > CLASH[1]:
+                out.append(f"{t} contradicts {between(a, b)}: {b} would lie in two places, {feet:.1f} ft apart and turned by {turned:.0f} degrees")
+    for a, b, p in never:
+        if a in at and b in at and near(walk[b], on(at[a], p), at[b]):
+            out.append(f"--not {answer(a, b, p)} contradicts {between(a, b)}: it rules out the place where that puts {b}")
+    for i, a in enumerate(body.walks):
+        for b in body.walks[:i]:
+            if len(a.p) and len(b.p) and set(by[a.name]) != set(by[b.name]):                         # else no answer is between the two
+                f = Fit(alone(b, at[b.name]), alone(a, at[a.name]), 0, [0, 0, 0])
+                if f.agree + f.through >= ALONE and f.share > 2 * THROUGH:      # as much as a place may have that is still asked about
+                    out.append(f"{between(a.name, b.name)}: {b.name} and {a.name} then look through each other's walls, {f.share:.0%} of what one can say of the other. {2 * THROUGH:.0%} is the most")
+    return out
+
+
+def near(w, p, q):
+    """Whether two places of a walk are the same to those who looked at the photos"""
+    feet, turned = apart(w, p, q)
+    return feet < NOT[0] and turned < NOT[1]
 
 
 def ruled_out(a, b, fit, never):
     """Whether a place of body b on a puts two walks where somebody said that they are not"""
     at = dict(zip([w.name for w in a.walks], a.at)) | dict(zip([w.name for w in b.walks], fit.at))
-    for one_, two, p in never:
-        if one_ in at and two in at:
-            mid = next(w for w in a.walks + b.walks if w.name == two).p.mean(0)[None] * .3048 @ [[1, 0, 0], [0, 0, -1], [0, 1, 0]]
-            q, is_ = on(at[one_], p), at[two]
-            if np.linalg.norm(q.points(mid) - is_.points(mid)) < NOT[0] and abs((np.degrees(q.turn - is_.turn) + 180) % 360 - 180) < NOT[1]:
-                return True
-    return False
+    walk = {w.name: w for w in a.walks + b.walks}
+    return any(one_ in at and two in at and near(walk[two], on(at[one_], p), at[two]) for one_, two, p in never)
+
+
+def standing(w):
+    """Which points of a walk are at the edge of something that stands or hangs in the room: a foot of space there has a top, half a foot or more off every floor. Walls, their corners
+    and doors have none, and they look alike in rooms of one shape"""
+    n, cube = w.n, np.unique(fusion.keys(w.p, 1.), return_inverse=True)[1].ravel()
+    flat = np.linalg.norm([np.bincount(cube, n[:, i]) for i in range(3)], axis=0) / np.bincount(cube)
+    top = (n[:, 2] > .9) & (abs(w.p[:, 2:] - np.array(w.floors)).min(1) > .5)
+    return (flat[cube] < .9) & (np.bincount(cube, top)[cube] >= 2), cube
 
 
 def question(a, b, fit):
     """What would confirm a place of body b on a: (walk of a, walk of b, the place of the second in the frame of the first, the photos). The photos are the two that show most of
-    the same surfaces, things before bare wall: ((file, second), (file, second), whether it is bare wall only), or None where no two do"""
-    near = sorted(range(len(a.walks)), key=lambda i: -fit.by.get(a.walks[i].name, 0))
-    best_, top = None, 0.
+    the same things: ((file, second, point), (file, second, point)), or None where no two do. The point is one spot on a thing, as each capture has it: metres, y up"""
+    order = sorted(range(len(a.walks)), key=lambda i: -fit.by.get(a.walks[i].name, 0))
+    best_, top = None, SHARED - 1
     for j, w in enumerate(b.walks):
-        p, n = fit.at[j].points(rot_back(w.p)), rot(w.n, fit.at[j].turn)
-        cube = np.unique(fusion.keys(p, 1.), return_inverse=True)[1].ravel()
-        flat = np.linalg.norm([np.bincount(cube, n[:, i]) for i in range(3)], axis=0) / np.bincount(cube)
-        thing = flat[cube] < .9                                            # within a foot the surfaces look different ways: an edge, a thing
+        p = fit.at[j].points(rot_back(w.p))
+        thing, cube = standing(w)
         views = lambda walk, place: np.array([fusion.seen_through(place.back(p), [m])[0] > 0 for *_, m in walk.photos], float).reshape(len(walk.photos), len(p))
         own = views(w, fit.at[j])
-        for i in near:
+        for i in order:
             other = views(a.walks[i], a.at[i])
-            both, things = other @ own.T, (other * thing) @ own.T
-            score = np.where(both >= SHARED, both + 3 * things, 0)
+            score = (other * thing) @ own.T
             if score.size and score.max() > top:
                 top, (x, y) = score.max(), np.unravel_index(score.argmax(), score.shape)
-                best_ = i, j, (a.walks[i].photos[x][:2], w.photos[y][:2], bool(things[x, y] < SHARED / 4))
-    i, j, photos = best_ or (near[0], 0, None)
+                k = np.flatnonzero((other[x] * own[y] > 0) & thing)
+                k = k[cube[k] == np.bincount(cube[k]).argmax()]
+                k = k[np.linalg.norm(p[k] - p[k].mean(0), axis=1).argmin()]
+                best_ = i, j, tuple((*v.photos[z][:2], at.back(p[k][None])[0]) for v, at, z in ((a.walks[i], a.at[i], x), (w, fit.at[j], y)))
+    i, j, photos = best_ or (order[0], 0, None)
     return a.walks[i].name, b.walks[j].name, off(a.at[i], fit.at[j]), photos
 
 
@@ -460,9 +512,9 @@ def helps(a, fits):
 
 def join(walks, placed=(), same=(), never=(), say=print):
     """walks: Walks. placed: {name: Place} of those whose place is known; without one, the largest body stays where it is, turned so that its walls run along the axes.
-    same, never: (name, name, Place of the second in the frame of the first) of what was confirmed and ruled out.
+    same, never: (name, name, Place of the second in the frame of the first) of what was confirmed and ruled out. Clash where they cannot all be right.
     Gives the placed Units, and [(body, why not, questions about the places that it may have)] of the rest"""
-    rest = tied(walks, dict(placed), same)
+    rest = tied(walks, dict(placed), same, never)
     known = [u for u in rest if u.fixed]
     if not known:
         rest.sort(key=lambda u: -len(u.body.p))

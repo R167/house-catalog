@@ -213,15 +213,18 @@ $PY -I $M align a.npz A.zip D.zip d.ply d.npz --floor 0 --at X0 X1 Y0 Y1
 ```
 
 `join` says where a walk fits, never that it belongs there: rooms of one shape, as in a hotel, an office or beside each other in a
-house, cannot be told apart by their walls. So for each place it names two photos, one of each walk, that would show the same wall.
-**Look at both, side by side, and compare what is on the wall, not its shape.** Give the answer back as it is printed:
+house, cannot be told apart by their walls. So for each place it names two photos, one of each walk, and writes both side by side as
+`compare-1.jpg`, `compare-2.jpg` and on, with a ring on one spot. **Is the ring on the same spot of the same thing in both?** Alike
+rooms look alike: a scratch, an outlet, a picture or what stands there decides. A bare wall, a corner or a door does not. Give the answer back as it is printed:
 
 ```bash
 $PY -I $M join placed A.zip B.zip C.zip --same A B 90.00 12.50 -3.00 0.25 --not A C 12.10 4.00 8.20 0.00
 ```
 
 `--same` ties two walks together there, `--not` rules the place out and looks for the next. Repeat it with all answers so far until nothing
-is asked. Only a confirmed walk gets the line for the catalog. Where it says that no photo can confirm a place, ask the owner.
+is asked. Only a confirmed walk gets the line for the catalog. Where it says that no photo can confirm
+a place, it stays open: ask the owner. Answers that contradict each other, or that put a walk where it looks through walls, are refused: it says
+which, and places nothing.
 A walk that went through two such rooms takes the place of the others back: settle where that walk lies first.
 
 What does not fit is listed as `NOT PLACED`, with the reason and what would help. That is no fault of the walk:

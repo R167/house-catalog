@@ -9,6 +9,8 @@ Feet, z up, a house of slabs half a foot thick, all 8 ft high:
          | cellar, x 0..9, y -20..-12, touches nothing
 
 A walk is a few looks around from where somebody stood. Where the walk began is made up in each test, and join has to find it again."""
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -163,7 +165,7 @@ def test_a_room_like_another_is_asked_about_not_claimed(alike):
     _, _, units = ran([a, b], a=KNOWN)
     one, two, at, photos = units[1].ask
     assert not units[1].fixed and (one, two) == ("a", "b") and off(at, WRONG[2]) < .1
-    assert photos[0][0].endswith(".jpg") and photos[1][0].endswith(".jpg") and not photos[2]
+    assert photos[0][0].endswith(".jpg") and photos[1][0].endswith(".jpg") and photos[0][2].shape == (3,)
 
 
 def test_what_the_photos_ruled_out_is_not_said_again(alike):
@@ -194,13 +196,17 @@ def test_what_was_confirmed_holds_said_either_way_round():
 
 # ---- the photos to compare
 
-def test_photos_that_show_the_same_wall(first, second):
+def test_the_two_photos_show_one_spot_on_a_thing(first, second):
     a, b = together.alone(first), together.alone(second)
-    fit = together.Fit(a, b, BEGAN.turn, BEGAN.move)
-    one, two, at, ((file, t), (file2, t2), bare) = together.question(a, b, fit)
-    p = BEGAN.points(together.rot_back(second.p))
-    seen = [fusion.seen_through(q, [w.photos[int(i)][2]])[0] > 0 for q, w, i in ((KNOWN.back(p), first, t), (BEGAN.back(p), second, t2))]
-    assert (one, two) == ("first", "second") and off(at, BEGAN) < 1e-9 and (seen[0] & seen[1]).sum() >= together.SHARED and not bare
+    one, two, at, photos = together.question(a, b, together.Fit(a, b, BEGAN.turn, BEGAN.move))
+    assert (one, two) == ("first", "second") and off(at, BEGAN) < 1e-9
+    seen, spots = [], []
+    for (file, t, point), walk_, p in zip(photos, (first, second), (KNOWN, BEGAN)):
+        assert file == f"stills/{int(t)}.jpg" and fusion.seen_through(np.array([point]), [walk_.photos[int(t)][2]])[0][0] > 0
+        seen.append(fusion.seen_through(p.back(BEGAN.points(together.rot_back(second.p))), [walk_.photos[int(t)][2]])[0] > 0)
+        spots.append(p.points(np.array([point]))[0])
+    assert (seen[0] & seen[1]).sum() >= together.SHARED and np.allclose(*spots)
+    assert any((spots[0] > np.array(low) - 1).all() and (spots[0] < np.array(high) + 1).all() for low, high in THINGS)
 
 
 def test_no_photo_can_confirm_what_no_two_show(first):
@@ -215,11 +221,81 @@ def test_a_sliver_that_two_photos_share_is_not_enough(first, second, monkeypatch
     assert together.question(a, b, together.Fit(a, b, BEGAN.turn, BEGAN.move))[3] is None
 
 
-def test_a_bare_wall_is_said_to_be_one():
-    """both stand before the middle of a long wall, too near to see where it ends"""
-    house = [([-40, 6, 0], [40, 6.5, 40]), ([-40, -40, -40], [40, -39, 40])]
-    a, b = (together.alone(walk(n, (x, 0), house=house)) for n, x in (("a", 0), ("b", .5)))
-    assert together.question(a, b, together.Fit(a, b, 0, np.zeros(3)))[3][2]
+@pytest.mark.parametrize("things, photos", [([], False), ([([0, 8, 0], [5, 12, 2.5])], True)])
+def test_an_empty_corner_confirms_nothing(things, photos):
+    """both look at the walls, corners and floor of a room. Only with a chest in it is there something to compare"""
+    a, b = (together.alone(walk(n, eye, house=BARE + things)) for n, eye in (("a", (6, 6)), ("b", (7, 5))))
+    assert bool(together.question(a, b, together.Fit(a, b, 0, np.zeros(3)))[3]) == photos
+
+
+def test_the_edge_of_a_thing_is_what_stands_out():
+    """a floor, and a table 3 ft over it whose top goes from x = 0 to 5, with one side at 5. The top alone is flat"""
+    x, y = (v.ravel() for v in np.meshgrid(np.arange(.1, 5, .2), np.arange(.1, 3, .2)))
+    p = np.r_[np.c_[x, y, 0 * x], np.c_[x, y, 0 * x + 3.1], np.c_[0 * x + 4.9, y, x / 5 + 2.1]]
+    n = np.repeat([[0, 0, 1.], [0, 0, 1], [1, 0, 0]], len(x), axis=0)
+    thing, _ = together.standing(SimpleNamespace(p=p, n=n, floors=[0.]))
+    assert thing.any() and p[thing, 0].min() > 4 and p[thing, 2].min() > 2.9
+
+
+def test_the_ring_is_on_what_both_photos_show(monkeypatch):
+    """the first photo of a shows the large thing at x = 0 and a little of the one at 9, the second photo of b only the one at 9"""
+    x = np.repeat([0., 9], [90, 30]) + np.tile(np.arange(30) / 100, 4)
+    w = SimpleNamespace(p=np.c_[x, x * 0, x * 0], n=None)
+    photos = lambda *shown: [(f"{i}.jpg", i, lambda q, s=s: s(q[:, 0] / .3048)) for i, s in enumerate(shown)]
+    a, b = (SimpleNamespace(name=n, p=w.p, photos=v) for n, v in (("a", photos(lambda x: x > -1)), ("b", photos(lambda x: x < -1, lambda x: x > 8))))
+    monkeypatch.setattr(fusion, "seen_through", lambda q, maps: (maps[0](q).astype(int), None))
+    monkeypatch.setattr(together, "standing", lambda w: (np.ones(120, bool), (w.p[:, 0] > 5).astype(int)))
+    *_, ((one, _, p), (two, _, q)) = together.question(SimpleNamespace(walks=[a], at=[KNOWN]), SimpleNamespace(walks=[b]), SimpleNamespace(by={}, at=[KNOWN]))
+    assert (one, two) == ("0.jpg", "1.jpg") and np.allclose(p, q) and 9 <= p[0] / .3048 < 9.3
+
+
+# ---- answers that cannot all be right
+
+def moved(x, turn=0.):
+    return places.Place(np.radians(turn), [x, 0, 0])
+
+
+@pytest.mark.parametrize("same, never, why", [
+    ([("a", "b", moved(5)), ("a", "b", moved(8))], [], "--same a b 0.00 8.00 0.00 0.00 contradicts --same a b 0.00 5.00 0.00 0.00: b would lie in two places, 3.0 ft apart"),
+    ([("a", "b", moved(5)), ("a", "b", moved(5, 9))], [], "turned by 9 degrees"),
+    ([("a", "b", moved(5)), ("b", "c", moved(5)), ("a", "c", moved(14))], [], "--same b c 0.00 5.00 0.00 0.00 contradicts --same a b 0.00 5.00 0.00 0.00 and --same a c 0.00 14.00"),
+    ([("a", "b", moved(5))], [("b", "a", moved(-5))], "--not b a 0.00 -5.00 0.00 0.00 contradicts --same a b 0.00 5.00"),
+    ([("a", "placed", moved(5))], [], "--same a placed 0.00 5.00 0.00 0.00 contradicts the places that were given"),
+    ([("a", "b", moved(5)), ("b", "c", moved(5)), ("a", "c", moved(10.5))], [("a", "b", moved(9))], None)])
+def test_answers_that_contradict_each_other(same, never, why):
+    walks, placed = [bare(n) for n in ("a", "b", "c", "placed")], dict(a=KNOWN, placed=moved(30))
+    if why is None:
+        assert together.tied(walks, placed, same, never)[0].body.name == "a + b + c"
+    else:
+        with pytest.raises(together.Clash) as e:
+            together.tied(walks, placed, same, never)
+        assert why in str(e.value) and len(str(e.value).splitlines()) == 1
+
+
+def test_an_answer_that_looks_through_walls(first, second):
+    """also where another walk is between the two"""
+    three = places.Place(BEGAN.turn, BEGAN.move + [3, 0, 0])
+    for walks, same in (([first, second], [("first", "second", three)]), ([first, bare("m"), second], [("first", "m", moved(0)), ("m", "second", three)])):
+        with pytest.raises(together.Clash, match="look through each other's walls") as e:
+            together.tied(walks, dict(first=KNOWN), same)
+        assert all(together.answer(*s) in str(e.value) for s in same)
+    assert together.tied([first, second], dict(first=KNOWN), [("first", "second", BEGAN)])[0].fixed
+
+
+def test_a_place_that_is_given_stays():
+    """two walks of one world, each with its own place"""
+    u, = together.tied([bare("a", "w"), bare("b", "w"), bare("c")], dict(a=KNOWN, b=moved(.4)), [("b", "c", moved(1))])
+    assert [p.move[0] for _, p in u.places()] == [0, .4, 1.4]
+
+
+@pytest.mark.parametrize("place, out", [(moved(0), True), (moved(1), True), (moved(2), False), (moved(0, 12), False), (places.Place(np.radians(5), [0, -40 * np.sin(np.radians(5)), 0]), True), (moved(0, 5), False)])
+def test_what_is_ruled_out_is_a_place_and_a_little_around_it(place, out):
+    """the walk lies 40 ft along x from where it began, and it is there that it counts how far it is moved: 5 degrees are 3.5 ft"""
+    a, b = bare("a"), bare("b")
+    b.p = np.array([[40., 0, 0]])
+    fit = object.__new__(together.Fit)
+    fit.at = [place]
+    assert together.ruled_out(SimpleNamespace(walks=[a], at=[KNOWN]), SimpleNamespace(walks=[b]), fit, [("a", "b", KNOWN)]) == out
 
 
 # ---- the parts
@@ -308,3 +384,18 @@ def test_nothing_is_looked_for_twice(monkeypatch):
     scripted(monkeypatch, lambda a, b: asked.append((a, b)) or (BAD if b == "c" or a == "c" else GOOD), lambda a, b: GOOD)
     ran([bare("a"), bare("b"), bare("c")], a=KNOWN)
     assert sorted(asked) == [("a", "b"), ("a", "c"), ("a + b", "c"), ("c", "b")]
+
+
+@pytest.mark.parametrize("never, at", [([], ["a"]), ([("c", "b", moved(50))], ["a", "b"])])
+def test_a_second_place_that_was_ruled_out_does_not_count(monkeypatch, never, at):
+    """c, which is left out, has two places for b, 50 ft apart"""
+    scripted(monkeypatch, lambda a, b: BAD if b == "c" else GOOD, lambda a, b: GOOD)
+    one = together.best
+
+    def best(a, b, *_):
+        here, there = one(a, b) + one(a, b)
+        there.at = [moved(50)]
+        there.mid = np.array([50., 0, 0])
+        return [here, there] if a.name == "c" else [here]
+    monkeypatch.setattr(together, "best", best)
+    assert sorted(ran([bare("a"), bare("b"), bare("c")], never=never, a=KNOWN)[0]) == at

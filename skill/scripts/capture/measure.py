@@ -335,6 +335,19 @@ def film_of(s, q, world, most):
     return [(g, Shot(s, f"video {r['t']:.2f} s", r["t"], world, cam, fusion.turned(cam)), v, rgb) for _, (g, r, v, cam), rgb in best.values()]
 
 
+def ringed(t, im, vx, vy, far):
+    """1.6 m of an upright photo around a pixel of its view, with a ring there. far: metres"""
+    r, cx, cy = min(.8 * t.cam.K[0, 0] / far, max(im.size)), (vx + .5) / t.scale, (vy + .5) / t.scale      # 1.6 m across
+    box = [int(v) for v in (max(0, cx - r), max(0, cy - r), min(im.width, cx + r), min(im.height, cy + r))]
+    im = im.crop(box)
+    zoom = 640 / max(im.size)
+    im = im.resize((max(1, round(im.width * zoom)), max(1, round(im.height * zoom))), Image.Resampling.LANCZOS)
+    d, mx, my = ImageDraw.Draw(im), (cx - box[0]) * zoom, (cy - box[1]) * zoom
+    for wide, colour in ((5, "black"), (2, (255, 235, 0))):
+        d.ellipse([mx - 22, my - 22, mx + 22, my + 22], outline=colour, width=wide)
+    return im
+
+
 def sees(s, out, p, place, most=12):
     """The photos and pictures of the video that show a point, best first, each marked"""
     a = Axes(place)
@@ -365,13 +378,6 @@ def sees(s, out, p, place, most=12):
         free = "nothing before it" if before == 0 else "no depth there: look" if before is None else f"SOMETHING IS {before * a.k:.1f} {a.short} BEFORE IT"
         print(f"{t.id:16}{vx:6.0f}{vy:6.0f}{far * a.k:7.1f} {a.short}   {free}" + (f"   `frames S OUT {t.t:.2f}` writes it" if rgb is not None else ""))
         im = t.upright(t.photo() if rgb is None else Image.fromarray(rgb))
-        r, cx, cy = min(.8 * t.cam.K[0, 0] / far, max(im.size)), (vx + .5) / t.scale, (vy + .5) / t.scale      # 1.6 m across
-        box = [int(v) for v in (max(0, cx - r), max(0, cy - r), min(im.width, cx + r), min(im.height, cy + r))]
-        im = im.crop(box)
-        zoom = 640 / max(im.size)
-        im = im.resize((max(1, round(im.width * zoom)), max(1, round(im.height * zoom))), Image.Resampling.LANCZOS)
-        d, mx, my = ImageDraw.Draw(im), (cx - box[0]) * zoom, (cy - box[1]) * zoom
-        for wide, colour in ((5, "black"), (2, (255, 235, 0))):
-            d.ellipse([mx - 22, my - 22, mx + 22, my + 22], outline=colour, width=wide)
+        im = ringed(t, im, vx, vy, far)
         cells.append((im, f"{i}. {t.id}, {far * a.k:.1f} {a.short}" + ("" if before == 0 else ", depth?" if before is None else ", hidden?")))
     rc.write_sheets(os.path.join(out, "sheet.jpg"), cells)

@@ -533,19 +533,20 @@ def test_a_walk_in_another_place_was_not_compared(find):
 def two_walks(monkeypatch):
     """Captures and clouds that are not there; together.join is asked, and says that b lies 7 ft along x and c nowhere"""
     import fusion
+    import made
     import place
     import roomcapture
     import together
-    asked = {}
+    asked, photos = {}, made.capture(made.still("0003", picture=np.zeros((300, 400, 3))), made.still("0008", picture=np.zeros((300, 400, 3)))).stills
 
     def join(walks, placed, same, never):
         asked.update(names=[w.name for w in walks], placed=placed, same=same, never=never)
         a, b, c = (together.alone(w, placed.get(w.name)) for w in walks[:3])
         moved = together.Unit(b, 0, [7, 0, 0], fixed=bool(same))
-        moved.ask = "a", "b", place.Place(np.radians(90), [7, 0, .5]), (("stills/0003.jpg", 3.), ("stills/0008.jpg", 61.), False)
+        moved.ask = "a", "b", place.Place(np.radians(90), [7, 0, .5]), (("stills/0003.jpg", 3., np.array([0, 0, -2.])), ("stills/0008.jpg", 61., np.array([.5, 0, -2])))
         return [together.Unit(a, fixed=True), moved], [(c, "it looks through walls", [("a", "c", place.Place(0, [1, 2, 3]), None)])]
     monkeypatch.setattr(missed.os.path, "exists", lambda f: True)
-    monkeypatch.setattr(roomcapture, "Session", lambda f: SimpleNamespace(info=dict(id="id-" + f[:-4]), main_world=lambda: "w", stills={}))
+    monkeypatch.setattr(roomcapture, "Session", lambda f: SimpleNamespace(info=dict(id="id-" + f[:-4]), main_world=lambda: "w", stills=photos))
     monkeypatch.setattr(together, "walk", lambda s, name: SimpleNamespace(name=name, id=s.info["id"], world="w", p=np.zeros((9, 3)), n=np.zeros((9, 3)), air=np.zeros((0, 3))))
     monkeypatch.setattr(together, "join", join)
     monkeypatch.setattr(fusion, "kept", lambda s, world, say: dict(p=np.array([[1., 2, -3]]) * .3048, n=np.array([[0., 1, 0]])))
@@ -556,16 +557,19 @@ def two_walks(monkeypatch):
 
 
 def test_join_writes_what_is_placed_and_names_the_rest(two_walks, monkeypatch, tmp_path, capsys):
+    import made
     monkeypatch.setattr(missed.sys, "argv", ["missed.py", "join", str(tmp_path), "a.zip", "b.zip", "c.zip", "--place", "a.npz"])
     missed.main()
     said = capsys.readouterr().out
     assert two_walks["names"] == ["a", "b", "c"] and list(two_walks["placed"]) == ["a"]
-    assert sorted(f.name for f in tmp_path.iterdir()) == ["a.npz", "b.npz"] and "NOT PLACED c: it looks through walls" in said
+    assert sorted(f.name for f in tmp_path.iterdir()) == ["a.npz", "b.npz", "compare-1.jpg"] and "NOT PLACED c: it looks through walls" in said
     w = next(missed.clouds([str(tmp_path / "b.npz")]))                     # 1 to the right, 2 up, 3 ahead, and 7 along x
     assert np.allclose(w.P, [[8, 3, 2]], atol=1e-5) and np.allclose(w.N, [[0, 0, 1]])
     assert w.held == "z" and "catalog_apply" not in said and "FITS HERE, not confirmed" in said
-    assert "compare a.zip stills/0003.jpg (second 3.0) with b.zip stills/0008.jpg (second 61.0)" in said and "--same a b 90.00 7.00 0.00 0.50 " in said
-    assert "no photo can confirm it: a and c" in said and "--not a c 0.00 1.00 2.00 3.00" in said
+    (f, _, x), (_, _, y), _ = made.LENS                                # half a metre to the right, two ahead
+    assert f"a.zip stills/0003.jpg (second 3.0), pixel {x:.0f} {y:.0f}\n" in said and f"b.zip stills/0008.jpg (second 61.0), pixel {x + f / 4:.0f} {y:.0f}\n" in said and "Is the ring on the same spot" in said
+    assert "--same a b 90.00 7.00 0.00 0.50 " in said
+    assert "no photo can confirm this: a and c" in said and "--not a c 0.00 1.00 2.00 3.00" in said
 
 
 def test_answers_go_to_join_and_what_is_confirmed_is_for_the_catalog(two_walks, monkeypatch, tmp_path, capsys):
@@ -579,10 +583,11 @@ def test_answers_go_to_join_and_what_is_confirmed_is_for_the_catalog(two_walks, 
 
 class Drifting:
     """a capture that is put right for its drift, which works once"""
-    drift, stills = None, {}
+    drift = None
 
     def __init__(self, f):
-        self.info = dict(id="id-" + f[:-4])
+        import made
+        self.info, self.stills = dict(id="id-" + f[:-4]), made.capture(*(made.still(n, picture=np.zeros((300, 400, 3))) for n in ("0003", "0008"))).stills
 
     def main_world(self):
         return "w"
@@ -634,6 +639,18 @@ def test_what_join_refuses(two_walks, monkeypatch, tmp_path, words, why):
     monkeypatch.setattr(missed.sys, "argv", ["missed.py", "join", str(tmp_path), *words])
     with pytest.raises(SystemExit, match=why):
         missed.main()
+
+
+def test_answers_that_clash_place_nothing(two_walks, monkeypatch, tmp_path):
+    import together
+
+    def join(*_):
+        raise together.Clash("a made-up reason")
+    monkeypatch.setattr(together, "join", join)
+    monkeypatch.setattr(missed.sys, "argv", ["missed.py", "join", str(tmp_path / "out"), "a.zip", "b.zip"])
+    with pytest.raises(SystemExit, match="cannot all be right.*\n.*a made-up reason"):
+        missed.main()
+    assert not (tmp_path / "out").exists()
 
 
 @pytest.mark.parametrize("against", [None, "a made-up reason"])

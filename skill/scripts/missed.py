@@ -325,7 +325,7 @@ def seen_by(placed,its,session,world,R):
     return [together.said(together.Fit(a,b,r[1],np.array(r[2:5],float),max(1,len(b.p)//20000))) for r in R]
 
 def join(opt):
-    import roomcapture as rc, fusion, place as places, together
+    import roomcapture as rc, fusion, measure, place as places, together
     names=[os.path.splitext(os.path.basename(f.rstrip('/')))[0] for f in opt.captures]
     if len(set(names))<len(names): stop('two of the captures have one name, and each gives a file of its name: rename one')
     if len(names)<2: stop('join takes two captures at least. For one walk there is align')
@@ -350,13 +350,22 @@ def join(opt):
             try: d,*move=map(float,v)
             except ValueError: stop(f'{what} is A B DEG X Y Z, as join prints it')
             yield a,b,places.Place(np.radians(d),move)
-    units,rest=together.join(walks,placed,list(told(opt.same,'--same')),list(told(opt.no,'--not')))
+    try: units,rest=together.join(walks,placed,list(told(opt.same,'--same')),list(told(opt.no,'--not')))
+    except together.Clash as e: stop(f'these answers cannot all be right, so nothing was placed:\n{e}\nLook at the photos of each again, and leave out the wrong one')
+    asked=[]
     def look(q):
         "what to compare, and how to give the answer back"
-        a,b,at,photos=q; n=f"{a} {b} {np.degrees(at.turn)%360:.2f} {' '.join(f'{v:.2f}' for v in at.move)}"
-        if photos: (fa,ta),(fb,tb),bare=photos; print(f"  compare {a}.zip {fa} (second {ta:.1f}) with {b}.zip {fb} (second {tb:.1f}): "+('they show the same bare wall if this is right, which proves little' if bare else 'if this is right they show the same wall, with something on it'))
-        else: print(f'  no photo can confirm it: {a} and {b} have none of the same wall')
-        print(f"  {'if they do' if photos else 'if the owner knows it is right'}: --same {n}      if not: --not {n}")
+        a,b,at,photos=q; n=together.answer(a,b,at)
+        if photos:
+            asked.append(out:=os.path.join(opt.out,f'compare-{len(asked)+1}.jpg')); cells=[]
+            for w,(f,second,p) in zip((a,b),photos):
+                t=next(t for t in S[w].stills.values() if t.row['photo']['file']==f)
+                *xy,far=t.cam.project(p); x,y=t.to_view(*xy); cells.append((measure.ringed(t,t.upright(t.photo()),x,y,far),f'{w} {t.id}'))
+                print(f"  {w}.zip {f} (second {second:.1f}), pixel {x:.0f} {y:.0f}")
+            rc.write_sheets(out,cells)
+            print('  Is the ring on the same spot of the same thing in both? Rooms that are alike look alike: a scratch, an outlet, a picture or what stands there decides, a bare wall does not')
+        else: print(f'  no photo can confirm this: {a} and {b} have no two that show the same thing. It stays open')
+        print(f"  {'if it is' if photos else 'if the owner knows it is right'}: --same {n}      if not: --not {n}")
     os.makedirs(opt.out,exist_ok=True); print('\nFeet.')
     for u in units:
         for w,p in u.places():
@@ -370,7 +379,7 @@ def join(opt):
     for b,why,asks in rest:
         print(f'NOT PLACED {b.name}: {why}')
         for q in asks: look(q)
-    if any(not u.fixed for u in units) or any(asks for *_,asks in rest): print('Rooms of one shape cannot be told apart by their walls. Look at both photos of each place, and run this again with all --same and --not that you have')
+    if any(not u.fixed for u in units) or any(asks for *_,asks in rest): print('Rooms of one shape cannot be told apart by their walls. Look at both photos of each place, not only at the ring, and run this again with all --same and --not that you have')
     if not placed: print('These places hold among the walks, not in the house. Place one with align, then join again with --place')
 
 def align(opt):
@@ -763,7 +772,8 @@ The files may come in any order, but for OUT.npz, which is last. Without the zip
   missed.py join placed A.zip B.zip C.zip --place a.npz                         A was placed by align, and the others go on it
 
 A walk fits where both saw the same walls in both directions, do not look through each other's, and nothing fits a second place. Rooms of one shape still look
-alike, so each place names two photos to compare: answer with --same or --not, as printed, and run it again. All others are listed, with what would help. Walks of one ARKit world stay together. Two storeys are two runs: rooms above each other look alike.""")
+alike, so each place names two photos, with a ring on one spot in both: OUTDIR/compare-1.jpg and on. Answer with --same or --not, as printed, and run it again. Answers
+that contradict each other, or what the walks saw, are refused. All others are listed, with what would help. Walks of one ARKit world stay together. Two storeys are two runs: rooms above each other look alike.""")
     a.add_argument('out',metavar='OUTDIR'); a.add_argument('captures',nargs='+',metavar='CAPTURE.zip'); a.add_argument('--place',action='append',metavar='WALK.npz',help='a walk that align placed in the house; its capture is one of those given. May be given several times')
     for flag,what in (('--same','a place that two photos confirmed'),('--not','a place that they ruled out: the next one is looked for')): a.add_argument(flag,dest='no' if flag=='--not' else 'same',action='append',nargs=6,metavar=('A','B','DEG','X','Y','Z'),help=what+', as join printed it. May be given several times')
     a=s.add_parser('faces',formatter_class=argparse.RawDescriptionHelpFormatter,help='each wall, floor and ceiling of the model beside the scan',description="""Each wall, floor and ceiling of the model's rooms beside where the walks have it, one line for each walk and source.
