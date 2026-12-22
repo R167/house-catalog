@@ -108,7 +108,35 @@ def test_the_ground_is_the_lowest_large_floor():
 
 def test_a_walk_without_a_floor_is_refused():
     with pytest.raises(SystemExit, match="no floor was seen"):
-        walls.ground(walls.Frame(0, 0), *round_a_room(0))
+        walls.ground(walls.Frame(0, 0), *round_a_room(0), [0.])
+
+
+def test_a_small_piece_of_floor_counts_where_the_phone_calls_it_one():
+    """Half a square metre at -1.4, and as much of a table at -.7: somebody looked at one thing"""
+    p, n = both(level(-1.4, 1, (0, 1), (0, .5), .03), level(-.7, 1, (0, 1), (0, .5), .03))
+    frame = walls.Frame(0, 0)
+    _, ((z, area),) = walls.ground(frame, frame.back(p), n @ frame.R, [3., -1.43])
+    assert abs(frame.floor + 1.4) < .001 and z == 0 and area == pytest.approx(.5, abs=.06)
+
+
+def test_the_phone_does_not_overrule_a_floor_that_was_seen():
+    p, n = both(level(-1.4, 1, (0, 4), (0, 3)), level(-.7, 1, (0, 1), (0, .5), .03))
+    frame = walls.Frame(0, 0)
+    walls.ground(frame, frame.back(p), n @ frame.R, [-.7])
+    assert abs(frame.floor + 1.4) < .001
+
+
+def test_what_the_phone_calls_a_floor_largest_first():
+    s = made.capture(planes_json=[made.level("a", -1., 0, 0, 1, 1), made.level("b", -1.5, 0, 0, 3, 3), made.level("c", -.7, 0, 0, 5, 5, "table")])
+    assert walls.told(s, "w-a") == [-1.5, -1.]
+
+
+def test_a_capture_with_no_floor_says_so_and_is_no_error(monkeypatch, tmp_path, capsys):
+    s = made.capture(made.still())
+    p, n = round_a_room(0)
+    monkeypatch.setattr(fusion, "kept", lambda s, world: dict(p=p, n=n))
+    walls.run(s, asked(out=tmp_path / "out"))
+    assert "shows a floor, so there is no picture" in capsys.readouterr().out and not list((tmp_path / "out").iterdir())
 
 
 # ---- faces
@@ -510,7 +538,7 @@ def cut_room():
 def walked(left):
     """That room as the phone has it, which began at 20, 35, 5 and was turned to the left by so many degrees; and a capture without photos"""
     p, n = cut_room()
-    return Some(info=dict(id="made-up"), stills={}, names=set(), problems=[], usable=lambda world: [], main_world=lambda: "w", world=lambda id: id or "w"), made.at(p, left), (made.at(n + [20, 35, 5], left)) / .3048
+    return Some(info=dict(id="made-up"), stills={}, names=set(), planes=lambda world: [], problems=[], usable=lambda world: [], main_world=lambda: "w", world=lambda id: id or "w"), made.at(p, left), (made.at(n + [20, 35, 5], left)) / .3048
 
 
 def asked(**more):
@@ -601,6 +629,20 @@ def test_the_frame_that_walls_and_depth_share(monkeypatch):
     assert np.allclose([q.min(0), q.max(0)], [[0, 0, 0], [12, 16, 8]], atol=.15) and [round(z, 2) for z, _ in floors] == [0]
 
 
+def test_a_room_with_hardly_any_floor_has_walls_over_the_phones_floor(monkeypatch, tmp_path, capsys):
+    """Three tenths of a square metre of floor, at 0, in a room of 2 m high walls; `depth` begins at the same floor"""
+    (p, n), few = round_a_room(0), level(0, 1, (1, 1.6), (1, 1.5), .025)
+    p, n = np.r_[p, walls.Frame(0, 0).back(few[0])], np.r_[n, few[1] @ walls.Frame(0, 0).R]
+    s = made.capture(made.still(), planes_json=[made.level("a", .02, 0, 0, 1, 1)])
+    monkeypatch.setattr(fusion, "kept", lambda s, world, say=print: dict(p=p, n=n))
+    monkeypatch.setattr(walls, "look_through", through)
+    walls.run(s, asked(out=tmp_path / "out"))
+    said = capsys.readouterr().out
+    assert "Hardly any floor was seen" in said and said.count("up to  6.") == 4 and (tmp_path / "out/walls.png").exists()
+    frame, _, floors = walls.own(s, "w-a")
+    assert frame.floor == pytest.approx(0, abs=.001) and [z for z, _ in floors] == [0]
+
+
 def test_what_walls_writes(house, monkeypatch, tmp_path, capsys):
     """The files of the command, as that is what run is about: the distances are times --scale, and the cloud lies in the house"""
     s, p, n = walked(90)
@@ -613,7 +655,7 @@ def test_what_walls_writes(house, monkeypatch, tmp_path, capsys):
     with np.load(tmp_path / "out" / "walk.npz") as z:
         assert np.allclose([z["P"].min(0), z["P"].max(0)], [[10, 30, 1], [22, 46, 9]], atol=.07)
     said = capsys.readouterr().out
-    assert '"frame_rotation": 270.0' in said and "NOT CERTAIN" not in said and "x1   W+0.0 in" in said and "ceiling at 8.00, 19" in said and "s1   askew: from 16.0" in said and "and more of x1" in said and "and more of s1" in said
+    assert "Hardly" not in said and '"frame_rotation": 270.0' in said and "NOT CERTAIN" not in said and "x1   W+0.0 in" in said and "ceiling at 8.00, 19" in said and "s1   askew: from 16.0" in said and "and more of x1" in said and "and more of s1" in said
 
 
 # ---- a floor that is not level

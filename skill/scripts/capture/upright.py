@@ -10,6 +10,7 @@ import shutil
 
 import numpy as np
 
+import checked
 import fusion
 
 WIDE, MOST = 960, 60                        # pixels across a picture of the video, and how many are looked at
@@ -20,7 +21,7 @@ FEWEST, SURE = 100, .002                    # with fewer edges, or an answer les
 
 
 def drawn(grey, cam):
-    """A picture on an upright plane: brightness by row and column, both 1 / f apart; ahead, right: the way of the plane; u, v: right and up at each column and row. None where the camera looks straight down"""
+    """A picture on an upright plane: brightness by row and column, both the same step apart; ahead, right: the way of the plane; u, v: right and up at each column and row. None where the camera looks straight down"""
     h, w = grey.shape
     f = cam.K[0, 0]
     corners = np.stack([cam.ray(x, y) for x, y in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1), (w / 2, h / 2))])
@@ -34,6 +35,7 @@ def drawn(grey, cam):
     if len(seen) < 3:
         return None
     (u0, u1), (v0, v1) = ((v.min().clip(-1.2, 1.2), v.max().clip(-1.2, 1.2)) for v in (seen @ right, seen[:, 1]))
+    f = checked.pixels(u1 - u0, v1 - v0, f, 4 * w * h)                      # whatever the lens is said to be
     u, v = np.arange(u0, u1, 1 / f), np.arange(v0, v1, 1 / f)
     if min(len(u), len(v)) < TALL:
         return None

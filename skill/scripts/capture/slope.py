@@ -262,8 +262,12 @@ def keep(s, world, floors):
 
 def kept(s, world):
     """The floors that `walls` found not level, x and z of the capture as their plan; None where it has not looked"""
+    path = _path(s, world)
+    if not os.path.exists(path):
+        return None
     try:
-        with np.load(_path(s, world), allow_pickle=False) as z:
+        fusion.private(os.path.dirname(path))
+        with np.load(path, allow_pickle=False) as z:
             found = [z[f"floor{i}"] for i in range(int(z["many"]))]
     except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
         return None

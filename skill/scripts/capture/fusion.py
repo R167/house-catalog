@@ -905,7 +905,7 @@ def private(folder):
         if os.fstat(at).st_mode & 0o022:
             os.fchmod(at, 0o700)
             for name in os.listdir(at):
-                if name.startswith("cloud-") and not stat.S_ISDIR(os.lstat(name, dir_fd=at).st_mode):
+                if name.startswith(("cloud-", "floors-")) and not stat.S_ISDIR(os.lstat(name, dir_fd=at).st_mode):
                     os.unlink(name, dir_fd=at)
     finally:
         if at is not None:

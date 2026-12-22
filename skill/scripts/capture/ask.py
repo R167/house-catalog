@@ -39,6 +39,8 @@ def understood(s, asked, place, models):
 
 def short(r):
     """An answer on one line, without the units, which are said once, and the phone's own names of surfaces"""
+    if "error" in r:
+        raise ValueError(r["error"])
     print(json.dumps(json.loads(json.dumps(rc.plain(r)), object_hook=lambda d: {k: v for k, v in d.items() if k not in ("units", "world", "id")})))
 
 

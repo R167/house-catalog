@@ -80,6 +80,11 @@ def test_a_picture_with_nothing_upright_in_it():
     assert len(upright.edges(grey, down)) == len(upright.edges(grey, ahead)) == 0
 
 
+def test_a_lens_that_cannot_be_makes_no_larger_grid():
+    grey, cam = np.zeros((60, 80)), made.rc.Camera([[1e5, 0, 40], [0, 20, 30], [0, 0, 1]], np.eye(4), 80, 60)
+    assert upright.drawn(grey, cam) is None
+
+
 def test_the_pictures_come_from_the_video_and_else_from_the_photos(monkeypatch):
     """300 pictures in the video, of which some are looked at; without ffmpeg the photos have to do"""
     from types import SimpleNamespace as Some

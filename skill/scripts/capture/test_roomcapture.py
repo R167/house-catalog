@@ -631,6 +631,24 @@ def test_what_walls_found_level_stays_as_the_phone_has_it(falling):
     assert "floor_doubt" not in s.floor_under("w-a", np.array([[7.5, 1., 2.5]]), 1., np.array([7.5, 1.4, 4]), t=5.)[1]
 
 
+def test_the_phones_floors_stay_where_the_cloud_shows_none(falling, monkeypatch, tmp_path, capsys):
+    """`walls` has looked and found no floor at all. It says so and keeps that, so that a photo is measured without it, and without a doubt"""
+    import slope
+    import walls
+
+    def none(*_, **__):
+        raise walls.NoFloor("no floor was seen")
+    found = [None]
+    s = falling(None)
+    monkeypatch.setattr(slope, "kept", lambda s, world: found[0])
+    monkeypatch.setattr(slope, "keep", lambda s, world, floors: found.__setitem__(0, floors))
+    monkeypatch.setattr(walls, "survey", none)
+    monkeypatch.setattr(fusion, "kept", lambda *_: dict(p=None, n=None))
+    walls.run(s, types.SimpleNamespace(house=None, level=None, room=None, place=None, turn=None, world="w-a", out=tmp_path / "out"))
+    assert "shows a floor" in capsys.readouterr().out and found == [[]]
+    assert len(s.floors("w-a")) == 2 and not any(f.unsure or f.slope for f in s.floors("w-a"))
+
+
 def test_a_floor_that_only_walls_found_is_one_too_but_no_measure_of_the_walk(falling):
     """the phone has none of it: only the one far off, which stays the largest however small"""
     s = falling()
@@ -1061,7 +1079,7 @@ def test_frames_says_which_time_is_not_near(monkeypatch, capsys, tmp_path):
     assert [m["asked"] for m in json.loads((tmp_path / "frames.json").read_text())] == [17, 900]
 
 
-@pytest.mark.parametrize("code, says", [(None, "NOT MADE\nno floor was seen\nstopped, as it was not done after 10 minutes"), (-9, "NOT MADE\nno floor was seen\nthe computer stopped it, most likely as there was no memory left"), (1, "NOT MADE\nno floor was seen\n"), (0, "walls.png\nno floor was seen\n")])
+@pytest.mark.parametrize("code, says", [(None, "NOT MADE\nno floor was seen\nstopped, as it was not done after 10 minutes"), (-9, "NOT MADE\nno floor was seen\nthe computer stopped it, most likely as there was no memory left"), (1, "NOT MADE\nno floor was seen\n"), (0, "walls.png\nno floor was seen\n"), ("no floor", "NOT MADE\nno floor was seen\n")])
 @pytest.mark.parametrize("cores", [1, 2])
 def test_start_says_what_was_not_made(typed, monkeypatch, tmp_path, code, says, cores):
     """The photos are made, and the walls as the case has it; the programs are stand-ins. How far one is comes at once, and what it says when it is done"""
@@ -1072,7 +1090,11 @@ def test_start_says_what_was_not_made(typed, monkeypatch, tmp_path, code, says, 
         asked.append((part, call[call.index("walk.zip") + 1:], limit, stop.is_set()))
         for line in ("2 stills\n",) if part == "views" else (".. depth maps: 200 of 400\n", "no floor was seen\n"):
             told(line)
-        return code if part == "walls" else 0
+        if code != "no floor" or part == "views":
+            file = out / dict(views="views/sheet.jpg", walls="walls/walls.png")[part]
+            file.parent.mkdir(parents=True)
+            file.touch()
+        return code if part == "walls" and code != "no floor" else 0
     monkeypatch.setattr(rc, "limited", limited)
     monkeypatch.setattr(rc.needs, "cores", lambda: cores)
     monkeypatch.setattr(rc.needs, "memory", lambda: 4e9)
