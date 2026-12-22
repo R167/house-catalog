@@ -109,8 +109,9 @@ second or few.
 
 Run `start` and `depth` in the background and go on. Several walks at once work, each in a process of its own.
 For the longest of these walks `start` takes 2 GB of memory. It goes by what there is free, also under the limit of a
-container: with little memory or one processor it makes the photos and the walls one after the other. When too many of these
-commands are at work for the memory, the next one says that it waits.
+container: with little memory or one processor it makes the photos and the walls one after the other. With less still it
+puts the place together in smaller parts, which takes longer, and the walls are the same: 1 GB was enough for the longest.
+When too many of these commands are at work for the memory, the next one says that it waits.
 
 `walls` and `fuse` make one cloud of the walk. It is kept in `CAPTURE.cache` beside the zip, for
 every later command; that folder may be deleted. A changed zip gets a new cloud. `depth` has a coarser cloud

@@ -27,7 +27,8 @@ VOXEL = 0.01
 TILE = 3.6                                  # metres: the place is put together by squares of this, seen from above. A whole number of every cell's size
 SURFACE = 60_000_000                         # cells of one walk: more is more surface than a house has
 WRITTEN = 4 * SURFACE                        # rows that may go to disk, as a cell that is seen again later is written again
-HELD = 1_000_000                            # cells held before they are written out, so that memory does not grow with the walk
+HELD = 1_000_000                            # cells held before they are written out, so that memory does not grow with the walk; fewer where they would take half of what is free
+STRETCH, ROW, POINT = 550, 350, 160         # bytes of memory, as measured: for each cell held, for each row of a part while it is worked on, and for each point that is done
 HERE = os.path.dirname(os.path.abspath(__file__))
 CODE = "fusion.py", "roomcapture.py", "place.py", "checked.py", "video.py"      # what a cloud goes through: the maps and cameras, where a drift moves them, which rows count, the pictures
 WAIT = 1800                                 # seconds that a command waits for others to be done
@@ -143,7 +144,7 @@ class Stream:
         read = house_capture.sure_depth if house_capture else lambda block: sure(*unpack_depth(block))
         for r in rows:
             if (mm := self._read(r, read)) is not None:
-                yield Map(r["t"], self.camera(r, mm.shape[1], mm.shape[0]), mm, picture and (lambda r=r: picture(r)), 1.0 if r.get("turn", 0) < 0.7 else 0.4)
+                yield Map(r["t"], self.camera(r, mm.shape[1], mm.shape[0]), mm, picture and (lambda r=r: picture(r)), 1.0 if r.get("turn", 0) < 0.7 else 0.4, lambda r=r: self._read(r, read))
 
     # ---- video
     def video_file(self, n):
@@ -241,10 +242,17 @@ def sure(z, conf):
 
 
 class Map:
-    """One depth map with its camera. Kept small, there can be thousands: sure depth in millimetres, 0 for the rest."""
+    """One depth map with its camera. Kept small, there can be thousands: sure depth in millimetres, 0 for the rest. With `again`, which reads the depth once more, it need not be held."""
 
-    def __init__(self, t, cam, mm, picture, strong=1.0):
-        self.t, self.cam, self.mm, self.picture, self.strong, self.T = t, cam, mm, picture, strong, cam.T.copy()
+    def __init__(self, t, cam, mm, picture, strong=1.0, again=None):
+        self.t, self.cam, self.held, self.picture, self.strong, self.again, self.T = t, cam, mm, picture, strong, again, cam.T.copy()
+
+    @property
+    def mm(self):
+        return self.again() if self.held is None else self.held
+
+    def hold(self, yes=True):
+        self.held = self.mm if yes else self.held if self.again is None else None
 
     @property
     def z(self):
@@ -300,7 +308,7 @@ def still_maps(s, world):
         if d:
             z, conf = st.depth()
             cam = Camera(d["K"], st.fix @ np.array(d["T"], float), z.shape[1], z.shape[0])
-            yield Map(st.t, cam, sure(z, conf), lambda st=st: picture(st), 1.0 if st.row["turn_rps"] < TURNING else 0.1)
+            yield Map(st.t, cam, sure(z, conf), lambda st=st: picture(st), 1.0 if st.row["turn_rps"] < TURNING else 0.1, lambda st=st: sure(*st.depth()))
 
 
 def stream_rows(s, world, most=4000, rate=None):
@@ -480,7 +488,7 @@ class Cubes:
 
     def seen(self, m):
         """The numbers of the points in all cubes that the map's camera may see."""
-        q, (h, w), K = (self.mid - m.T[:3, 3]) @ m.T[:3, :3], m.mm.shape, m.cam.K
+        q, h, w, K = (self.mid - m.T[:3, 3]) @ m.T[:3, :3], m.cam.h, m.cam.w, m.cam.K
         x, y, z = q[:, 0], q[:, 1], -q[:, 2]
         ok = (z > -self.r) & (np.linalg.norm(q, axis=1) < 1.5 * FAR + self.r)     # FAR along the axis is farther in the corners of the picture
         for a, b, c in ((K[0, 0], x, K[0, 2]), (-K[0, 0], x, w - 1 - K[0, 2]), (-K[1, 1], y, K[1, 2]), (K[1, 1], y, h - 1 - K[1, 2])):      # its four sides
@@ -498,7 +506,7 @@ def recolour(P, N, C, views):
         cos = np.einsum("ij,ij->i", eye, N[i]) / far
         ok = (far < FAR) & (cos > 0.2)
         i, cos = i[ok], cos[ok]
-        h, w = m.mm.shape
+        h, w = m.cam.h, m.cam.w
         q = (P[i] - m.T[:3, 3]) @ m.T[:3, :3]
         x, y = m.cam.K[0, 0] * q[:, 0] / -q[:, 2] + m.cam.K[0, 2], -m.cam.K[1, 1] * q[:, 1] / -q[:, 2] + m.cam.K[1, 2]
         ok = (q[:, 2] < -NEAR) & (x >= 0) & (y >= 0) & (x < w - 1) & (y < h - 1)
@@ -526,9 +534,14 @@ def paint(m, p, picture):
     return c, w
 
 
+def few(maps, most=500):
+    """Every so many-th of the maps, at least `most` and less than twice as many where there are more. Of these it gives all again."""
+    return maps[:: max(1, len(maps) // most)]
+
+
 def seen_through(p, maps, most=500):
     """For each point: how many maps show it, and how many show something well behind it. A map that is None shows neither."""
-    maps = [m for m in maps[:: max(1, len(maps) // most)] if m is not None]
+    maps = [m for m in few(maps, most) if m is not None]
     if house_capture and len(p):
         return tuple(a.astype(np.int32) for a in house_capture.seen_through(np.ascontiguousarray(p, float), [(m.mm, m.cam.K, m.T) for m in maps]))
     yes, no, cubes = np.zeros(len(p), np.int32), np.zeros(len(p), np.int32), Cubes(p)
@@ -553,11 +566,15 @@ def seen_through(p, maps, most=500):
 
 
 def all_of(maps):
-    """The maps as a list, where there is memory for them"""
-    out, free, held = [], needs.memory(), 0
+    """The maps as a list. Where they would take a quarter of the memory that is free, they do not hold their depth, and read it again when it is asked for"""
+    out, most, held = [], needs.memory() / 4, 0
     for m in maps:
-        enough(held := held + m.mm.nbytes, free)
         out.append(m)
+        held += m.held.nbytes
+        if held > most:
+            for m in out:
+                m.hold(False)
+            held = 0
     return out
 
 
@@ -574,7 +591,7 @@ def fuse(s, world=None, voxel=VOXEL, stills=False, rate=None, say=print, where=N
     if not colours:
         for m in maps:
             m.picture = lambda: None
-    c, most = None, house_capture and most_cells(needs.memory(), len(maps), max(m.mm.size for m in maps), colours, streamed)
+    c, most = None, house_capture and most_cells(needs.memory(), len(maps), max(m.cam.w * m.cam.h for m in maps), colours, streamed)
     if most:
         c = compiled(maps, voxel, streamed, most)
     if c is None:
@@ -598,15 +615,22 @@ class Aside:
         self.lots.setdefault(key, []).append((self.file.seek(0, os.SEEK_END), len(rows)))
         self.file.write(rows.tobytes())
 
+    def some(self, key, most=1 << 17):
+        """The rows of a key in the order in which they came, at most so many at a time"""
+        for at, n in self.lots.get(key, []):
+            for i in range(0, n, most):
+                out = np.empty(min(most, n - i), self.row)
+                self.file.seek(at + i * out.itemsize)
+                if self.file.readinto(out.view("u1")) != out.nbytes:
+                    raise OSError(0, "what was set aside on the disk is cut off")
+                yield out
+
     def get(self, key):
-        """All rows of a key, in the order in which they came"""
-        lots, i = self.lots.get(key, []), 0
-        out = np.empty(sum(n for _, n in lots), self.row)
-        for at, n in lots:
-            self.file.seek(at)
-            if self.file.readinto(out[i:i + n].view("u1")) != n * out.itemsize:
-                raise OSError(0, "what was set aside on the disk is cut off")
-            i += n
+        """All of them"""
+        out, i = np.empty(sum(n for _, n in self.lots.get(key, [])), self.row), 0
+        for rows in self.some(key):
+            out[i:i + len(rows)] = rows
+            i += len(rows)
         return out
 
 
@@ -647,28 +671,52 @@ class Stretches:
             self.squares |= {(i, j) for i in near(x[mine], x0) for j in near(z[mine], z0)}
         cell.done = cell.used = 0
 
-    def many(self, at):
-        """How many rows were written of a square"""
-        return sum(n for _, n in self.rows.lots.get(at, []))
+    def whole(self, x, z):
+        """A square as a part of the place: its first cell along x and the one after its last, and the same along z"""
+        return x * self.across, (x + 1) * self.across, z * self.across, (z + 1) * self.across
 
-    def read(self, x, z):
-        """One row per cell of a square and its margin, over all stretches: keys, sums, counts"""
-        reach, parts = self.margin / self.voxel, []
-        around_ = lambda q: (q - 1, q, q + 1) if reach else (q,)
-        for i, j in ((i, j) for i in around_(x) for j in around_(z)):
-            rows = self.rows.get((i, j))
-            if (i, j) != (x, z):
+    def within(self, part):
+        """The rows of a part and its margin, some at a time. Those of one cell come in the order of time"""
+        reach, n = round(self.margin / self.voxel), self.across
+        x0, x1, z0, z1 = part[0] - reach, part[1] + reach, part[2] - reach, part[3] + reach
+        for at in ((i, j) for i in range(x0 // n, (x1 - 1) // n + 1) for j in range(z0 // n, (z1 - 1) // n + 1)):
+            for rows in self.rows.some(at):
                 a, b = self.cells(rows["k"])
-                rows = rows[(a >= x * self.across - reach) & (a < (x + 1) * self.across + reach) & (b >= z * self.across - reach) & (b < (z + 1) * self.across + reach)]
-            parts.append(rows)
-        rows = np.concatenate(parts) if len(parts) > 1 else parts[0]
-        return (Cells.sums(rows["k"], rows["v"].astype(float), rows["n"]) if len(rows) else (None, None, None))
+                yield rows[(a >= x0) & (a < x1) & (b >= z0) & (b < z1)]
+
+    def many(self, part):
+        """How many rows that are"""
+        return sum(map(len, self.within(part)))
+
+    def read(self, part):
+        """One row per cell of a part and its margin, over all stretches: keys, sums, counts"""
+        n, i = self.many(part), 0
+        k, v, count = np.empty(n, np.int64), np.empty((n, Cells.W)), np.empty(n, np.int32)
+        for rows in self.within(part):
+            j = i + len(rows)
+            k[i:j], v[i:j], count[i:j] = rows["k"], rows["v"], rows["n"]
+            i = j
+        return Cells.sums(k, v, count) if n else (None, None, None)
 
 
 def enough(need, free):
     """Ends in one line what needs more bytes of memory than are free, before the system ends it without a word"""
     if need > free:
         raise Broken(f"this capture needs {need / 1e9:.1f} GB of memory, and {free / 1e9:.1f} GB are free")
+
+
+def halved(part, many, free, least):
+    """A part of the place as it is, or in halves of halves, each small enough for the memory that is `free()`. many(part) says how many rows it has. Under `least` cells little is gained, as each needs its margin too: then there is not enough."""
+    x0, x1, z0, z1 = part
+    need, long = ROW * many(part), max(x1 - x0, z1 - z0)
+    if need <= free():
+        yield part
+        return
+    if long < 2 * least:
+        enough(need, free())
+    x, z = ((x0 + x1) // 2, z1) if long == x1 - x0 else (x1, (z0 + z1) // 2)
+    for half in (x0, x, z0, z), ((x, x1, z0, z1) if z == z1 else (x0, x1, z, z1)):
+        yield from halved(half, many, free, least)
 
 
 def most_cells(free, maps, pixels, colours, streamed):
@@ -698,7 +746,7 @@ def put_together(maps, voxel, streamed, where=None, say=lambda *_: None):
     """What the compiled module does, by numpy on one processor: maps in the order of time, to p, n, c and maps (how many saw each point), and how
     many points were left out. The cells are written out, to a file in the folder `where`, and then worked on square by square, so that the memory does
     not grow with the walk."""
-    written, cell, best = Stretches(where, voxel), Cells(voxel), {}
+    written, cell, best, most = Stretches(where, voxel), Cells(voxel), {}, min(HELD, needs.memory() // STRETCH // 2)
     every = max(0.5, (maps[-1].t - maps[0].t) / 600)                # the sharpest picture of each half second, for the colours
     for i, m in enumerate(maps, 1):
         p, n, w = m.points()
@@ -706,9 +754,9 @@ def put_together(maps, voxel, streamed, where=None, say=lambda *_: None):
         q = p @ R.T + m.T[:3, 3]
         shown = m.picture()
         cell.add(q, n @ R.T, w, *paint(m, q, shown))
-        if cell.used > 1.5 * HELD:
+        if cell.used > 1.5 * most:
             cell.fold()
-            if cell.done > HELD:
+            if cell.done > most:
                 written.write(cell)
         if shown is not None:
             k, sharp = int(m.t / every) if streamed else m.t, sharpness(shown[0])
@@ -718,35 +766,41 @@ def put_together(maps, voxel, streamed, where=None, say=lambda *_: None):
             say(f".. depth maps: {i} of {len(maps)}")
     written.write(cell)
     views = [best[k] for k in sorted(best)]
-    said, parts, squares, free = dict(cells=0, drawn=0, seen_through=0, alone=0, seen_once=0), [], sorted(written.squares), needs.memory()
+    del cell                                                            # its memory is needed now
+    maps = few(maps)
+    enough(sum(2 * m.cam.w * m.cam.h for m in maps if m.held is None), needs.memory())
+    for m in maps:
+        m.hold()
+    said, done, squares, room = dict(cells=0, drawn=0, seen_through=0, alone=0, seen_once=0), [], sorted(written.squares), needs.memory()
+    free = lambda: room - POINT * sum(len(a[0]) for a in done)
     for i, at in enumerate(squares, 1):
-        enough(650 * written.many(at) + 160 * sum(len(a[0]) for a in parts), free)       # bytes: for each row of a square, as measured, and for each point until all are in order
-        part = square(written, *at, maps, voxel, streamed, views, said)
-        if said["cells"] > SURFACE:
-            raise Broken("the capture has more surface than a house")
-        if part is not None:
-            parts.append(part)
+        for part in halved(written.whole(*at), written.many, free, round(2 * written.margin / voxel)):
+            made = square(written, part, maps, voxel, streamed, views, said)
+            if said["cells"] > SURFACE:
+                raise Broken("the capture has more surface than a house")
+            if made is not None:
+                done.append(made)
         if i % max(1, len(squares) // 5) == 0:
             say(f".. squares of the place: {i} of {len(squares)}")
-    if not parts:
+    if not done:
         return {**said, "p": np.zeros((0, 3)), "n": np.zeros((0, 3)), "c": np.zeros((0, 3), "u1"), "maps": np.zeros(0, int)}
-    order = np.argsort(np.concatenate([a[0] for a in parts]), kind="stable")          # by cell, whatever square it was in
-    p, n, c, count = (np.concatenate([a[i] for a in parts])[order] for i in (1, 2, 3, 4))
+    order = np.argsort(np.concatenate([a[0] for a in done]), kind="stable")          # by cell, whatever square it was in
+    p, n, c, count = (np.concatenate([a[i] for a in done])[order] for i in (1, 2, 3, 4))
     checked.place(p)                                                    # all of it together: each square alone is small
     return {**said, "p": p, "n": n, "c": c, "maps": count}
 
 
-def square(kept_, x, z, maps, voxel, streamed, views, said):
-    """The points of one square: (keys, p, n, c, maps), or None. Adds to `said`."""
-    k, v, count = kept_.read(x, z)
+def square(written, part, maps, voxel, streamed, views, said):
+    """The points of one part of the place: (keys, p, n, c, maps), or None. Adds to `said`."""
+    k, v, count = written.read(part)
     if k is None:
         return None
+    x0, x1, z0, z1 = part
 
     def own(p, more=0.):
-        return (np.abs(p[:, 0] - (x + .5) * TILE) <= TILE / 2 + more) & (np.abs(p[:, 2] - (z + .5) * TILE) <= TILE / 2 + more) if more else \
-            (np.floor(p[:, 0] / TILE) == x) & (np.floor(p[:, 2] / TILE) == z)
-    a, b = kept_.cells(k)
-    said["cells"] += int(((a // kept_.across == x) & (b // kept_.across == z)).sum())
+        return (p[:, 0] >= x0 * voxel - more) & (p[:, 0] < x1 * voxel + more) & (p[:, 2] >= z0 * voxel - more) & (p[:, 2] < z1 * voxel + more)
+    a, b = written.cells(k)
+    said["cells"] += int(((a >= x0) & (a < x1) & (b >= z0) & (b < z1)).sum())
     W = v[:, 0].copy()
     P, N = v[:, 1:4] / v[:, :1], v[:, 4:7] / np.maximum(np.linalg.norm(v[:, 4:7], axis=1, keepdims=True), 1e-9)
     checked.place(P)
@@ -830,12 +884,24 @@ def turn(say):
 
 
 def private(folder):
-    """Makes the folder, for its user alone. One that somebody else can write to is refused: the names in it are known, so they could put a file or a link there first."""
+    """Makes the folder, for its user alone. A link is refused, and a folder of somebody else: the names in it are known, so they could put a file or a link there first.
+    One of its user's own that others may write to, as earlier versions left it, is closed to them, and the clouds in it go, as anybody may have put them there."""
     os.makedirs(folder, 0o700, exist_ok=True)
-    at = os.lstat(folder)
-    why = "it is a link to somewhere else" if stat.S_ISLNK(at.st_mode) else "it belongs to somebody else" if at.st_uid != os.geteuid() else "others may write to it" if at.st_mode & 0o022 else None
-    if why:
-        raise OSError(0, f"{why}. Delete it, or move the capture to a folder that only you can write to")
+    why = "it is a link to somewhere else" if os.path.islink(folder) else None
+    at = None if why else os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        if not why and os.fstat(at).st_uid != os.geteuid():
+            why = "it belongs to somebody else"
+        if why:
+            raise OSError(0, f"{why}. Delete it, or move the capture to a folder that only you can write to")
+        if os.fstat(at).st_mode & 0o022:
+            os.fchmod(at, 0o700)
+            for name in os.listdir(at):
+                if name.startswith("cloud-") and not stat.S_ISDIR(os.lstat(name, dir_fd=at).st_mode):
+                    os.unlink(name, dir_fd=at)
+    finally:
+        if at is not None:
+            os.close(at)
 
 
 def kept(s, world=None, stills=False, rate=None, say=print, colours=False):

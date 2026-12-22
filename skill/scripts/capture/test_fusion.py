@@ -144,6 +144,23 @@ def test_maps_of_the_recording():
     assert not list(fusion.stream_maps(s, "w-b"))
 
 
+def test_a_map_that_let_go_of_its_depth_reads_the_same_again():
+    """its own, and only what is sure: of the photo the phone was sure in the left half alone. The walls are 1, 2 and 3 m ahead"""
+    wall = lambda d: [([-9, -9, -d - 1], [9, 9, -d])]
+    s = made.capture(made.still(boxes=wall(4)) | {"stills/0001.conf": np.tile(np.repeat([2, 0], 64), 96).astype("u1").tobytes()}, **made.frames(*((d, np.eye(4), wall(d)) for d in (1., 2., 3.))))
+    maps = [*fusion.still_maps(s, "w-a"), *fusion.stream_maps(s, "w-a")]
+    held = [m.mm.copy() for m in maps]
+    assert [int(mm.max()) for mm in held] == [4000, 1000, 2000, 3000] and (held[0][:, :64] == 4000).all() and not held[0][:, 64:].any()
+    for m in maps:
+        m.hold(False)
+    assert all(m.held is None for m in maps) and all((m.mm == mm).all() for m, mm in zip(maps, held))
+
+
+def test_few_of_many_maps():
+    """every second one from twice as many on"""
+    assert [len(fusion.few(range(n))) for n in (3, 999, 1000, 1499, 1500)] == [3, 999, 500, 750, 500] and list(fusion.few(range(7), 3)) == [0, 2, 4, 6]
+
+
 def test_the_map_of_a_photo_that_was_corrected_later():
     """by half a metre; and its picture comes with a lens of its own size"""
     row = made.still(boxes=WALL, picture=np.full((300, 400, 3), 100))
@@ -412,7 +429,11 @@ def put(stretches, *points, size=.1, weight=1.):
 
 def xz(stretches, *square):
     """x and z of what is read of a square, in tenths of a metre"""
-    k, v, n = stretches.read(*square)
+    return tenths(stretches.read(stretches.whole(*square)))
+
+
+def tenths(read):
+    k, v, n = read
     return sorted((round(a * 10, 1), round(b * 10, 1), int(m)) for a, b, m in zip(v[:, 1] / v[:, 0], v[:, 3] / v[:, 0], n))
 
 
@@ -422,7 +443,9 @@ def test_a_square_is_read_with_a_margin_of_its_neighbours():
     put(s, [1.85, 0, 1.85], [3.45, 0, 1.85], [3.65, 0, 1.85], [3.85, 0, 1.85], [1.85, 0, -.05], [1.85, 0, -.25])
     assert xz(s, 0, 0) == [(18.5, -.5, 1), (18.5, 18.5, 1), (34.5, 18.5, 1), (36.5, 18.5, 1)]
     assert xz(s, 1, 0) == [(34.5, 18.5, 1), (36.5, 18.5, 1), (38.5, 18.5, 1)] and xz(s, 0, -1) == [(18.5, -2.5, 1), (18.5, -.5, 1)]
-    assert s.many((0, 0)) == 2 and s.many((1, 0)) == 2 and s.many((5, 5)) == 0 and s.read(5, 5) == (None, None, None)
+    assert [s.many(s.whole(*q)) for q in ((0, 0), (1, 0), (5, 5))] == [4, 3, 0] and s.read(s.whole(5, 5)) == (None, None, None)
+    assert s.whole(1, -1) == (36, 72, -36, 0)
+    assert tenths(s.read((20, 34, 0, 36))) == [(18.5, -.5, 1), (18.5, 18.5, 1), (34.5, 18.5, 1)]       # a part of a square: x from 1.8 to 3.6 m with its margin
     alone = fusion.Stretches(None, .1, margin=0)
     put(alone, [3.45, 0, 1.85], [3.65, 0, 1.85])
     assert xz(alone, 0, 0) == [(34.5, 18.5, 1)]
@@ -439,7 +462,7 @@ def test_a_cell_that_is_seen_again_later_is_one():
     s = fusion.Stretches(None, .1)
     assert put(s, [.32, 0, .05]).used == 0                                 # what is written out is held no more
     put(s, [.36, 0, .05], weight=3.)
-    assert xz(s, 0, 0) == [(3.5, .5, 2)] and s.read(0, 0)[1][0, 0] == 4
+    assert xz(s, 0, 0) == [(3.5, .5, 2)] and s.read(s.whole(0, 0))[1][0, 0] == 4
 
 
 def test_what_is_written_out_has_a_limit(monkeypatch):

@@ -1386,8 +1386,8 @@ def limited(call, limit, told, stop=None):
 
 def together(free, minutes):
     """Whether start makes the photos and the walls at the same time, by the bytes of memory that are free (0 where there is one processor alone) and the minutes of depth.
-    Together they were measured to take 1.3 GB for 5 minutes and 2 GB for 14."""
-    return free > 1.3e9 + .1e9 * minutes
+    The photos take .5 GB, and only some seconds. Beside them there has to be what the compiled module wants for the walls, or these take several times as long: of six walks 1.5 GB for 5 minutes, and 2.1 for 14."""
+    return free > .5e9 + 1e9 + .12e9 * minutes
 
 
 def start(s, out):
