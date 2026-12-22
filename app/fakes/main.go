@@ -80,6 +80,7 @@ type fakes struct {
 	old      bool
 	lose     int64 // -1: do not
 	speed    int64
+	busy     int // requests to the catalog that are being answered
 	sites    int
 	codes    map[string]code
 	regs     []*registration
@@ -367,11 +368,19 @@ func (f *fakes) gate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = &line{f: f, r: r.Body}
+	f.count(1)
+	defer f.count(-1) // also when the connection is cut, which is a panic
 	if up != nil {
 		up.ServeHTTP(w, r)
 		return
 	}
 	f.catalog(w, r, t.who)
+}
+
+func (f *fakes) count(n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.busy += n
 }
 
 // line is a slow connection, or one that breaks.
@@ -473,7 +482,7 @@ func (f *fakes) control(w http.ResponseWriter, r *http.Request) {
 			unused = append(unused, op.OperationID)
 		}
 	}
-	answer(w, 200, map[string]any{"faults": append([]string{}, f.faults...), "unused": unused, "registrations": len(f.regs), "rotations": rot, "grants": uses, "parts_waiting": waiting, "entities": append([]entity{}, f.entities...), "log": append([]string{}, f.log...)})
+	answer(w, 200, map[string]any{"faults": append([]string{}, f.faults...), "unused": unused, "registrations": len(f.regs), "rotations": rot, "grants": uses, "parts_waiting": waiting, "busy": f.busy, "entities": append([]entity{}, f.entities...), "log": append([]string{}, f.log...)})
 }
 
 // certificate makes a CA and a certificate of its own, with the keys in memory only; what it returns in DER is the CA to trust.

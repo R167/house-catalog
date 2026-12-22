@@ -38,7 +38,7 @@ let browser = HTTP.session(config, delegate: HTTP.Guard(config), timeout: 30)
 
 struct Report: Decodable {
     struct E: Decodable { var id, code, type: String; var tags: [String]?; var attrs: Attrs; struct Attrs: Decodable { var filename, sha256: String; var attached_to: [String] } }
-    var registrations, rotations, grants, parts_waiting: Int; var entities: [E]; var log, faults, unused: [String]
+    var registrations, rotations, grants, parts_waiting, busy: Int; var entities: [E]; var log, faults, unused: [String]
 }
 @discardableResult func control(_ q: String = "") async throws -> Report {
     try JSONDecoder().decode(Report.self, from: try await URLSession.shared.data(from: URL(string: "\(controls)\(q.isEmpty ? "" : "set?" + q)")!).0)
@@ -98,7 +98,9 @@ check("signed out, nothing is asked", await failure { _ = try await up.sites() }
 do {        // the page comes back with another's state, then with a cancel
     let l = Loopback(), port = try await l.open(), a = iap.startLogin(port: port)
     async let reply = l.reply(state: a.state)
-    try await Task.sleep(for: .milliseconds(50))
+    // Until it waits for this state it refuses every answer. With the state and no code it says which of the two, and goes on waiting.
+    let probe = URL(string: "http://127.0.0.1:\(port)/callback?state=\(a.state)")!
+    await until("the sign-in waits for its answer") { String(decoding: (try? await URLSession.shared.data(from: probe).0) ?? Data(), as: UTF8.self).contains("No sign-in code received") }
     let wrong = try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:\(port)/callback?code=\(String(repeating: "a", count: 43))&state=other")!).1
     check("another's state is refused", (wrong as? HTTPURLResponse)?.statusCode == 400)
     await l.reopen()
@@ -242,8 +244,10 @@ check("a catalog without parts is said to be so", await failure { _ = try await 
 try await control("old=0&down=1")
 check("a catalog that is down", await failure { _ = try await quick.send(third, site: "site_a") { _ in } } as? SendError == .tryAgain("The catalog isn’t responding (503)."))
 try await control("down=0&speed=3000000")
+func parts() async -> Int { (try? await control().log.count { $0.contains("receiving part") }) ?? 0 }
+let had = await parts()
 let slow = Task { try await quick.send(third, site: "site_a") { _ in } }
-try await Task.sleep(for: .milliseconds(300))
+await until("the catalog is receiving a part of it") { await parts() > had }
 slow.cancel()
 check("stopping stops", await failure { _ = try await slow.value } is CancellationError)
 let packing = Task { try await quick.send(third, site: "site_a") { _ in } }

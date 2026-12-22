@@ -56,6 +56,10 @@ func play(_ from: URL, to r: StreamRecorder, speed: Double, until: Int = .max) t
         r.take(.init(t: f.t + Double(i % 2) / 60, world: "w-a", T: matrix(f.T), K: matrix3(film.K), tracking: "normal", exposure: 0.008, image: image, depth: d, confidence: c))
     }
 }
+/// Waits for the signal, and fails the check `what` when it does not come.
+func wait(_ s: DispatchSemaphore, for what: String, _ seconds: Int = 30) {
+    if s.wait(timeout: .now() + .seconds(seconds)) != .success { check(what, false, "not within \(seconds) s") }
+}
 // Started by the test below, to be killed in the middle.
 if CommandLine.arguments[1] == "--play" {
     try play(URL(fileURLWithPath: CommandLine.arguments[2]), to: StreamRecorder(dir: URL(fileURLWithPath: CommandLine.arguments[3])), speed: 2)
@@ -339,7 +343,7 @@ do {
         let d2 = dir.appendingPathComponent("pace"); try fm.createDirectory(at: d2, withIntermediateDirectories: true)
         let p = StreamRecorder(dir: d2)
         for i in 0..<180 { p.take(.init(t: Double(i) / 60, world: "w", T: matrix_identity_float4x4, K: K, tracking: "normal", exposure: nil, image: b!, depth: d, confidence: nil)); Thread.sleep(forTimeInterval: 1.0 / 60) }
-        let over = DispatchSemaphore(value: 0); p.finish { over.signal() }; over.wait()
+        let over = DispatchSemaphore(value: 0); p.finish { over.signal() }; wait(over, for: "the recording at the camera's pace is finished")
         let all = Finalizer.rows(FrameRow.self, d2.appendingPathComponent("frames.jsonl")), film = all.count { $0.video != nil }
         let maps = all.filter { $0.depth != nil }, alone = maps.count { $0.video == nil }
         let k = all[0].K!, v = AVURLAsset(url: d2.appendingPathComponent("video/000.mov"))
@@ -359,7 +363,7 @@ do {
     check("heat stops it and calm brings it back", events.count == 2 && events[0].hasPrefix("stream_level photos only") && events[1].hasPrefix("stream_level everything") && files().count == 3, "\(events)")
     let gone = DispatchSemaphore(value: 0)
     r.finish { gone.signal() }
-    gone.wait()
+    wait(gone, for: "the recording after the interruption is finished")
     let rows = Finalizer.rows(FrameRow.self, dir.appendingPathComponent("frames.jsonl")), film = rows.count { $0.video != nil }
     check("no row is lost, pictures are, at most 3 wait", rows.count == 307 && film < 303 && end.contains("at most 3 waiting"), end)
     check("none while it was hot", rows.filter { $0.t > 20.2 && $0.t < 80 }.allSatisfy { $0.video == nil && $0.depth == nil })
@@ -387,7 +391,7 @@ body.withUnsafeBytes { b in
 let lines = { (n: String) in try text(n).split(separator: 0x0A).map { Data($0) } }
 
 let film = src.deletingLastPathComponent().appendingPathComponent("stream")
-// The recording that a kill cuts off is made by another process, which is shot after six of its nine seconds. It plays while this one writes the walk that ends well.
+// The recording that a kill cuts off is made by another process, which is shot once it has written the rows of six of its nine seconds. It plays while this one writes the walk that ends well.
 let shot = Process(), shotDir = out.appendingPathComponent("shot"), dead = DispatchSemaphore(value: 0)
 try? FileManager.default.removeItem(at: shotDir)
 try FileManager.default.createDirectory(at: shotDir, withIntermediateDirectories: true)
@@ -395,7 +399,16 @@ shot.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
 shot.arguments = ["--play", film.path, shotDir.path]
 shot.terminationHandler = { _ in dead.signal() }
 try shot.run()
-DispatchQueue.global().asyncAfter(deadline: .now() + 3) { kill(shot.processIdentifier, SIGKILL) }
+let enough = 360
+var written = 0             // read after `dead`, which the kill comes before
+DispatchQueue.global().async {
+    let end = Date().addingTimeInterval(30)
+    while shot.isRunning, written < enough, Date() < end {
+        Thread.sleep(forTimeInterval: 0.05)
+        written = (try? Data(contentsOf: shotDir.appendingPathComponent("frames.jsonl")))?.count { $0 == 0x0A } ?? 0
+    }
+    kill(shot.processIdentifier, SIGKILL)
+}
 
 for killed in [false, true] {
     let id = killed ? "2030-01-01_100000-killed" : "2030-01-01_100000-walk"
@@ -427,7 +440,8 @@ for killed in [false, true] {
     }
     // The recording of every frame.
     if killed {
-        dead.wait()
+        wait(dead, for: "the recorder that is to be killed ends", 40)
+        check("it was killed with enough frames written", written >= enough, "\(written) of \(enough)")
         for n in try FileManager.default.contentsOfDirectory(atPath: shotDir.path) {
             try? FileManager.default.removeItem(at: w.dir.appendingPathComponent(n))
             try FileManager.default.moveItem(at: shotDir.appendingPathComponent(n), to: w.dir.appendingPathComponent(n))
@@ -440,7 +454,7 @@ for killed in [false, true] {
         r.onError = { check("recorder error: \($0)", false) }
         try play(film, to: r, speed: 2)
         r.finish { gone.signal() }
-        gone.wait()
+        wait(gone, for: "the walk that ends well is finished")
     }
     let half = nf / 2
     for (n, r) in [0..<half, half..<nf].enumerated() {
