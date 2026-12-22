@@ -22,6 +22,7 @@ from pytest_homeassistant_custom_component.common import (
 )
 
 from custom_components.house_catalog import const, control, sender
+from custom_components.house_catalog.const import DOMAIN
 from custom_components.house_catalog.shared import shared, timestamp
 
 from .conftest import House
@@ -121,6 +122,8 @@ class Lamps:
         self.calls: list[tuple[str, str]] = []
         self.follows = True
         self.takes: dict[str, float] = {}
+        self.go = asyncio.Event()  # a test clears it to hold the devices up
+        self.go.set()
         self.error: Exception | None = None
         for domain in ("light", "switch", "lock"):
             for service in ("turn_on", "turn_off", "lock", "unlock"):
@@ -130,6 +133,7 @@ class Lamps:
         entity_id = call.data["entity_id"]
         self.calls.append((entity_id, call.service))
         await asyncio.sleep(self.takes.get(entity_id, 0))
+        await self.go.wait()
         if self.error:
             raise self.error
         if self.follows:
@@ -396,17 +400,31 @@ async def test_slow_device(
 
 
 async def test_line_breaks(
-    lamps: Lamps, receiver: Receiver, catalog: Catalog, monkeypatch: pytest.MonkeyPatch
+    hass: HomeAssistant,
+    lamps: Lamps,
+    receiver: Receiver,
+    catalog: Catalog,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The result of a command goes over its own connection or not at all."""
     monkeypatch.setattr(sender, "RETURN", 0)
-    lamps.takes[LAMP] = 0.4
+    lamps.go.clear()
     await receiver.command(catalog.sign())
     await until(lambda: lamps.calls)
+    running = [t for t in asyncio.all_tasks() if t.get_name() == f"{DOMAIN} command"]
+    assert running
+    before = len(receiver.reports)
     await receiver.close("restart")
-    await until(lambda: receiver.value(LAMP)["yes"], 5)
-    await asyncio.sleep(0.3)
-    assert receiver.results == []
+    await until(lambda: receiver.socket and len(receiver.reports) > before)
+    lamps.go.set()
+    async with asyncio.timeout(8):
+        await asyncio.gather(*running)
+    # A result of the first would arrive before that of the second.
+    second = catalog.sign(part=f"entity_id:{PLUG}")
+    await receiver.command(second)
+    await until(lambda: receiver.results)
+    command = json.loads(base64.b64decode(second["command"]))
+    assert receiver.results == [{"id": command["id"], "outcome": "OUTCOME_DONE"}]
 
 
 async def test_without_a_record(
