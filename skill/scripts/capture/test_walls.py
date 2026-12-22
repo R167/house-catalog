@@ -608,3 +608,85 @@ def test_what_walls_writes(house, monkeypatch, tmp_path, capsys):
         assert np.allclose([z["P"].min(0), z["P"].max(0)], [[10, 30, 1], [22, 46, 9]], atol=.07)
     said = capsys.readouterr().out
     assert '"frame_rotation": 270.0' in said and "NOT CERTAIN" not in said and "x1   W+0.0 in" in said and "ceiling at 8.00, 19" in said and "s1   askew: from 16.0" in said and "and more of x1" in said and "and more of s1" in said
+
+
+# ---- a floor that is not level
+
+def deck(tilt, left=0):
+    """That room without its corner cut off, as `walked` has it, and its floor falls by `tilt` along x: 0 in the middle, at x 16. A window in the wall x = 10 and one in x = 22, 3 to 6 over z 1"""
+    x, y = (v.ravel() for v in np.meshgrid(np.arange(10.05, 22, .1), np.arange(30.05, 46, .1)))
+    ground = np.c_[x, y, 1 + tilt * (x - 16)], np.tile([-tilt, 0, 1.], (len(x), 1))
+    wall = lambda x, n: both(flat_piece([x, 30, .5], [0, 6, 0], [0, 0, 8.5], [n, 0, 0]), flat_piece([x, 40, .5], [0, 6, 0], [0, 0, 8.5], [n, 0, 0]),
+                             flat_piece([x, 36, .5], [0, 4, 0], [0, 0, 3.5], [n, 0, 0]), flat_piece([x, 36, 7], [0, 4, 0], [0, 0, 2], [n, 0, 0]))
+    p, n = both(ground, wall(10, 1), wall(22, -1), flat_piece([10, 30, .5], [12, 0, 0], [0, 0, 8.5], [0, 1, 0]))
+    return made.at(p, left), made.at(n + [20, 35, 5], left) / .3048
+
+
+def through(s, world, framed, most=700):
+    """in the place of look_through: every map saw through what is no wall"""
+    for _, found in framed:
+        for f in found:
+            f["seen"] = np.full(f["grid"].shape, 9)
+            f["through"], f["blind"] = np.where(f["grid"], 0, 9), 0 * f["seen"]
+
+
+@pytest.fixture
+def seen_level(monkeypatch):
+    """What the depth maps say of a slope: the share of it that each shows by itself"""
+    said = [1.]
+    monkeypatch.setattr(walls.slope, "looks", lambda s, world, points, ways: [])
+    monkeypatch.setattr(walls.slope, "shown", lambda looks, slope: said[0])
+    monkeypatch.setattr(walls, "look_through", through)
+    return said
+
+
+def surveyed(tilt):
+    s, _, _ = walked(0)
+    return walls.survey(s, "w", *deck(tilt), Place(0, [20, 35, 5]), asked())[0]
+
+
+def test_a_floor_that_falls_is_one_floor_and_openings_count_from_it(seen_level):
+    """.03 of 12 ft along x: .36 ft, or 4.1 in without the outer 2 percent. A foot before the walls, at x 11 and 21, it is .15 lower and .15 higher than in the middle"""
+    doc = surveyed(.03)
+    one, = doc["floors"]
+    assert one["square_feet"] == pytest.approx(192, rel=.05) and one["slope"]["down_in"] == pytest.approx(4.1, abs=.2) and one["slope"]["over_ft"] == pytest.approx(11.5, abs=.4)
+    assert one["slope"]["lower_end"][0] < 11 and one["slope"]["higher_end"][0] > 21
+    zero = one["z"]
+    assert all(z - zero == pytest.approx(.03 * (x - 16), abs=.02) for x, _, z in one["slope"]["heights"])
+    at = {f["name"]: f["at"] for f in doc["faces"]}
+    left, right = sorted((o for o in doc["openings"] if o["sill"]), key=lambda o: at[o["face"]])
+    assert left["floor"] - zero == pytest.approx(-.15, abs=.02) and right["floor"] - zero == pytest.approx(.15, abs=.02)
+    assert left["sill"] - right["sill"] == pytest.approx(.3, abs=.03) and left["head"] - right["head"] == pytest.approx(.3, abs=.03)
+
+
+def test_a_level_floor_has_nothing_new(seen_level):
+    doc = surveyed(0)
+    assert [set(f) for f in doc["floors"]] == [{"z", "square_feet", "x", "y"}] and len(doc["openings"]) == 2 and all("floor" not in o for o in doc["openings"])
+
+
+@pytest.mark.parametrize("tilt, maps, says", [(.03, .1, "the phone's height slid"), (.03, None, "NOT KNOWN"), (.018, 1., "no more than a scan's own error")])
+def test_a_floor_that_only_seems_to_fall_is_taken_as_level(seen_level, capsys, tilt, maps, says):
+    seen_level[0] = maps
+    doc = surveyed(tilt)
+    said = capsys.readouterr().out
+    assert says in said and "taken as level" in said and all("slope" not in f for f in doc["floors"]) and all("floor" not in o for o in doc["openings"])
+
+
+def test_a_door_down_to_a_floor_that_falls_keeps_its_sill():
+    """the floor before it is at .2 ft; and one 9 ft off is none of its own"""
+    falls = [Some(under=lambda at: (np.array([.2]) / FT, np.array([far])))]
+    for far, wants in ((0., dict(sill=0, head=6.8, floor=.2)), (9 / FT, dict(sill=0, head=7.))):
+        o = dict(sill=0, head=7.)
+        walls.over_the_floor(o, np.zeros(2), falls)
+        assert o == wants
+
+
+@pytest.mark.parametrize("name, along, at", [("x1", [2., 4], [6, 3]), ("y1", [2., 4], [3, 8]), ("s1", [1., 3], [2, 1])])
+def test_the_place_before_an_opening(name, along, at):
+    rows = [dict(name="x1", looks="+x", at=5.), dict(name="y1", looks="-y", at=9.)]
+    slanted = [dict(name="s1", line=[[0, 0], [4, 0]], length=4., looks_deg=90.)]
+    assert walls.spot(dict(face=name, along=along), rows, slanted) == pytest.approx(at)
+
+
+def test_how_a_fall_is_said():
+    assert "THIS FLOOR IS NOT LEVEL: 5.3 in over 29 ft, lower at x 3.4, y 5.0" in walls.fallen(dict(down_in=5.3, over_ft=29.2, lower_end=[3.4, 5.], higher_end=[30., 5.])) and walls.fallen(None) == ""

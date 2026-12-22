@@ -529,7 +529,7 @@ def test_a_mesh_that_the_app_does_not_write(raw, why):
 
 def under(planes, pts, low, phone=1.4, stands=False):
     s = object.__new__(rc.Session)
-    s._floors, s._stairs = {}, {}
+    s._floors, s._stairs, s.names, s.stills = {}, {}, set(), {}
     s._planes = {"w-a": [rc.Plane(p["normal"], p["center"][1], p["surface"], "arkit", p["boundary"], p["id"]) for p in (made.level(str(i), *r) for i, r in enumerate(planes))]}
     y, said = s.floor_under("w-a", np.array([[a, low, b] for a, b in pts], float), low, np.array([pts[0][0], phone, pts[0][1] + 1.]), stands)
     return y, (said.get("floor") or {}).get("number"), said.get("floor_doubt", "")
@@ -579,6 +579,77 @@ def test_what_stands_on_one_of_several_floors(planes, box, low, number, doubt):
     a0, b0, a1, b1 = box
     y, got, said = under(planes, [(a, b) for a in np.linspace(a0, a1, 9) for b in np.linspace(b0, b1, 9)], low, phone=low + 1.45, stands=True)
     assert got == number and (doubt in said if doubt else not said) and (doubt == "or a landing" or y == pytest.approx(low))
+
+
+# A floor that falls by .02 along x, from 0 at x = 0, of which the phone made two level pieces; and a level one far off
+PIECES, FAR_OFF = [(-.04, 0, 0, 4, 5), (-.12, 4, 0, 8, 5)], (-.17, 30, 0, 34, 4)
+
+
+@pytest.fixture
+def falling(monkeypatch):
+    """a capture with those three, whose cloud is that floor. says: what its depth maps show of the slope"""
+    import slope
+    import walls
+    a, b = (v.ravel() for v in np.meshgrid(np.arange(.025, 8, .05), np.arange(.025, 5, .05)))
+    frame = walls.Frame(.3, -.5)                                           # turned, and with its zero elsewhere, as walls has it
+    frame.low = np.array([1., 2, 0])
+    monkeypatch.setattr(walls, "own", lambda s, world, say: (frame, dict(p=np.c_[a, -.02 * a, b], n=np.tile([0, 1., 0], (len(a), 1))), []))
+    monkeypatch.setattr(slope, "looks", lambda *_: [])
+
+    def make(says=1., names=("frames.jsonl", "depth.bin")):
+        monkeypatch.setattr(slope, "shown", lambda *_: says)
+        s = made.capture(planes_json=[made.level(str(i), *r) for i, r in enumerate([*PIECES, FAR_OFF])])
+        s.names = {*s.names, *names}
+        return s
+    return make
+
+
+def test_a_height_is_over_a_floor_that_falls_under_the_thing(falling):
+    s = falling()
+    assert {(len(f.planes), f.slope is not None) for f in s.floors("w-a")} == {(2, True), (1, False)}
+    for x in (.5, 4, 7.5):
+        y, said = s.floor_under("w-a", np.array([[x, 1., 2.5]]), 1., np.array([x, 1.4, 4]))
+        assert y == pytest.approx(-.02 * x, abs=.003) and "floor_doubt" not in said
+    assert s.floor_under("w-a", np.array([[32, 1., 2.]]), 1., np.array([32, 1.4, 4]))[0] == -.17
+
+
+def test_a_floor_that_falls_is_said_and_is_no_step(falling, monkeypatch, capsys):
+    import drift
+    given = []
+    monkeypatch.setattr(drift, "say_heights", lambda s, world, heights: given.append(heights))
+    s = falling()
+    s.floors("w-a")
+    s.stills = {"0001": types.SimpleNamespace(id="0001", world="w-a", kind="context", row={})}
+    rc.say_floors(s)
+    assert "the largest, NOT LEVEL: 0.15" in capsys.readouterr().out and given == [[-.17]]
+
+
+def test_a_step_on_a_floor_that_falls_is_not_that_floor(falling):
+    s = falling()
+    s._planes["w-a"] = [*s.planes("w-a"), rc.Plane(rc.UP, 0, "floor", "arkit", [[5, .1, 1], [6, .1, 1], [6, .1, 2], [5, .1, 2]])]
+    assert sorted((len(f.planes), f.slope is not None) for f in s.floors("w-a")) == [(1, False), (1, False), (2, True)]
+
+
+@pytest.mark.parametrize("more", [dict(says=.1), dict(says=None), dict(names=())])
+def test_a_floor_that_only_seems_to_fall_stays_as_the_phone_has_it(falling, more):
+    """the phone slid, too few maps show it, or there is no recording"""
+    assert all(f.slope is None for f in falling(**more).floors("w-a"))
+
+
+def test_a_walk_with_one_height_does_not_look_for_a_slope(monkeypatch):
+    import walls
+    monkeypatch.setattr(walls, "own", lambda *_, **__: pytest.fail("the cloud was made"))
+    s = made.capture(planes_json=[made.level("a", 0, 0, 0, 3, 3), made.level("b", .02, 3, 0, 6, 3), made.level("c", .4, 0, 5, 3, 8)])
+    s.names = {*s.names, "frames.jsonl", "depth.bin"}
+    assert len(s.floors("w-a")) == 2
+
+
+def test_a_box_leaves_out_a_floor_that_falls():
+    """a crate of 1 x .5 x 1 m, where the floor is 12 cm lower than its largest piece"""
+    s = made.capture(made.still(T=made.look((0, 1.6, 2.5), (0, 0, 0)), boxes=[([-.5, -1, -.5], [.5, .5, .5]), FLOOR], grid=(256, 192)))
+    s._floors["w-a"] = [rc.Floor([rc.Plane(rc.UP, .12, "floor", "arkit", [[-3, .12, -3], [3, .12, -3], [3, .12, 3], [-3, .12, 3]])], True, lambda at: (np.zeros(len(at)), None))]
+    r = s.stills["0001"].measure_box(60, 40, 340, 260)
+    assert r["bottom_above_floor"] == pytest.approx(0, abs=.06) and r["top_above_floor"] == pytest.approx(.5, abs=.02) and r["width"] == pytest.approx(1, abs=.06)
 
 
 def test_a_point_over_a_floor_beside_which_a_higher_one_was_seen():
