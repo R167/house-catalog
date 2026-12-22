@@ -157,7 +157,7 @@ def points(s, seen, place, on):
     last = None
     for id, x, y in seen:
         t, (n, at, _) = shown[id], planes.get(id, (None, None, ""))
-        said = t.measure_point(x, y)
+        said = t.point_at(x, y)
         seen = a.points(said["position"]) if said.get("position") is not None else None
         o, ray = a.points(t.cam.origin), a.ways(t.cam.ray(*t.to_stored(x, y)))
         words, here = "", seen

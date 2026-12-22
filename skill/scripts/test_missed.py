@@ -4,12 +4,14 @@ import io
 import json
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 
 import numpy as np
+import trimesh
 from PIL import Image
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -290,6 +292,20 @@ class Missed(unittest.TestCase):
         x, y, _ = t.cam.project(synth.world((1.1, .55, 2.2)))
         u, v = t.to_view(x, y)
         self.assertIn("in NEARER than walls", cmd("point", self.zip, "0001", u, v, "--model", self.glb, "--place", self.walk))
+        one = said + cmd("point", self.zip, "0001", u, v, "--model", self.glb, "--place", self.walk)
+        x, y, _ = s.still("0003").cam.project(synth.world((1.1, 1.4, 0)))
+        both = ["0003", *s.still("0003").to_view(x, y), "0001", u, v]
+        self.assertEqual(cmd("point", self.zip, "--each", *both, "--model", self.glb, "--place", self.walk), one)      # both in one start
+        folder = self.at / "layers"                                        # a layer that was not given is named, once for the call
+        folder.mkdir()
+        shutil.copy(self.glb, folder / "house.glb")
+        scene = trimesh.Scene()
+        scene.add_geometry(trimesh.creation.box(), node_name="chair", geom_name="chair")
+        (folder / "furnishings.glb").write_bytes(scene.export(file_type="glb"))
+        said = cmd("point", self.zip, "--each", *both, "--model", folder / "house.glb", "--place", self.walk)
+        self.assertEqual((said.count("ONLY house.glb GIVEN"), said.count("pixel ")), (1, 2), said)
+        said = cmd("point", self.zip, "--each", *both, "--model", folder / "house.glb", "--model", folder / "furnishings.glb", "--place", self.walk)
+        self.assertNotIn("GIVEN", said)
         said = cmd("over", self.zip, self.at / "over.jpg", self.glb, "0001", "0003", "--place", self.walk)
         self.assertRegex(said, r"(floor|wall)[^\n]*NEARER")
         self.assertTrue((self.at / "over.jpg").exists())

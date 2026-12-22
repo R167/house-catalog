@@ -155,18 +155,20 @@ With a place, the commands answer in feet of the house, z up:
 
 ```bash
 R=$SKILL/scripts/capture/roomcapture.py; M=$SKILL/scripts/missed.py
+$PY -I $R point CAPTURE.zip --each 0012 300 400 0012 500 400 0014 250 350 --place walk.npz     # where many points are, of several photos: a line each
+$PY -I $R point CAPTURE.zip --each points.txt --model house.glb --model furniture.glb --place walk.npz     # what of the model is behind each, and whether the depth agrees
 $PY -I $R point CAPTURE.zip 0012 400 900 420 860 --on y=20 --place walk.npz       # pixels on a known wall, and how far apart
 $PY -I $R point CAPTURE.zip 0012 400 900 420 860 --on 12.5,3,20.1,6.4 --place walk.npz     # the same on a wall askew, through two points of the plan
 $PY -I $R quad CAPTURE.zip 0012 500 400 900 420 890 1200 510 1220 --place walk.npz         # a panel or door by its corners, clockwise from top left
 $PY -I $R point CAPTURE.zip --join 0012 300 400 0014 250 350 --place walk.npz     # one point that several photos show
-$PY -I $R point CAPTURE.zip --each 0012 300 400 0012 500 400 0014 250 350 --place walk.npz     # many points, one line each: opens the walk once
 $PY -I $R box CAPTURE.zip 0012 300 400 700 900 --place walk.npz
 $PY -I $R sees CAPTURE.zip OUT 12 18.5 4 --place walk.npz                         # who shows this point, best first
 $PY -I $R over CAPTURE.zip over.jpg house.glb 0012 0014 --place walk.npz          # the model's edges over the photos
-$PY -I $R point CAPTURE.zip 0012 400 900 --model house.glb --place walk.npz       # what of the model is behind this pixel
 $PY -I $R crop CAPTURE.zip crop.jpg 0012 500 700 800 1100 --grid                  # lines with the pixels to give to the others
 ```
 
+- **Collect the points first, then ask for all in one call.** Each call opens the walk and the model anew, and that is nearly all of its time.
+  `points.txt` has `ID X Y` on each line; `--each -` takes them from a pipe. Give all layers of the model in the same call: each answer names the part, and the level or group it is in.
 - `path S --place walk.npz` lists, for each second, where the camera was, its heading and tilt, and the photo
   taken then. It answers "what was in view when this was said" and "who looked at that wall" without opening
   pictures. The parts of the model by name, with how far each reaches: `model/look.py house.glb --list`.

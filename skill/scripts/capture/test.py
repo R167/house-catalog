@@ -876,6 +876,19 @@ def surface_of(zip_, truth):
         q = [mid + u * .3 * along + v * .4 * up for u, v in ((-1, 1), (1, 1), (1, -1), (-1, -1))]
         d = st.measure_quad(list(zip(*st.to_view(*st.cam.project(np.array(q))[:2]))))
         yes(f"a surface turned by {turn} and leaning by {lean} degrees: {d.get('width', 0):.3f} x {d.get('height', 0):.3f}", abs(d.get("width", 0) - .6) < .02 and abs(d.get("height", 0) - .8) < .02 and "doubt" not in d)
+    yes("two equal corners are an answer, not a stop", "same pixel" in st.measure_quad([corners[0], corners[0], *corners[2:]])["error"])
+    v, f, _ = s.mesh()[st.world]
+    p, rng, off = v[f], np.random.default_rng(2), []
+    for d in [st.cam.ray(*q) for q in rng.uniform(0, [st.cam.w, st.cam.h], (60, 2))] + [rc.unit(q) for q in rng.normal(size=(60, 3))]:
+        k = np.linalg.solve(np.stack([p[:, 0] - p[:, 1], p[:, 0] - p[:, 2], np.broadcast_to(d, (len(p), 3))], -1) + 1e-15 * np.eye(3), (p[:, 0] - o)[..., None])[..., 0]
+        k = k[(k[:, 0] >= 0) & (k[:, 1] >= 0) & (k[:, 0] + k[:, 1] <= 1) & (k[:, 2] > .05), 2]
+        got = s.mesh_hit(st.world, o, d)
+        off.append(0 if got is None and not len(k) else 9 if got is None or not len(k) else abs(got["distance"] - k.min()))
+    rays = [st.cam.ray(*q) for q in rng.uniform([0, 0], [st.cam.w / 2, st.cam.h / 2], (60, 2))]
+    some = s.mesh_near(st.world, o, rays)
+    all_, few = ([(s.mesh_hit(st.world, o, d, k) or dict(distance=0))["distance"] for d in rays] for k in (None, some))
+    yes(f"and the same among the {len(some)} of {len(f)} triangles around them", all_ == few and len(some) < len(f))
+    yes(f"the mesh is hit where all of its triangles say, to {max(off):.6f} m", max(off) < 1e-4)
     st._grid, s.mesh_hit = tuple(np.full((2, 2, 3), np.nan) for _ in range(2)), lambda *_: None
     yes("without depth it gives no size", "error" in st.measure_quad(corners))
 
@@ -1011,6 +1024,8 @@ def in_feet(zip_, tmp, truth):
     said = said_by("point", zip_, "--each", *at(beds[0]), window, *corners[:2], *at(beds[1]), *by)
     rows = [[float(v) for v in l.split()[3:6]] for l in said.splitlines()[2:]]
     yes("point --each: points of several photos in one start", len(rows) == 3 and np.abs(np.array(rows[1]) - true((a0, y1, 0))).max() < .1 and [l.split()[0] for l in said.splitlines()[2:]] == [beds[0], window, beds[1]])
+    (tmp / "pts.txt").write_text(f"{' '.join(map(str, at(beds[0])))}\n{window} {corners[0]} {corners[1]}\n{' '.join(map(str, at(beds[1])))}\n")
+    yes("and the same out of a file", said_by("point", zip_, "--each", tmp / "pts.txt", *by) == said)
     yes("an edge is said to be one, a flat place not", "SPREADS" in said and "SPREADS" not in said_by("point", zip_, frame, *top, *top, *by))
     third = at(beds[1])
     third[2] += 60
@@ -1021,7 +1036,7 @@ def in_feet(zip_, tmp, truth):
     walk2 = tmp / "own.npz"
     places.save(walk2, places.Place(0, np.zeros(3), "z", "w-a"), s, np.zeros((1, 3)), np.array([[0, 1., 0]]), np.zeros((1, 3), "u1"))
     yes("a walk that nothing holds in the house says so", "NOT those of the house" in said_by("point", zip_, frame, *top, "--place", walk2) and not places.record(places.load(walk2), ""))
-    for what, a, names in (("half a pixel", ("point", zip_, frame, 3, 4, 5), "without its Y"), ("no plane", ("point", zip_, frame, 3, 4, "--on", "w=3"), "z=4"), ("a wall through one point", ("point", zip_, frame, 3, 4, "--on", "1,2,1,2"), "two points of the plan"), ("one photo to join", ("point", zip_, "--join", frame, 3, 4), "two photos"), ("half a point of several", ("point", zip_, "--each", frame, 3, 4, frame, 5), "ID X Y"),
+    for what, a, names in (("half a pixel", ("point", zip_, frame, 3, 4, 5), "without its Y"), ("no plane", ("point", zip_, frame, 3, 4, "--on", "w=3"), "z=4"), ("a wall through one point", ("point", zip_, frame, 3, 4, "--on", "1,2,1,2"), "two points of the plan"), ("one photo to join", ("point", zip_, "--join", frame, 3, 4), "two photos"), ("no file of points", ("point", zip_, "--each", tmp / "none.txt"), "none.txt"), ("a photo without a pixel", ("point", zip_, frame), "ID X Y"), ("half a point of several", ("point", zip_, "--each", frame, 3, 4, frame, 5), "ID X Y"),
                            ("a record without a place", ("point", zip_, frame, 3, 4, "--place", pathlib.Path(__file__).with_name("none.json")), "none.json"), ("a file that is no place", ("point", zip_, frame, 3, 4, "--place", __file__), "is no place of a walk"),
                            ("a crop outside the photo", ("crop", zip_, tmp / "c.jpg", frame, 5000, 0, 6000, 9), "is no box"), ("half a crop", ("crop", zip_, tmp / "c.jpg", frame, 5), "ID X0 Y0 X1 Y1"), ("a picture that frames did not write", ("crop", zip_, tmp / "c.jpg", tmp / "t0001.000.jpg", 1, 2, 3, 4), "frames.json")):
         try:
