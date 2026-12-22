@@ -5,7 +5,7 @@ How a cloud is made:
   2. Points are averaged in small cells, a near and square view counting for more than a far and slanted one.
   3. What later or earlier maps look straight through was not really there, or moved: it goes. So does what stands alone.
 """
-import contextlib, fcntl, hashlib, multiprocessing, os, pathlib, re, subprocess, sys, tempfile, zipfile, zlib
+import concurrent.futures, contextlib, fcntl, hashlib, multiprocessing, os, pathlib, re, subprocess, sys, tempfile, zipfile, zlib
 import numpy as np
 from PIL import Image
 
@@ -638,12 +638,16 @@ JOB = None                                                                      
 
 
 def each(work, items, n):
-    """work(item) for each, in n processes that see all that this one has, or here; in the order of the items"""
+    """work(item) for each, in n processes that see all that this one has, or here; in the order of the items.
+    What one of them refuses is refused here. A multiprocessing.Pool would wait for ever, for that as for a process that is killed."""
     if n < 2 or len(items) < 2:
         yield from map(work, items)
         return
-    with multiprocessing.get_context("fork").Pool(n) as pool:
-        yield from pool.imap(work, items)
+    with concurrent.futures.ProcessPoolExecutor(n, multiprocessing.get_context("fork")) as pool:
+        try:
+            yield from pool.map(work, items)
+        except concurrent.futures.process.BrokenProcessPool:
+            raise SystemExit("one of the processes was killed, maybe as the memory ran out: HOUSE_CAPTURE_PROCESSES=1 needs the least")
 
 
 def stretch(part):

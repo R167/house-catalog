@@ -668,6 +668,7 @@ def hostile(folder, tmp):
         refuses(f"a cloud {what}, kept from before", lambda: fusion.kept(s, "w-a", say=len))
         fusion.fuse = was
         refuses(f"a cloud {what}, fresh", lambda: checked.place(bad["p"]))
+        refuses(f"a cloud {what}, looked at by a process beside this one", lambda: list(fusion.each(checked.place, [bad["p"]] * 3, fusion.processes(2))))
         shutil.rmtree(os.path.splitext(s.path)[0] + ".cache")
     walls.picture([], [], [], np.array([[0, 0, 1.5], [190, 190, 1.5]]), cloud / "large.png", scale=1000)
     yes("a picture of a large place stays small", np.prod(Image.open(cloud / "large.png").size) < 45e6)
