@@ -10,6 +10,7 @@ mod depth;
 mod fusion;
 mod grid;
 mod picture;
+pub mod threads;
 mod tools;
 
 pub use camera::{Camera, Lens, Pose};
@@ -27,6 +28,8 @@ pub enum Error {
     TooMuch,
     /// Points farther apart than any house is long.
     TooFar,
+    /// A fault in this library, with what it said.
+    Panic(String),
 }
 
 impl std::fmt::Display for Error {
@@ -35,6 +38,7 @@ impl std::fmt::Display for Error {
             Error::Invalid(why) => f.write_str(why),
             Error::TooMuch => f.write_str("the capture has more surface than a house"),
             Error::TooFar => f.write_str("the capture reaches farther than a house"),
+            Error::Panic(what) => write!(f, "a fault in house-capture: {what}"),
         }
     }
 }
