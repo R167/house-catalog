@@ -1209,7 +1209,7 @@ def words_of(c):
             lo, hi = (g.low + [a.min() * PLAN, b.min() * PLAN]) * FT, (g.low + [(a.max() + 1) * PLAN, (b.max() + 1) * PLAN]) * FT
             say += ["", f"part {p.number}{' (stairs)' if g.stairs else ''}: x {lo[0]:.1f} to {hi[0]:.1f}, y {lo[1]:.1f} to {hi[1]:.1f}, {p.square * FT ** 2:.0f} sq ft of free ground, " + (f"floor from z {c.floor[g.at].min() * FT:.2f} to {c.floor[g.at].max() * FT:.2f}, " if g.stairs else f"floor at z {p.level * FT + 0.:.2f}, ")
                     + (f"ceiling mostly {p.height * FT:.2f} ({feet(p.height)}) over it" if p.height and not g.stairs else "ceiling see pictures" if p.height else "hardly any ceiling seen")
-                    + f"; walked at {', '.join(f'{clock(u)}-{clock(v)}' for u, v in p.when[:6])}{' ...' if len(p.when) > 6 else ''}; sections {', '.join(p.letters)}"]
+                    + (f"; walked at {', '.join(f'{clock(u)}-{clock(v)}' for u, v in p.when[:6])}{' ...' if len(p.when) > 6 else ''}" if p.when else "; nobody stood in it") + f"; sections {', '.join(p.letters)}"]
             for what in ("floor", "walls", "ceiling"):
                 k = p.cover[what]
                 say.append(f"  {what:8}sure {100 * k['sure']:3.0f}%  only unsure {100 * k['unsure']:3.0f}%" + (f"  only mesh {100 * k['mesh']:3.0f}%" if (c.kind == MESH).any() else "")

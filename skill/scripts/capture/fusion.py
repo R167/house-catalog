@@ -882,12 +882,24 @@ def turn(say):
 
 
 def private(folder):
-    """Makes the folder, for its user alone. One that somebody else can write to is refused: the names in it are known, so they could put a file or a link there first."""
+    """Makes the folder, for its user alone. A link is refused, and a folder of somebody else: the names in it are known, so they could put a file or a link there first.
+    One of its user's own that others may write to, as earlier versions left it, is closed to them, and the clouds in it go, as anybody may have put them there."""
     os.makedirs(folder, 0o700, exist_ok=True)
-    at = os.lstat(folder)
-    why = "it is a link to somewhere else" if stat.S_ISLNK(at.st_mode) else "it belongs to somebody else" if at.st_uid != os.geteuid() else "others may write to it" if at.st_mode & 0o022 else None
-    if why:
-        raise OSError(0, f"{why}. Delete it, or move the capture to a folder that only you can write to")
+    why = "it is a link to somewhere else" if os.path.islink(folder) else None
+    at = None if why else os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        if not why and os.fstat(at).st_uid != os.geteuid():
+            why = "it belongs to somebody else"
+        if why:
+            raise OSError(0, f"{why}. Delete it, or move the capture to a folder that only you can write to")
+        if os.fstat(at).st_mode & 0o022:
+            os.fchmod(at, 0o700)
+            for name in os.listdir(at):
+                if name.startswith("cloud-") and not stat.S_ISDIR(os.lstat(name, dir_fd=at).st_mode):
+                    os.unlink(name, dir_fd=at)
+    finally:
+        if at is not None:
+            os.close(at)
 
 
 def kept(s, world=None, stills=False, rate=None, say=print, colours=False):

@@ -322,16 +322,33 @@ class Kept(Case):
         link.symlink_to(mine)
         with self.assertRaisesRegex(OSError, "a link .* Delete it, or move"):
             fusion.private(link)
-        for mode in (0o720, 0o702):
-            mine.chmod(mode)
-            with self.assertRaisesRegex(OSError, "others may write to it. Delete it, or move"):
-                fusion.private(mine)
+        cloud = mine / "cloud-1.npz"
+        cloud.write_text("mine")
         mine.chmod(0o755)
         fusion.private(mine)
+        self.assertTrue(cloud.exists())                                         # others could only read
         self.addCleanup(setattr, os, "geteuid", os.geteuid)
         os.geteuid = lambda: mine.stat().st_uid + 1
+        mine.chmod(0o777)
         with self.assertRaisesRegex(OSError, "somebody else. Delete it, or move"):
             fusion.private(mine)
+        self.assertEqual((cloud.exists(), mine.stat().st_mode & 0o777), (True, 0o777))
+
+    def test_a_folder_that_others_could_write_to(self):
+        """as earlier versions made it: it is closed to them, and the clouds in it go, with what a link there stands for left alone"""
+        mine, other = self.folder / "walk.cache", self.folder / "other"
+        other.write_text("other")
+        for mode in (0o775, 0o702):
+            mine.mkdir(exist_ok=True)
+            (mine / "cloud-1.npz").write_text("whose?")
+            (mine / "cloud-2.npz").symlink_to(other)
+            (mine / "cloud-3.npz").mkdir(exist_ok=True)
+            (mine / "notes").write_text("not ours")
+            mine.chmod(mode)
+            fusion.private(mine)
+            self.assertEqual(mine.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(sorted(f.name for f in mine.iterdir()), ["cloud-3.npz", "notes"])
+            self.assertEqual(other.read_text(), "other")
 
     def test_a_file_that_was_there_first_is_not_written_to(self):
         """under the name that a cloud has while it is written; the cloud is kept all the same"""
