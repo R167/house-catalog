@@ -601,6 +601,10 @@ class Session:
                     self._start[n] = i
             self._size = {n: i.file_size for n, i in self._start.items()}
             self._read = lambda n: unpack(z, self._start[n])
+        self._take()
+
+    def _take(self):
+        """What is in the files, once it is known which there are and how each is read"""
         self.names = set(self._size)
         self.info = self.json("session.json", checked.SESSION)
         for f in self.info.get("files") or []:
