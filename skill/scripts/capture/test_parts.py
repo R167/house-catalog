@@ -89,30 +89,20 @@ class Order(Case):
             self.assertEqual(sum(stages, []), ["views", "walls", "depth"])
 
 
-class Pieces(Case):
-    """What ffmpeg writes. The program in its place is a real process here, as its code and its silence are what it is about."""
-
-    def of(self, code, n):
-        return [bytes(p) for p in fusion.pieces([sys.executable, "-I", "-S", "-c", "import sys, time; " + code], 3, n)]
-
-    def test_as_many_as_were_asked_for(self):
-        self.assertEqual(self.of("print(end='abcdefghi')", 2), [b"abc", b"def"])
-
-    def test_a_program_that_fails(self):
-        with self.assertRaisesRegex(ValueError, "gave 1 of 3 and ended with 7. no such stream"):
-            self.of("print(end='abcd'); print('one\\nno such stream', file=sys.stderr); sys.exit(7)", 3)
-
-    def test_a_program_that_says_nothing(self):
-        asked, was = [], fusion.select
-        fusion.select = types.SimpleNamespace(select=lambda *a: asked.append(a[3]) or ([], [], []))         # what the system says after so many seconds
-        self.addCleanup(setattr, fusion, "select", was)
-        with self.assertRaisesRegex(ValueError, "gave nothing for 60 s"):
-            self.of("time.sleep(60)", 1)
-        self.assertEqual(asked, [60])
-
-    def test_a_program_that_is_not_there(self):
-        with self.assertRaisesRegex(ValueError, "no-such-program: No such file"):
-            list(fusion.pieces(["no-such-program"], 3, 1))
+class Film(Case):
+    def test_a_video_that_cannot_be_read(self):
+        """is told, and those after it are read"""
+        def times(path):
+            if path == "video/000.mov":
+                raise fusion.Broken("ffprobe found none")
+            return np.array([5, 100, 200])
+        was, fusion.video = fusion.video, types.SimpleNamespace(times=times, pictures=lambda path, at, wanted, w, h, problems, rated: [(i, (path, w, h)) for i in wanted])
+        self.addCleanup(setattr, fusion, "video", was)
+        stream = object.__new__(fusion.Stream)
+        stream.s, stream._times = types.SimpleNamespace(names=["video/000.mov", "video/001.mov"], problems=[], url=str), {}
+        rows = [dict(video=n, size=[640, 480], pts=pts) for n, pts in ((0, 5), (1, 101), (1, 150), (1, 200), (2, 5))]
+        self.assertEqual(list(stream.pictures(rows, 320)), [(rows[1], ("video/001.mov", 320, 240)), (rows[3], ("video/001.mov", 320, 240))])
+        self.assertEqual(stream.s.problems, ["no more pictures from video/000.mov: ffprobe found none", "missing video/002.mov"])
 
 
 class Locks(Case):
