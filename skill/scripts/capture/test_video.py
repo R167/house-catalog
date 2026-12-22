@@ -214,6 +214,13 @@ def test_a_video_from_a_stranger_opens_nothing_else_and_has_a_largest_picture(as
         assert before[before.index(name) + 1] == value
 
 
+def test_the_small_picture_for_the_rating_is_wide_and_not_high(asked):
+    """640 wide and 480 high, as it is read again; without colours. The large one as asked for"""
+    list(video.pictures("x", FILM, [0], 64, 48, [], rated=True))
+    ways = asked["calls"][0][asked["calls"][0].index("-filter_complex") + 1]
+    assert "[small0]extractplanes=y,scale=640:480[small]" in ways and "[large0]scale=64:48[large]" in ways
+
+
 def test_detail_by_hand():
     """one pixel of 1: in the 3 x 3 inside the edge that gives 4 and four times -1, whose squares are 20 of 9. A slope has none"""
     one = np.zeros((5, 5))
