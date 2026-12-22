@@ -120,6 +120,12 @@ def test_a_file_that_is_no_walk(tmp_path, name, data, why):
 
 # ---- face
 
+def test_one_rough_surface_is_one_and_a_few_points_are_none():
+    (one,), left = missed.peaks(np.linspace(4.8, 5.2, 900) + .01 * np.sin(np.arange(900) / 20), 4, 6)
+    assert one[0] == pytest.approx(5, abs=.1) and one[1] > 400 and left == 0
+    assert missed.peaks(np.full(missed.FEW - 1, 5.), 4, 6) == ([], 0) and len(missed.peaks(np.full(missed.FEW, 5.), 4, 6)[0]) == 1
+
+
 @pytest.fixture
 def face(files, capsys):
     def said(walk, box, **more):
@@ -157,7 +163,8 @@ def slope():
 
 
 def test_a_slope_is_fitted(face):
-    said = face(slope(), "z-;0,4;0,8;4,10", fit=True)
+    w, beam = slope(), surface(2, -1, 4.6, [0, 0, 0], [4, 2, 0], 200)        # and a beam under its low end, which is no part of it
+    said = face(cloud((w.P, w.N), beam), "z-;0,4;0,8;4,10", fit=True)
     assert re.search(r"\+6\.0\d in per ft of y", said) and re.search(r"tilt 26\.[56] degrees from z-", said) and float(re.search(r"residual (\S+) in", said)[1]) == pytest.approx(.107, abs=.01)
 
 
@@ -244,6 +251,8 @@ def test_the_turn_of_the_walls():
     w = cloud(*room())
     P, N = begun(w.P, w.N)
     assert missed.heading(N) == pytest.approx(65, abs=.6) and missed.square(P, N) == pytest.approx(65, abs=.06)
+    askew = missed.rot(N, np.radians(1.5))                                 # where points lie is surer than which way they look
+    assert missed.heading(askew) == pytest.approx(66.5, abs=.6) and missed.square(P, askew) == pytest.approx(65, abs=.06)
 
 
 def test_a_walk_is_placed_by_the_model(files):
@@ -257,7 +266,7 @@ def test_a_walk_is_placed_by_the_model(files):
 
 def test_a_place_to_begin_with_is_taken(files):
     files["house.glb"], w = model(), cloud(*room())
-    got, = missed.by_model(told(init=[26, 12.3, 10.8]), "house.glb", *begun(w.P, w.N), -5.)
+    got, = missed.by_model(told(init=[26, 12.3, 10.8]), "house.glb", *begun(w.P, w.N), -4.8)      # its floor a little wrong too
     assert np.degrees(got[1]) == pytest.approx(25, abs=.05) and np.allclose(got[2:5], MOVE, atol=.03)
 
 
@@ -316,7 +325,7 @@ def test_what_align_writes_and_says(files, align, tmp_path):
     files["house.glb"], w = model(), cloud(*room())
     said, z = align(w, "house.glb", init=[25, 12, 11])
     assert (str(z["capture"]), str(z["world"]), str(z["held"])) == ("made-up", "w-a", "xyz") and abs(z["P"] - w.P).max() < .05
-    assert "held by surfaces across" in said and "nothing held" not in said and "how well it fits:" in said and "not true of the photos 0007" in said
+    assert "NOT CERTAIN" not in said and "held by surfaces across" in said and "nothing held" not in said and "how well it fits:" in said and "not true of the photos 0007" in said
     record = re.search(r'^  (\{"attrs".*)$', said, re.M)[1]                 # for the catalog: it puts the walk there again
     (tmp_path / "record.json").write_text(json.dumps({"entities": [json.loads(record)]}))
     assert np.allclose(places.load(str(tmp_path / "record.json")).points([1, 2, 3]), places.Place(float(z["th"]), z["t"]).points([1, 2, 3]), atol=.003)
@@ -392,13 +401,13 @@ def test_the_phones_mesh_is_turned_to_look_as_the_cloud_does(monkeypatch, tmp_pa
     P, N = surface(2, 1, -1.5 * missed.F, [0, -9, 0], [9, 0, 0])
     monkeypatch.setattr(missed, "ply", lambda f: (P, N, None))
     for f in ([[0, 1, 2]], [[0, 2, 1]]):
-        s.mesh = lambda: {"w-a": (np.array([[0, -1.5, 0], [2, -1.5, 0], [0, -1.5, 2]]), np.array(f), None)}
+        s.mesh = lambda: {"w-a": (np.array([[0, -1.5, 0], [1.2, -1.5, 0], [0, -1.5, 1.2]]), np.array(f), None)}
         p, n, c, src, floor, of = missed.walk_of(str(tmp_path), "cloud.ply")
-        assert np.allclose(p[src == 1][:, 2], -1.5 * missed.F) and np.allclose(n[src == 1], [0, 0, 1]) and floor == pytest.approx(-1.5 * missed.F) and of["world"] == "w-a"
+        assert (src == 1).sum() > 100 and np.allclose(p[src == 1][:, 2], -1.5 * missed.F) and np.allclose(n[src == 1], [0, 0, 1]) and floor == pytest.approx(-1.5 * missed.F) and of["world"] == "w-a"
 
 
 def test_without_the_capture_the_floor_is_the_lowest_large_level(monkeypatch):
-    monkeypatch.setattr(missed, "ply", lambda f: (*(np.concatenate(v) for v in zip(surface(2, 1, -5.), surface(2, 1, -3., [10, 4, 0], [15, 9, 0]), surface(2, 1, -7., [10, 4, 0], [11, 5, 0]))), None))
+    monkeypatch.setattr(missed, "ply", lambda f: (*(np.concatenate(v) for v in zip(surface(2, 1, -5.), surface(2, 1, -3., [10, 4, 0], [15, 9, 0]), surface(2, 1, -7., [10, 4, 0], [15, 8, 0]))), None))
     assert missed.walk_of(None, "cloud.ply")[4] == pytest.approx(-5, abs=.02)
 
 
@@ -428,8 +437,9 @@ def off(said):
 
 
 def test_a_true_model_is_off_by_nothing(faces):
-    got = off(faces(cloud(*room()), model(), "a"))
-    assert set(got) == {"x+", "x-", "y+", "y-", "z+", "z-"} and max(map(abs, got.values())) < .15
+    said = faces(cloud(*room(), surface(0, -1, 10.3)), model(), "a")          # with the back of something before a wall, which is not that wall
+    got = off(said)
+    assert set(got) == {"x+", "x-", "y+", "y-", "z+", "z-"} and max(map(abs, got.values())) < .15 and "also" not in said.split("(main)")[1]
 
 
 def test_a_wall_that_stands_elsewhere(faces):
