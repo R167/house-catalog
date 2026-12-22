@@ -5,6 +5,7 @@ import contextlib
 import hashlib
 import io
 import json
+import re
 import zipfile
 
 import pytest
@@ -60,8 +61,10 @@ def test_there_and_back(house, tmp_path, monkeypatch):
     assert glb == (a / "house.glb").read_bytes() and json.loads((b / "MADE.json").read_text())["glb_sha256"] == hashlib.sha256(glb).hexdigest()
     with pytest.raises(SystemExit, match="'old.py' is not a kind of file"):
         source.pack(a, tmp_path / "b.zip", None, [a / "old.py"])
-    with pytest.raises(SystemExit, match="is no file of"):
-        source.pack(a, tmp_path / "b.zip", None, [tmp_path / "a.zip"])
+    (a / "link.csv").symlink_to(tmp_path / "a.zip")
+    for other in (tmp_path / "a.zip", a / "link.csv", a / "none.csv"):
+        with pytest.raises(SystemExit, match="is no file of"):
+            source.pack(a, tmp_path / "b.zip", None, [other])
     (a / "house.toml").write_text(toml.replace("top = 8", "top = 9"))
     with pytest.raises(SystemExit, match="does not build"):
         source.pack(a, tmp_path / "b.zip", None, [])
@@ -129,7 +132,7 @@ def test_a_plug_in_is_named_and_not_run(house, made, said):
 
 def test_code_is_unpacked_to_read(house, tmp_path, capsys):
     source.unpack(zipped("house.toml", "plugin.py", "solids.py", "run.sh"), tmp_path / "out")
-    assert "plugin.py, solids.py, run.sh" in capsys.readouterr().out
+    assert re.search("There is code in this folder.*: plugin.py, solids.py, run.sh", capsys.readouterr().out)
     folder = house(BARE, solids_py="raise ValueError('it ran')", build_py="raise ValueError('it ran')")
     build.House(folder).build()                                            # the code beside it is not looked at
 

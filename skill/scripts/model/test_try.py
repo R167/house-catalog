@@ -103,6 +103,12 @@ def test_an_edit_is_tried_and_compared(house, tmp_path, capsys):
         build.attempt(house, [MOVED], tmp_path / "moved")
 
 
+def test_an_edit_changes_its_place_and_nothing_else(tmp_path):
+    (tmp_path / "house.toml").write_bytes(b"a = 1\r\nb = 2\n")
+    source.edit(tmp_path, 1, "house.toml", "= 2", "= 3")
+    assert (tmp_path / "house.toml").read_bytes() == b"a = 1\r\nb = 3\n"
+
+
 @pytest.mark.parametrize("edit, why", [(("house.toml", "KN = 99", ""), "edit 2: house.toml does not have this text: 'KN = 99'"), (("house.toml", 'conf = "plan"', ""), "edit 2: house.toml has this text [0-9]+ times"), (("x.toml", "a", ""), "edit 2: there is no file 'x.toml'"),
                                        (("house.toml", "KN  =  12.5", ""), "with other spaces"), (("house.toml", "", "x"), "no text to replace")])
 def test_an_edit_that_does_not_fit(tmp_path, edit, why):
@@ -135,3 +141,4 @@ def test_the_last_fit_has_the_last_word():
             self.doc, self.raw = dict(faces=dict(main=dict(y=dict(KN=kn, S=0.)))), dict(KN=fitted, S=0.)
     assert build.outranked(House(12.5, 12.6), House(13., 12.6)) == ["KN"]
     assert build.outranked(House(12.5, 12.5), House(13., 13.)) == [] == build.outranked(House(12.5, 12.6), House(12.5, 12.6))
+    assert build.outranked(House(12.5, 13.), House(13., 13.)) == []           # the fit had that number already
