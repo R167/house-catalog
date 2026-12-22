@@ -67,17 +67,29 @@ def test_a_model_that_is_not_there(models):
         over.parts(models("none.glb"))
 
 
-def test_the_models_edges_are_where_the_photo_has_them():
+@pytest.mark.parametrize("photo", [dict(), made.LARGE])
+def test_the_models_edges_are_where_the_photo_has_them(photo):
     """with the rasterizer of the 3D pictures, which a compiler makes: a post of 1 ft, 6 ft away, stands before a wall"""
     look = pytest.importorskip("look")
-    model = [dict(part("wall", 10), alpha=1., rgb=(1, 1, 1)), dict(part("post", 6, 0, 1), alpha=1., rgb=(1, 0, 0))]
-    cam = made.capture(made.still()).stills["0001"].cam
+    model = [dict(part("wall", 10, -20, 20), alpha=1., rgb=(1, 1, 1)), dict(part("post", 6, 0, 1), alpha=1., rgb=(1, 0, 0))]
+    cam = made.capture(made.still(**photo)).stills["0001"].cam
     of, away, picture, line = over.view(look.rasterizer(), model, HOME, cam)
-    k, row = of.shape[1] / cam.w, of.shape[0] // 2
-    left, right = ((199.5 + 300 * x / 6 + .5) * k for x in (0, 1))
+    row, slope = of.shape[0] // 2, .5 if photo else .75                     # what the lens is long, in widths of the picture
+    left, right = (of.shape[1] * (.5 + slope * x / 6) for x in (0, 1))
     assert np.allclose(np.flatnonzero(line[row]), [left, right], atol=1.5) and set(of[row]) == {0, 1}
     mid = int((left + right) / 2)
     assert of[row, mid] == 1 and away[row, mid] == pytest.approx(6, abs=.01) and away[row, 5] == pytest.approx(10, abs=.01) and picture.getpixel((mid, row))[1] < 60
+
+
+@pytest.mark.parametrize("photo, long", [(dict(), 1.), (made.LARGE, 2 / 3)])
+def test_the_model_is_as_high_in_the_picture_as_it_stands(photo, long):
+    """A wall 10 ft ahead, from 3 ft under the camera to 2 over it. long: what the lens is, in heights of the picture"""
+    look = pytest.importorskip("look")
+    wall = part("wall", 10, -20, 20)
+    wall["tris"][..., 2] = np.where(wall["tris"][..., 2] > 0, 2, -3)
+    of, *_ = over.view(look.rasterizer(), [dict(wall, alpha=1., rgb=(1, 1, 1))], HOME, made.capture(made.still(**photo)).stills["0001"].cam)
+    rows = np.flatnonzero(of[:, of.shape[1] // 2] == 0)
+    assert [rows[0], rows[-1]] == pytest.approx([of.shape[0] * (.5 - long * .2), of.shape[0] * (.5 + long * .3)], abs=1.5)
 
 
 def test_over_needs_the_walks_place(tmp_path):

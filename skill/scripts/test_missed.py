@@ -144,6 +144,12 @@ def test_a_wall_from_the_side_it_looks_to(face):
     assert "photo  too few points" in face(walk, "x-;9,11;5,18;1,7")
 
 
+def test_how_rough_a_surface_is_in_inches(face):
+    """.05 ft are .6 in"""
+    line, = (l for l in face(cloud(surface(0, 1, 10, noise=.05)), "x+;9,11;5,18;1,7").splitlines() if l.startswith("  walk.npz  photo"))
+    assert float(line.split()[4]) == pytest.approx(.6, abs=.05)
+
+
 def test_floor_bed_and_table_are_three_surfaces(face):
     walk = cloud(*(surface(2, 1, z, [10 + 4 * i, 4, 0], [13 + 4 * i, 9, 0]) for i, z in enumerate((0, 1.8, 2.0))))
     assert [round(z, 1) for z, _ in rows(face(walk, "z+;9,24;3,16;-1,3"))] == [0, 1.8, 2.0]
@@ -172,6 +178,7 @@ def test_a_table_of_heights(face):
     said = face(slope(), "z-;-2,4;0,8;4,10", step=2)
     table = {r[:9].strip(): r[9:] for r in said.splitlines() if re.match(r" +\d+\.\d\d ", r)}
     assert [float(v) for v in table["1.00"].split()] == pytest.approx([5.5, 5.5], abs=.02) and re.match(r"^ {8}(    8\.(4[89]|5[012])){2}$", table["7.00"])      # blank where nothing was seen
+    assert list(table) == ["7.00", "5.00", "3.00", "1.00"]                 # the highest y on top, as on a plan
 
 
 @pytest.mark.parametrize("what, step, why", [(["walk.npz"], None, "name a walk and a box"), (["x+;9,11;5,18;1,7"], None, "name a walk"), (["walk.npz", "x+;9,11;5,18;1,7"], 0, "length in feet"), (["walk.npz", "x+;9,11;5,18;1,7"], .001, "larger --step")])
@@ -325,7 +332,7 @@ def test_what_align_writes_and_says(files, align, tmp_path):
     files["house.glb"], w = model(), cloud(*room())
     said, z = align(w, "house.glb", init=[25, 12, 11])
     assert (str(z["capture"]), str(z["world"]), str(z["held"])) == ("made-up", "w-a", "xyz") and abs(z["P"] - w.P).max() < .05
-    assert "NOT CERTAIN" not in said and "held by surfaces across" in said and "nothing held" not in said and "how well it fits:" in said and "not true of the photos 0007" in said
+    assert "NOT CERTAIN" not in said and "typically 0.1 in off; held by surfaces across" in said and "nothing held" not in said and "how well it fits:" in said and "not true of the photos 0007" in said
     record = re.search(r'^  (\{"attrs".*)$', said, re.M)[1]                 # for the catalog: it puts the walk there again
     (tmp_path / "record.json").write_text(json.dumps({"entities": [json.loads(record)]}))
     assert np.allclose(places.load(str(tmp_path / "record.json")).points([1, 2, 3]), places.Place(float(z["th"]), z["t"]).points([1, 2, 3]), atol=.003)
@@ -434,6 +441,11 @@ def faces(files, tmp_path, capsys):
 
 def off(said):
     return {m[1]: float(m[2]) for m in re.finditer(r"^  ([xyz][+-]) .*  photo +-?\d+\.\d\d +([+-]\d+\.\d) in", said, re.M)}
+
+
+def test_the_roof_is_none_of_what_is_around_a_floor(files):
+    files["house.glb"] = [slab("walls_a", [0, 0, 0], [1, 9, 8]), slab("roof_a", [20, 0, 7], [29, 9, 8])]
+    assert missed.surfaces("house.glb", 0)[0][:, 0].max() < 1.1 and missed.surfaces("house.glb")[0][:, 0].max() > 20
 
 
 def test_a_true_model_is_off_by_nothing(faces):

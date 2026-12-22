@@ -3,6 +3,7 @@ import contextlib
 import fcntl
 import os
 import tempfile
+import types
 import zipfile
 import zlib
 
@@ -103,6 +104,18 @@ def test_what_was_corrected_later_blends_in_between_two_photos():
     assert np.allclose([st.camera(r).origin[0] for r in st.rows], [0, 0, 0, .025, .05, .075, .1, .1])
 
 
+def test_what_was_corrected_at_a_pin_counts_too():
+    pins = [dict(t=1., world="w-a", T=np.eye(4).tolist(), T_refined=np.eye(4).tolist()), dict(t=3., world="w-a", T=np.eye(4).tolist(), T_refined=shifted(.1).tolist()), dict(t=3., world="w-a", T=np.eye(4).tolist(), T_refined=None)]
+    st = fusion.Stream(made.capture(**made.frames(*[(t, np.eye(4), None) for t in (1., 2., 3.)]), pins_json=pins))
+    assert np.allclose([st.camera(r).origin[0] for r in st.rows], [0, .05, .1])
+
+
+def test_a_photo_that_was_taken_while_turning_counts_little():
+    s = made.capture(made.still("0001", boxes=WALL, turn_rps=.1), made.still("0002", boxes=WALL, turn_rps=3.))
+    still, turning = (m.points()[2].sum() for m in fusion.still_maps(s, "w-a"))
+    assert turning / still == pytest.approx(.1)
+
+
 def test_a_jump_belongs_to_one_side_only():
     st = corrected([dict(t=2.4, type="pose_jump", world="w-a")])
     assert np.allclose([st.camera(r).origin[0] for r in st.rows], [0, 0, 0, 0, 0, .1, .1, .1])
@@ -128,6 +141,22 @@ def test_maps_of_the_recording():
     assert [round(3 * m.t) for m in every] == [t for t in range(18) if t not in (4, 9, 10)]
     assert .4 < len(half) / len(every) < .65 and np.nanmedian(every[0].z) == pytest.approx(2, abs=.001)
     assert not list(fusion.stream_maps(s, "w-b"))
+
+
+def test_the_map_of_a_photo_that_was_corrected_later():
+    """by half a metre; and its picture comes with a lens of its own size"""
+    row = made.still(boxes=WALL, picture=np.full((300, 400, 3), 100))
+    row["stills/0001.json"]["photo"]["T_refined"] = shifted(.5).tolist()
+    m, = fusion.still_maps(made.capture(row), "w-a")
+    im, cam = m.picture()
+    assert np.allclose(m.cam.origin, [.5, 0, 0]) and np.allclose(cam.origin, [.5, 0, 0]) and im.shape == (300, 400, 3) and np.allclose(cam.K, made.LENS)
+
+
+def test_the_picture_of_a_large_photo_is_read_smaller(monkeypatch):
+    """a quarter of the size: the lens too, and the middle stays the middle"""
+    m, = fusion.still_maps(made.capture(made.still(boxes=WALL, **{**made.LARGE, "picture": np.zeros((3024, 4032, 3))})), "w-a")
+    im, cam = m.picture()
+    assert im.shape == (1512, 2016, 3) and np.allclose(cam.K, [[1008, 0, 1007.5], [0, 1008, 755.5], [0, 0, 1]])
 
 
 @pytest.mark.parametrize("n", ["../../x", -1, 1000, None])
@@ -156,6 +185,22 @@ def filmed(monkeypatch):
 def test_the_sharpest_picture_near_a_time_is_written_upright(filmed, tmp_path):
     a, b = fusion.save_frames(filmed, str(tmp_path), [1.1, 900.])
     assert (a["t"], a["asked"], a["turned_cw_deg"], b["t"]) == (1.2, 1.1, 90, 3.9) and Image.open(a["file"]).size == (300, 400)
+
+
+@pytest.mark.parametrize("hold", [0, 90, 180, 270])
+def test_how_a_picture_is_turned_to_be_upright(hold):
+    assert fusion.turned(Camera(made.LENS, made.look((0, 0, 0), (3, .5, -1), hold), 400, 300)) == hold
+
+
+def test_frames_have_the_pose_that_was_corrected(monkeypatch, tmp_path):
+    """by the photos of seconds 1 and 3 it was .1 m off at the end, and half of that at second 2"""
+    a, b = made.still("0001", t=1.), made.still("0002", t=3.)
+    for i, (row, x) in enumerate(((a, 0), (b, .1)), 1):
+        row[f"stills/000{i}.json"]["photo"]["T_refined"] = shifted(x).tolist()
+    s = made.capture(a, b, **made.frames(*[(t, np.eye(4), None) for t in np.arange(0, 4, .5)], video=True))
+    monkeypatch.setattr(fusion.Stream, "pictures", lambda self, rows, width=None: ((r, np.zeros((300, 400, 3), "u1")) for r in rows))
+    got = fusion.save_frames(s, str(tmp_path), [1., 2., 3.])
+    assert np.allclose([np.array(m["T"])[:3, 3] for m in got], [[0, 0, 0], [.05, 0, 0], [.1, 0, 0]]) and [m["K"] for m in got] == [made.LENS] * 3
 
 
 def test_a_capture_without_a_video(tmp_path):
@@ -211,6 +256,19 @@ def test_the_mean_of_a_cell():
     assert np.allclose(p[i], [(.01 + .09 + .04) / 8, (.01 + .15 + .04) / 8, .01]) and np.allclose(n[i], up)
 
 
+def test_the_direction_of_a_cell_is_the_weighted_mean():
+    """(0, 1, 0) once and (0, .8, .6) three times: (0, 3.4, 1.8), which is 3.847 long"""
+    c = fusion.Cells(.1)
+    c.add(np.full((2, 3), .05), np.array([[0, 1., 0], [0, .8, .6]]), np.array([1., 3.]))
+    assert np.allclose(c.means()[1], [[0, .8838, .4679]], atol=.0002)
+
+
+def test_the_two_sides_of_a_board_are_two_cells():
+    p, n = np.full((3, 3), .05), np.array([[0, 0, 1.], [0, 0, -1.], [.1, 0, .99]])
+    a, b, c = fusion.keys(p, .1, n)
+    assert a != b and a == c and len(set(fusion.keys(p, .1))) == 1
+
+
 def test_cells_hold_more_than_a_batch(monkeypatch):
     monkeypatch.setattr(fusion.Cells, "BATCH", 100)
     c, p = fusion.Cells(1.), np.c_[np.arange(70) + .5, np.zeros((70, 2))]
@@ -245,6 +303,15 @@ def test_a_point_takes_its_colour_from_the_picture_that_shows_it_best():
     for maps in ((far, near), (near, far)):
         fusion.recolour(P, np.tile([0, 0, 1.], (3, 1)), C, [(1., m, m.picture()) for m in maps])
         assert C.tolist() == [[0, 200, 0], [200, 0, 0], [9, 9, 9]]                # the second is outside of the near picture, the third behind the wall
+
+
+def test_the_picture_goes_with_its_map_when_that_is_moved():
+    """The picture was taken from .5 m to the right of the map's camera, and the map was found to belong .1 m to the right: a point at 1 m to the right, 2 m away, is .4 m from the picture's middle, which is 24 of its pixels"""
+    m = depth_map(np.eye(4), WALL)
+    columns = np.broadcast_to(np.arange(160)[None, :, None], (120, 160, 3)).astype("u1")
+    m.T = np.array(shifted(.1), float)
+    c, w = fusion.paint(m, np.array([[1.004, 0, -2.]]), (columns, Camera(m.cam.K, shifted(.5), 160, 120)))
+    assert c[0].tolist() == [104, 104, 104] and w[0] > 0
 
 
 # ---- put together
@@ -287,6 +354,14 @@ def test_fuse_takes_the_photos_where_there_is_no_recording():
         fusion.fuse(made.capture(made.still()))
 
 
+def test_fuse_takes_as_many_maps_a_second_as_it_is_told():
+    """9 in .8 s; at 2 a second those of 0, .3 and .8"""
+    s, said = made.capture(**made.frames(*[(i / 10, np.eye(4), WALL) for i in range(9)])), []
+    fusion.fuse(s, rate=2, say=said.append)
+    fusion.fuse(s, say=said.append)
+    assert said[0] == "3 depth maps from the recording" and said[3] == "9 depth maps from the recording"
+
+
 def test_the_file_of_a_cloud(tmp_path):
     p = np.array([[1, 2, 3], [4, 5, 6]], "f4")
     fusion.write_cloud(tmp_path / "c.ply", dict(p=p, n=p / 10, c=np.array([[1, 2, 3], [4, 5, 6]], "u1"), maps=np.array([7, 8])))
@@ -317,6 +392,13 @@ def test_each_cloud_is_made_once(walk):
         fusion.kept(walk, say=len, **more)
     assert walk.made == [("w-a", None, False), ("w-a", 5, False), ("w-a", None, True), ("w-b", None, False)]
     assert sorted(p.suffix for p in walk.folder.iterdir()) == [".lock"] * 4 + [".npz"] * 4          # and nothing half is left
+
+
+def test_a_walk_that_was_laid_back_another_way_has_another_cloud(walk):
+    for by in (0., .1, .1):
+        walk.drift = types.SimpleNamespace(turn=0., move=np.array([by, 0, 0]), drift=np.zeros((2, 5)))
+        fusion.kept(walk, say=len)
+    assert len(walk.made) == 2
 
 
 def test_a_capture_that_was_exported_again_has_another_cloud(walk):

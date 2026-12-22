@@ -83,6 +83,12 @@ def test_a_step_is_seen_at_once_and_a_jump_is_not():
     assert drift.both(step, 0, .12) == [0, 1, 2] and drift.both(jump, 0, .12) == []
 
 
+def test_a_few_points_at_the_other_height_are_no_step():
+    p = floor()
+    p[:50, 1] += .12
+    assert drift.both([(0, p)], 0, .12) == []
+
+
 def recorded(*heights):
     """a phone 1.4 m up that looks down at the floor, which it has at one height after the other"""
     T = made.look((0, 0, 0), (0, -1.4, -1))
@@ -98,6 +104,21 @@ def test_the_floor_that_each_map_shows():
     assert drift.level_looks(made.capture(), "w-a") is None
 
 
+def test_a_floor_far_off_is_left_out():
+    """the phone is 1.4 m over it and looks to a place 4.5 m ahead: what is over 4 m away is no measure"""
+    s = made.capture(**made.frames((0, made.look((0, 0, 0), (0, -1.4, -4.5)), [([-9, -9, -9], [9, -1.4, 9])]), grid=(256, 192)))
+    (_, p), = drift.level_looks(s, "w-a")
+    assert 3.7 < np.linalg.norm(p, axis=1).max() < 4
+
+
+def test_a_line_for_each_move(capsys):
+    """in feet and degrees; the second one was held along x and y only"""
+    moves = np.array([[0, .5, -.25, 0, np.radians(2)], [3, 1, 0, .1, 0]])
+    drift.say(moves, np.array([0., 1, 3]), np.array([.2, .4, np.nan]), np.array([.8, 1, np.nan]), np.array([[9, 9, 9, 9], [9, 9, .5, .1]]))
+    _, first, second = capsys.readouterr().out.splitlines()
+    assert first.split() == ["0", "+0.50", "-0.25", "+0.00", "+2.00", "30%", "90%"] and second.split()[:5] == ["3", "+1.00", "+0.00", "+0.10", "+0.00"] and second.endswith("no wall seen   not held: z, turn")
+
+
 def test_maps_in_the_feet_of_the_house():
     (t, eye, p, n), = drift.looks(recorded(-1.4), "w-a", Place(0, [10, 20, 0]))
     assert np.allclose(eye, [10, 20, 0]) and len(p) == drift.POINTS and np.allclose(p[:, 2], -1.4 / .3048, atol=.01) and np.allclose(n[:, 2], 1, atol=.001)
@@ -110,4 +131,5 @@ def test_what_is_said_of_two_floors(monkeypatch, capsys):
         monkeypatch.setattr(drift, "level_looks", lambda *_: looks)
         drift.say_heights(s, "w-a", [0, .12])
         said = capsys.readouterr().out
+        assert ("0.39 ft apart" in said) == ("JUMPED" not in said)            # 12 cm; a jump of as much explains it
         assert says in said and ("The first mark after it: 0002" in said) == ("JUMPED" in says)

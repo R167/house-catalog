@@ -1,4 +1,5 @@
 """depthview.py: which points stay, where the floor, the stairs and the rooms are, and what is said to be covered."""
+import re
 from types import SimpleNamespace as Some
 
 import numpy as np
@@ -146,9 +147,12 @@ def test_maps_are_read_evenly_or_come_from_the_photos(monkeypatch, names, second
     z = np.full((4, 4), 2.), np.full((4, 4), 2)
     rows = [dict(t=i / 10, depth=1, world="w", tracking="normal") for i in range(10)] + [dict(t=.95, depth=1, world="other", tracking="normal"), dict(t=2, depth=1, world="w", tracking="limited")]
     monkeypatch.setattr(fusion, "Stream", lambda s: Some(rows=rows, depth=lambda r: z, camera=lambda r, w, h: None))
-    photo = Some(t=5, fix=np.eye(4), depth=lambda: z, row={"depth": {"K": np.eye(3), "T": np.eye(4)}})
+    fix = np.eye(4)
+    fix[0, 3] = .5                                                          # what the phone corrected later
+    photo = Some(t=5, fix=fix, depth=lambda: z, row={"depth": {"K": np.eye(3), "T": np.eye(4)}})
     read, stream = D.maps_of(Some(names=names, usable=lambda world: [photo, Some(row={})]), "w")
-    assert [t for t, *_ in read] == seconds and bool(stream) == bool(names)
+    read = list(read)
+    assert [t for t, *_ in read] == seconds and bool(stream) == bool(names) and (names or read[0][1].origin.tolist() == [.5, 0, 0])
 
 
 # ---- floors, stairs, rooms
@@ -159,6 +163,21 @@ def test_the_floor_under_the_camera_goes_up_the_steps():
     at = np.array([[i + .5, 0, .2 * i + 1.4 + .1 * (i % 2)] for i in range(4)])
     c = cloud(*steps, (steps[0][0] - [0, 0, .3], UP, D.UNSURE), at=np.repeat(at, 9, 0), t=np.arange(36.))
     assert np.allclose(D.floor_along(c)[4::9], [0, .2, .4, .6])
+
+
+def test_the_lowest_height_that_many_points_share():
+    """30 at 0 and 40 at .5; three strays under them, and 5 points alone are none"""
+    z = np.r_[np.zeros(30), np.full(40, .5), [-1, -.9, -.8]]
+    assert D.near_best(z, .04, 12) == 0 and D.near_best(z[:5], .04, 12) is None
+
+
+def test_a_hole_that_one_map_saw_does_not_move_the_floor():
+    """30 cm deep and 1 m long, under the sixth of eleven maps"""
+    x = np.arange(0, 11, .05)
+    flat = spread(x, np.arange(-.4, .4, .05), [0])
+    flat[abs(flat[:, 0] - 5.5) < .5, 2] = -.3
+    c = cloud((flat, UP, D.SURE), at=np.array([[i + .5, 0, 1.4] for i in range(11)]), t=np.arange(11.))
+    assert np.allclose(D.floor_along(c), 0)
 
 
 def climb(rise, seconds=9, before=20, after=20):
@@ -257,6 +276,15 @@ def test_free_is_what_a_map_looks_through_and_nothing_stands_in(post):
     assert not at(-.6, 2.3)
 
 
+def test_what_belongs_to_the_storey_above_is_not_over_this_floor():
+    """The floor above is at 2.7 m, over all of this one: a lamp at 2.4 m hangs over this floor, and a chair at 3.5 m stands on the other"""
+    g = group([(1, 1, 1.4)], (np.array([[1, 1, 2.4], [1, 1, 3.5], [0, 0, 0], [2, 2, 0]]), UP, 0))
+    assert g.over()[:2].tolist() == [2.4, 3.5]
+    g._over = None
+    g.c.groups = [g, Some(parts=[Some(near=np.ones(g.n, bool))], low=g.low, floor=np.full(g.n, 2.7))]
+    assert g.over()[:2].tolist() == [2.4, np.inf]
+
+
 # ---- what is covered
 
 def room(ceiling=D.UNSURE, window=D.UNSURE):
@@ -325,6 +353,24 @@ def test_the_words_say_how_high_the_ceiling_is_and_what_covers_it():
     assert "Not in here: world w-2" in said
 
 
+# ---- what is told, in feet
+
+def test_what_depth_json_holds_is_in_feet():
+    """10 ft are 3.048 m, and 100 sq ft are 9.290304 m2; what is no length stays"""
+    told = dict(floor=3.048, ceiling_over_floor=2.4384, walked=[3.048], free_ground_square_m=9.290304, cover=dict(floor=dict(square_m=9.290304, sure=.5)), part=2, stairs=False,
+                holes=[dict(square_m=.9290304, x=[.3048, .6096], y=[0, 3.048], middle=[.3048, 1.524], above_floor=[.6096, .9144], side="top")], sections=[dict(letter="A", along="x", y=.3048, **{"from": -.3048, "to": 3.048})])
+    got = D.in_feet(told)
+    assert got["floor"] == pytest.approx(10) and got["ceiling_over_floor"] == pytest.approx(8) and got["free_ground_square_ft"] == pytest.approx(100) and (got["part"], got["stairs"], got["walked"]) == (2, False, [3.048])
+    assert got["cover"] == dict(floor=dict(square_ft=pytest.approx(100), sure=.5))
+    hole, = got["holes"]
+    assert hole == dict(square_ft=pytest.approx(10), x=pytest.approx([1, 2]), y=pytest.approx([0, 10]), middle=pytest.approx([1, 5]), above_floor=pytest.approx([2, 3]), side="top")
+    assert got["sections"] == [dict(letter="A", along="x", y=pytest.approx(1), **{"from": pytest.approx(-1), "to": pytest.approx(10)})]
+
+
+def test_feet_and_inches():
+    assert [D.feet(m) for m in (2.5, .3048, 0, -.0508, .6)] == ["8'2\"", "1'0\"", "0'0\"", "-0'2\"", "2'0\""]
+
+
 # ---- pictures
 
 def test_a_place_said_to_be_huge_is_drawn_no_larger_than_the_page():
@@ -341,3 +387,140 @@ def test_a_place_said_to_be_huge_is_drawn_no_larger_than_the_page():
 def test_a_world_that_is_not_there_is_refused():
     with pytest.raises(SystemExit, match="no world 'w-x'"):
         D.run(Some(info=dict(worlds=[dict(id="w-a")])), "never-made", "w-x")
+
+
+# ---- the drawings: where a thing lies on them, and the feet that are written there
+
+@pytest.fixture
+def written(monkeypatch):
+    """What is written on a picture: (words, x, y)"""
+    said, real = [], D.say_at
+
+    def say_at(d, xy, words, *more, **kw):
+        said.append((words, *xy))
+        real(d, xy, words, *more, **kw)
+    monkeypatch.setattr(D, "say_at", say_at)
+    return said
+
+
+def furnished():
+    """The room of 2 x 2 x 2.5 m with a post at x 1.5, y 1.8, from the floor up to 1.5 m"""
+    g, p = room(ceiling=D.SURE, window=D.SURE)
+    post = spread(np.arange(1.44, 1.56, .02), np.arange(1.74, 1.86, .02), np.arange(.02, 1.5, .02))
+    c = g.c
+    c.q, c.m, c.kind = np.r_[c.q, post], np.r_[c.m, np.tile([1., 0, 0], (len(post), 1))], np.r_[c.kind, np.zeros(len(post), "u1")]
+    g._over = None
+    D.cover(g)
+    p.cuts, p.letters, p.holes = [], [], []
+    return g, p
+
+
+def dark(im, x, y):
+    """Something is drawn at the pixel or beside it"""
+    return np.asarray(im)[y - 2:y + 3, x - 2:x + 3].min() < 160
+
+
+@pytest.mark.parametrize("cut, way, x, name", [((0, 1.8, 0., 2.), 1, 150, "A, to the top"), ((0, 1.8, 0., 2.), -1, 49, "A, to the bottom"), ((1, 1.5, 0., 2.), 1, 19, "A, to the right"), ((1, 1.5, 0., 2.), -1, 180, "A, to the left")])
+def test_a_section_is_seen_from_its_own_side(cut, way, x, name):
+    """100 pixels a metre. Who looks up the plan has x growing to the right, who looks to the right has y growing to the left"""
+    _, p = furnished()
+    v = D.Section(p, cut, way, "A")
+    top, _ = D.margins(15)
+    im, high = v.draw(100), top + 255 - 100                                 # 1 m over the floor, which lies 5 cm over the lower edge
+    assert v.name == name and dark(im, x + 1, high) and not dark(im, 200 - x + 1, high)
+
+
+def test_a_section_says_how_high_the_ceiling_is_in_feet(written):
+    _, p = furnished()
+    D.Section(p, (0, 1., 0., 2.), 1, "A").draw(200)
+    assert {w for w, *_ in written} >= {"A, to the top", "8.2", "5 ft"}
+
+
+def test_the_plan_from_above_has_y_up_the_page():
+    g, _ = furnished()
+    v = D.Plan(g, "above")
+    im, (top, _) = v.draw(100), D.margins(15)
+    h = int(v.size[1] * 100)
+    at = lambda x, y: (1 + round((x - v.lo[0]) * 100), top + h - round((y - v.lo[1]) * 100))
+    assert dark(im, *at(1.5, 1.8)) and not dark(im, *at(1.5, .2)) and not dark(im, *at(.5, 1.8))
+    assert v.name == "floor 1: from above, knee to head height"
+
+
+def test_the_plan_of_the_ceiling_says_its_height_in_feet(written):
+    g, p = furnished()
+    v = D.Plan(g, "ceiling")
+    v.draw(50)
+    assert [w for w, *_ in written].count("8.2") >= 1 and v.scale == pytest.approx((2.5, 2.8)) and "8'2\"" in [w for w, *_ in written]
+
+
+def test_the_rulers_are_in_feet(written):
+    """A picture of 10 x 6 ft at 100 pixels a metre: 5 ft are 152.4 pixels. y grows up the page, which is 182 high under a title of 25"""
+    v = object.__new__(D.Plan)
+    v.lo, v.hi, v.what, v.name = np.zeros(2), np.array([3.05, 1.83]), "above", "made up"
+    im = D.framed(Image.new("RGB", (304, 182), "white"), v, 100, 15)
+    along, up = ([(w, *q) for w, *q in written if w.isdigit() and (q[1] == 26) == flat] for flat in (True, False))
+    assert [(w, round(x)) for w, x, _ in along] == [("0", 3), ("5", 155), ("10", 308)]
+    assert [(w, round(y)) for w, _, y in up] == [("0", 207), ("5", 55)]
+    line = np.flatnonzero((np.asarray(im)[25 + 182 + 9, :157] < 50).all(1))
+    assert line.max() - line.min() == pytest.approx(152, abs=2) and "5 ft" in [w for w, *_ in written]
+
+
+def test_a_cut_is_marked_on_the_plan(written):
+    g, p = furnished()
+    p.cuts, p.letters = [(0, 1., 0., 2.), (1, .5, 0., 2.)], ["A", "B"]
+    v = D.Plan(g, "above")
+    v.draw(100)
+    h = int(v.size[1] * 100)
+    put = {w: (x, y) for w, x, y in written}
+    assert put["A"] == pytest.approx(((0 - v.lo[0]) * 100, h - (1 - v.lo[1]) * 100), abs=8) and put["B"] == pytest.approx(((.5 - v.lo[0]) * 100, h - (0 - v.lo[1]) * 100), abs=10)
+
+
+def test_the_words_have_the_room_and_its_hole_in_feet():
+    """2 x 2 m are 6.6 x 6.6 ft; the window is from .9 to 1.9 m, which is 3.0 to 6.2 ft"""
+    g, p = room(ceiling=D.SURE)
+    D.cover(g)
+    p.letters, g.c.groups = ["A"], [g]
+    g.c.s, g.c.world, g.c.maps, g.c.share, g.c.same = Some(info=dict(id="made-up", worlds=[dict(id="w")])), "w", [0], [.1, .2, .7], True
+    p.holes[0]["number"] = 3
+    said = D.words_of(g.c)
+    number = lambda words: [float(n) for n in re.findall(r"-?\d+\.\d+|-?\d+", words)]
+    part, = (l for l in said.splitlines() if l.startswith("part 1"))
+    _, x0, x1, y0, y1, area, floor, height, *_ = number(part)
+    assert [x0, x1, y0, y1] == pytest.approx([0, 6.6, 0, 6.6], abs=.4) and area == pytest.approx(43, abs=5) and floor == 0 and height == 8.2 and "walked at 0:00-0:01" in part
+    hole, = (l for l in said.splitlines() if "hole 3" in l)
+    assert "(bottom side)" in hole and number(hole)[-2:] == pytest.approx([3., 6.2], abs=.5) and number(hole)[2:4] == pytest.approx([2., 4.6], abs=.6)
+
+
+@pytest.mark.parametrize("gone, side", [((2, 0), "right"), ((0, 0), "left"), ((2, 1), "top"), ((0, 1), "bottom")])
+def test_a_wall_that_is_missing_is_named_by_its_side(gone, side):
+    at, axis = gone
+    g, p = room(ceiling=D.SURE, window=D.SURE)
+    c = g.c
+    stays = ~((abs(c.q[:, axis] - at) < .001) & (abs(c.m[:, axis]) > .5))
+    c.q, c.m, c.kind = c.q[stays], c.m[stays], c.kind[stays]
+    D.cover(g)
+    assert max(p.holes, key=lambda h: h["square_m"])["side"] == side
+
+
+def test_seconds_and_letters():
+    assert [D.clock(t) for t in (0, 65.9, 600)] == ["0:00", "1:05", "10:00"] and [D.letter(i) for i in (0, 25, 26, 53)] == ["A", "Z", "AA", "BB"]
+
+
+@pytest.mark.parametrize("up, corner", [((0, 1), (0, 0)), ((-1, 0), (0, 2)), ((0, -1), (3, 2)), ((1, 0), (3, 0))])
+def test_a_picture_is_turned_upright(up, corner):
+    """`up` is which way of the camera (right, up) is up in the world, `corner` the pixel (x, y) of a picture of 4 x 3 that comes to the upper left"""
+    im = Image.new("L", (4, 3))
+    im.putpixel(corner, 255)
+    T = np.eye(4)
+    T[1, :2] = up
+    assert D.upright(im, T).getpixel((0, 0)) == 255
+
+
+def test_the_raw_maps_say_their_feet_and_their_share():
+    """from 1 to 4 m, a quarter of it unsure"""
+    z, conf = np.repeat(np.linspace(1, 4, 101)[:, None], 100, 1), np.full((101, 100), 2)
+    conf[:, :25] = 1
+    row = Some(depth=lambda: (z, conf), photo=lambda box: None)
+    c = Some(stream=None, maps=[Some(mm=z * 1000, T=np.eye(4))], rows=[row], t=[65.], groups=[Some(parts=[Some(number=2, maps=np.array([0]))])])
+    (photo, deep, words, more), = D.raw_sheet(c, 20)
+    assert photo is None and deep.size == (100, 101) and words == "1:05, part 2" and more == "3 to 13 ft, 25% unsure"
