@@ -78,7 +78,7 @@ def means(stretches):
     """Position and direction of each cell that was written out, square by square"""
     out, cells = [(np.zeros((0, 3)), np.zeros((0, 3)))], 0
     for x, z in sorted(stretches.squares):
-        k, v, _ = stretches.read(x, z)
+        k, v, _ = stretches.read(stretches.whole(x, z))
         if k is None:
             continue
         a, b = stretches.cells(k)

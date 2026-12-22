@@ -141,7 +141,7 @@ class Aside(Case):
 
 class Together(Case):
     def test_by_the_memory_and_the_length(self):
-        for free, minutes, want in ((3e9, 14, True), (2.5e9, 14, False), (2e9, 5, True), (1.5e9, 5, False), (0, 0, False)):
+        for free, minutes, want in ((3.3e9, 14, True), (3e9, 14, False), (2.2e9, 5, True), (2e9, 5, False), (1.6e9, .5, True), (0, 0, False)):
             self.assertEqual(rc.together(free, minutes), want, (free, minutes))
 
 
@@ -247,17 +247,61 @@ class Memory(Case):
         with self.assertRaisesRegex(fusion.Broken, "a pose"):
             fusion.compiled(one, .01, True, 1000)
 
+    def test_a_square_is_halved_until_it_fits(self):
+        """100 rows in each cell of a square of 8 by 8, and a margin that has none"""
+        many = lambda part: 100 * (part[1] - part[0]) * (part[3] - part[2])
+        ways = lambda rows: list(fusion.halved((8, 16, 0, 8), many, lambda: rows * fusion.ROW, 2))
+        self.assertEqual(ways(6400), [(8, 16, 0, 8)])
+        self.assertEqual(ways(6399), [(8, 12, 0, 8), (12, 16, 0, 8)])
+        self.assertEqual(ways(1600), [(8, 12, 0, 4), (8, 12, 4, 8), (12, 16, 0, 4), (12, 16, 4, 8)])
+        self.assertEqual(len(ways(400)), 16)                                # 2 by 2: a smaller one would be more margin than place
+        with self.assertRaisesRegex(fusion.Broken, "GB are free$"):
+            ways(399)
 
-    def test_what_needs_more_than_there_is(self):
-        """is refused in one line: the maps while they are read, and a square of the place before the work on it"""
+    def test_what_is_done_already_takes_memory_too(self):
+        """so that the first half is worked on whole, and the second in halves"""
+        left = [3200, 1600]
+        parts = fusion.halved((0, 8, 0, 8), lambda part: 100 * (part[1] - part[0]) * (part[3] - part[2]), lambda: left[0] * fusion.ROW, 2)
+        self.assertEqual(next(parts), (0, 4, 0, 8))
+        left.pop(0)
+        self.assertEqual(list(parts), [(4, 8, 0, 4), (4, 8, 4, 8)])
+
+    def test_maps_let_go_of_their_depth_where_it_would_take_too_much(self):
+        """a quarter of what is free. They read it again, and then they are the same"""
         self.addCleanup(setattr, needs, "memory", needs.memory)
-        needs.memory = lambda: 100
-        maps = [types.SimpleNamespace(mm=np.zeros((5, 4), "<u2"))] * 3
-        self.assertEqual(len(fusion.all_of(maps[:2])), 2)
-        with self.assertRaisesRegex(fusion.Broken, "GB are free$"):
-            fusion.all_of(maps)
-        with self.assertRaisesRegex(fusion.Broken, "GB are free$"):
-            fusion.put_together([fusion.Map(0., rc.Camera(np.array([[40., 0, 16], [0, 40, 12], [0, 0, 1]]), np.eye(4), 32, 24), np.full((24, 32), 2000, "<u2"), lambda: None)], .01, True)
+        cam, read = rc.Camera(np.eye(3), np.eye(4), 5, 4), []
+        depth = lambda i: read.append(i) or np.full((4, 5), i, "<u2")            # 40 bytes
+        maps = lambda: (fusion.Map(i, cam, np.full((4, 5), i, "<u2"), None, again=lambda i=i: depth(i)) for i in range(3))
+        needs.memory = lambda: 480
+        self.assertEqual([m.held is None for m in fusion.all_of(maps())], [False] * 3)
+        needs.memory = lambda: 400
+        out = fusion.all_of(maps())
+        self.assertEqual(([m.held is None for m in out], read), ([True] * 3, []))
+        self.assertEqual([m.mm[0, 0] for m in out], [0, 1, 2])
+        out[1].hold()
+        self.assertEqual((out[1].mm[0, 0], read), (1, [0, 1, 2, 1]))
+
+    def test_little_memory_gives_the_same_cloud_in_more_parts(self):
+        """an uneven floor of 3 by 2 m from 2 m above, whose depth is read again each time. Each point is drawn to those around it, also over the side of a part"""
+        for module, name in ((needs, "memory"), (fusion, "square")):
+            self.addCleanup(setattr, module, name, getattr(module, name))
+        parts, square = [], fusion.square
+        fusion.square = lambda written, part, *a: parts.append(part) or square(written, part, *a)
+        cam = lambda i: rc.Camera(np.array([[100., 0, 79.5], [0, 100, 59.5], [0, 0, 1]]), np.array([[1., 0, 0, .1 * i], [0, 0, 1, 2], [0, -1, 0, 0], [0, 0, 0, 1]]), 160, 120)
+        depth = lambda i: np.random.default_rng(i).integers(1990, 2010, (120, 160), "<u2")
+
+        def cloud(free):
+            parts.clear()
+            needs.memory = lambda: free
+            return fusion.put_together(fusion.all_of(fusion.Map(i / 10, cam(i), depth(i), lambda: None, again=lambda i=i: depth(i)) for i in range(5)), .02, True)
+        much, n = cloud(1e12), len(parts)
+        self.assertGreater(len(much["p"]), 5000)
+        little = cloud(8e6)
+        self.assertGreater(len(parts), n)
+        for k in much:
+            np.testing.assert_allclose(little[k], much[k], atol=1e-12)
+        with self.assertRaisesRegex(fusion.Broken, "^this capture needs .* GB of memory, and .* GB are free$"):
+            cloud(4.5e6)                                                     # each part would fit, and not beside the points that are done
 
 
 class Kept(Case):
