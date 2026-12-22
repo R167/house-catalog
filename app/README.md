@@ -6,18 +6,18 @@ It needs an iPhone Pro with LiDAR and iOS 26 or later.
 
 Everything stays on the phone until you share a capture or tap Upload. Upload puts it in a house catalog: a server of your own, behind a login page that speaks the protocol of [R167/iap](https://github.com/R167/iap).
 
-What a capture holds is described in `references/capture-format.md` of the skill `house-capture`, which also has the program that reads it. The field names are in `RoomCapture/Core/Format.swift`.
+What a capture holds is described in [`references/capture-format.md`](../skill/references/capture-format.md) of the skill, which also has the program that reads it. The field names are in `RoomCapture/Core/Format.swift`.
 
 ## Set up
 
-You need a Mac with Xcode 27, Go, and Python 3.15.
+You need a Mac with Xcode 27, Go, and Python 3.15. All commands here run in this folder, `app/`.
 
     cp Config/Local.xcconfig.example Config/Local.xcconfig      # then fill it in; git ignores it
     python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 `Config/Local.xcconfig` has the bundle ID, the team, the addresses of the login page and the catalog, and the phone's identifier. Without it the app builds for the simulator, with invented addresses.
 
-The checks need the skill `house-capture`. They look for it in `../../.claude/skills/house-capture`; `HOUSE_CAPTURE` in the same file names another place.
+The checks read captures with the skill in `../skill`; `HOUSE_CAPTURE` in the same file names another copy.
 
 ## Build and test
 
@@ -54,7 +54,7 @@ This installs **Room Capture Dev**, with a blue icon and the bundle ID `<yours>.
     ./publish.sh --dry-run      # checks, builds and inspects; nothing leaves the Mac
     ./publish.sh                # the same, then uploads and tags the commit
 
-It publishes what git has, so commit first. The upload uses the account that is signed in to Xcode, which cannot be read while the Mac's screen is locked. With `UPLOAD_KEY_PATH`, `UPLOAD_KEY_ID` and `UPLOAD_KEY_ISSUER` it uses an App Store Connect API key instead: see `Config/Local.xcconfig.example`. The app needs a record in App Store Connect before the first one. The app that we publish is `dev.r167.apps.roomcapture`; to publish your own, set another `APP_BUNDLE_ID` in `Config/Local.xcconfig`. The version is `MARKETING_VERSION` in `Config/App.xcconfig`. The build number is the number of commits, because TestFlight takes each number once.
+It publishes what git has, so commit first. The upload uses the account that is signed in to Xcode, which cannot be read while the Mac's screen is locked. With `UPLOAD_KEY_PATH`, `UPLOAD_KEY_ID` and `UPLOAD_KEY_ISSUER` it uses an App Store Connect API key instead: see `Config/Local.xcconfig.example`. The app needs a record in App Store Connect before the first one. The app that we publish is `dev.r167.apps.roomcapture`; to publish your own, set another `APP_BUNDLE_ID` in `Config/Local.xcconfig`. The version is `MARKETING_VERSION` in `Config/App.xcconfig`. The build number is the number of commits in the whole repository, because TestFlight takes each number once; so publish from `main`, with its full history. The tag is `app-`, the version and the build number, such as `app-1.0-33`. There is no GitHub release for the app: Home Assistant would take it for a version of the integration.
 
 With `AFTER_UPLOAD` in `Config/Local.xcconfig`, `publish.sh` runs that command after a successful upload, for example to give the build to the testers.
 

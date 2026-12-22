@@ -1,9 +1,19 @@
-name: Checks
+name: Integration
 
 on:
   push:
     branches: [main]
+    paths: &paths
+      - custom_components/**
+      - tests/**
+      - protocol/**
+      - hacs.json
+      - README.md
+      - pytest.ini
+      - requirements-test.txt
+      - .github/workflows/integration.yml
   pull_request:
+    paths: *paths
   workflow_dispatch:
 
 permissions:

@@ -11,14 +11,14 @@ CATALOG_HOST = catalog.example.com
 // phone.sh and pull.sh: the iPhone's identifier, from `xcrun devicectl list devices`.
 PHONE_ID = 00000000-0000000000000000
 
-// Optional. Paths are absolute, or from the top of the repository.
+// Optional. Paths are absolute, or from the folder app/.
 // Where pull.sh puts what it copies off the phone (default: captures, which git ignores):
 // CAPTURES = /somewhere/private/captures
-// The skill house-capture, which has the reader of the captures (default: ../../.claude/skills/house-capture):
-// HOUSE_CAPTURE = ../../.claude/skills/house-capture
-// The source of the catalog, from which catalog-api.sh copies the description of its API (default: ../../apps/catalog):
+// The skill house-capture, which has the reader of the captures (default: ../skill):
+// HOUSE_CAPTURE = /somewhere/house-capture
+// The source of the catalog, from which catalog-api.sh copies the description of its API (default: ../../apps/catalog from the top of the repository):
 // CATALOG_SOURCE = /somewhere/catalog
-// A command that publish.sh prints and runs after an upload, from the top of the repository. $BUILD and $VERSION become what was uploaded.
+// A command that publish.sh prints and runs after an upload, from the folder app/. $BUILD and $VERSION become what was uploaded.
 // It sees the environment that publish.sh was started with.
 // AFTER_UPLOAD = ./give-to-testers.sh --build $BUILD --notes "$NOTES"
 // An App Store Connect API key for the upload, in place of the account that is signed in to Xcode. Set all three or none.

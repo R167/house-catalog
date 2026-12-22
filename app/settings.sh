@@ -1,4 +1,4 @@
-# Read by the other scripts, from the top of the repository: what Config/ says. An environment variable of the same name wins.
+# Read by the other scripts, from this folder: what Config/ says. An environment variable of the same name wins.
 setting() {     # NAME: the last value that App.xcconfig and then Local.xcconfig give it
   local v="${!1:-}"
   [ -n "$v" ] || v=$(cat Config/App.xcconfig Config/Local.xcconfig 2>/dev/null | sed -nE "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\1/p" | tail -1)
@@ -6,10 +6,10 @@ setting() {     # NAME: the last value that App.xcconfig and then Local.xcconfig
 }
 BUNDLE=$(setting APP_BUNDLE_ID)           # the app from TestFlight
 DEV=$BUNDLE.dev                           # the one that phone.sh and fakes.sh build
-SKILL=$(setting HOUSE_CAPTURE); SKILL=${SKILL:-../../.claude/skills/house-capture}
+SKILL=$(setting HOUSE_CAPTURE); SKILL=${SKILL:-../skill}
 [[ $SKILL = /* ]] || SKILL=$PWD/$SKILL
 READER="$SKILL/scripts/capture"
-# Rises with every commit. TestFlight takes each number of a version once.
+# Rises with every commit to the repository, also to other parts of it. TestFlight takes each number of a version once.
 BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 1)
 need() {        # NAME...: stops when one is not set, or still the invented one
   local n v

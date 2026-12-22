@@ -26,7 +26,8 @@ TOOLS=$(tools | shasum | cut -c1-40)
 # One line for each thing that a group depends on: its hash and its name.
 inputs() {
   local list; list=$(files "$1")
-  paste -d ' ' <(git hash-object --no-filters --stdin-paths <<< "$list") <(sed "s#^$READER/#the skill's #" <<< "$list")
+  # Whole paths: git reads names on stdin from the top of the repository, not from here.
+  paste -d ' ' <(sed "s#^[^/]#$PWD/&#" <<< "$list" | git hash-object --no-filters --stdin-paths) <(sed "s#^$READER/#the skill's #" <<< "$list")
   echo "$TOOLS the tools"
   [ "$1" != screens ] || {
     # Of this Mac's settings all but those that only other scripts read.

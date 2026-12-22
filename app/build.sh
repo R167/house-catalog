@@ -25,6 +25,6 @@ standins() {
   . build/fakes/ports
 }
 
-# What a step took. With `total`, how much of the budget is gone: see CLAUDE.md.
+# What a step took. With `total`, how much of the budget is gone: see ../CLAUDE.md.
 SECONDS=0
 total() { printf '== %s: %d s\n' "$1" $SECONDS; }

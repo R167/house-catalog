@@ -1,5 +1,5 @@
 """What a real walk shows: recorded and left out, frame rate, tracking, blur expected against seen, video against photos. usage: HOUSE_CAPTURE=the skill .venv/bin/python -B mactools/walk.py CAPTURE.zip OUTDIR"""
-import io, json, os, sys; sys.path.insert(0, os.path.join(os.environ.get("HOUSE_CAPTURE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../.claude/skills/house-capture"), "scripts/capture"))
+import io, json, os, sys; sys.path.insert(0, os.path.join(os.environ.get("HOUSE_CAPTURE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../skill"), "scripts/capture"))
 import numpy as np, roomcapture as rc, fusion as fu
 from PIL import Image
 s, out = rc.Session(sys.argv[1]), sys.argv[2]; os.makedirs(out, exist_ok=True)

@@ -1,8 +1,35 @@
-# Room Capture
+# House Capture
 
-Read [README.md](README.md) first: what the app is, how to build, test and install it.
+[README.md](README.md) says what is in each folder. Each part has its own documentation: [app](app/README.md), [skill](skill/SKILL.md), [integration](custom_components/house_catalog/README.md).
 
-## Before you commit
+## This repository is public
+
+- Anybody can read every file, picture, commit message, branch and tag that is pushed, and a later commit does not take anything back. Pushing is for the owner to ask for.
+- **Nothing personal goes in git.** No captures or photos, no names, emails or street addresses, no real houses or rooms, no record codes of a real catalog, no coordinates, no private server names or network addresses, no team or phone identifiers, and no links to a session. Invented data uses the year 2030 and `example.com`. Before a commit, read `git diff --cached` for them, pictures too.
+- These may be named: the app's bundle ID `dev.r167.apps.roomcapture`, `house-ingest.ext.r167.dev`, and the catalog's public command key in `const.py`.
+- Commits end with `Co-Authored-By` only, without a link to a session.
+
+## Releases and tags
+
+- **GitHub releases are for the integration only.** Home Assistant takes the newest release of this repository as the integration's version, whatever it is for. A release for anything else would be offered to every house as an update.
+- The integration: tag and release `v0.3.0`, the same as `version` in its `manifest.json`.
+- The app: tag `app-1.0-33`, version and build number. `app/publish.sh` makes it. No release.
+- The library: tag `core-X.Y.Z`. No release.
+- The skill has no version: Claude Code goes by the commit.
+
+## Workflows
+
+Each part has its own workflow in `.github/workflows/`, with `paths` for that part only. Linux runners only. The app has none, because it needs a Mac: run `app/check.sh`.
+
+## The integration
+
+- `custom_components/`, `hacs.json` and `README.md` have to stay at the top: the Marketplace looks for them there, and shows the README to whoever installs it.
+- Tests: `.venv/bin/pytest`, see its README. The files in `protocol/` are copies of the catalog's; never edit them here.
+- The domain `house_catalog` must not change: a house that has it installed would lose its connection and settings.
+
+## The app
+
+Run these in `app/`.
 
 - While you work: `./check.sh quick`, about half a minute. Before a commit `./check.sh` must pass, under a minute.
 - After a change to a screen, to `iPhone.swift` or to what iOS asks: `./check.sh screens`, about two minutes. Before a release: `./check.sh release`. One test: `./fakes.sh test testWalk`.
@@ -12,16 +39,13 @@ Read [README.md](README.md) first: what the app is, how to build, test and insta
 - `xcodebuild`, `swiftc`, `simctl` and `devicectl` do not work in a sandbox.
 - `PHONE="iPhone 17e" ./fakes.sh` uses a simulator of its own. Shut it down when you are done.
 
-## Rules
+Rules:
 
-- **This repository is public** (github.com/R167/room-capture, Apache 2.0). Anybody can read every file, picture, commit message, branch and tag that is pushed, and a later commit does not take anything back. Pushing is for the owner to ask for.
-- **Nothing personal goes in git.** No captures or photos, no names, emails or street addresses, no real houses or rooms of theirs, no real server names, network addresses, team or phone identifiers, and no links to a session. They belong in `Config/Local.xcconfig` or outside the repository. Invented data uses the year 2030 and `example.com`. The bundle ID of the published app, `dev.r167.apps.roomcapture`, may be named. Before a commit, read `git diff --cached` for them, pictures too.
 - **Debug is Room Capture Dev, Release is the app itself.** The bundle ID, name and icon follow from the configuration (`Config/App.xcconfig`). Never put a Debug build on a phone under the bundle ID of the app from TestFlight.
 - **The bundle ID and the login page's address must not change for an installed app.** A new bundle ID is a new app, without the captures. Another login address, or another Keychain name (`KeychainStore.service`), signs the person out.
 - **A capture on the phone may be the only one.** Nothing deletes one without a tap, and `Finalizer` must be able to run again after the app was stopped at any point. The tests that guard this: `sendtest/sender.swift`, where every scenario ends by comparing the captures on the phone file by file, and `coretest` for a recording that is killed. A new way to delete or to stop needs a scenario there.
 - **Who can see a credential:** the rules are at the top of `Core/IAP.swift`. Never print or log one.
-- **A new field in the files** goes in `Core/Format.swift`, in `references/capture-format.md` of the skill `house-capture`, and in that skill's `checked.py`, which gives the reader no field that it does not name. Raise `formatMinor`.
+- **A new field in the files** goes in `Core/Format.swift`, in `skill/references/capture-format.md`, and in `skill/scripts/capture/checked.py`, which gives the reader no field that it does not name. Raise `formatMinor`.
 - **Anything that only serves tests goes inside `#if DEBUG`.** `./publish.sh --dry-run` refuses a Release build that has any of it.
 - **Data that newly leaves the phone, or a system feature that needs a reason,** goes in `PrivacyInfo.xcprivacy`.
 - Installing on the phone, and publishing, are for the owner to ask for.
-- Commits end with `Co-Authored-By` only, without a link to a session.

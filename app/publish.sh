@@ -7,7 +7,7 @@ cd "$(dirname "$0")"; . ./settings.sh
 case "${1:-}" in ''|--dry-run) ;; *) sed -n '2,4s/^# //p' "$0"; exit 2;; esac
 need APP_BUNDLE_ID APP_TEAM_ID LOGIN_HOST CATALOG_HOST
 VERSION=$(setting MARKETING_VERSION) TEAM=$(setting APP_TEAM_ID)
-TAG=v$VERSION-$BUILD OUT=build/publish
+TAG=app-$VERSION-$BUILD OUT=build/publish
 # An API key instead of the account in Xcode, which cannot be read while the screen is locked. All three settings or none.
 KEY=() KEY_PATH=$(setting UPLOAD_KEY_PATH) KEY_ID=$(setting UPLOAD_KEY_ID) KEY_ISSUER=$(setting UPLOAD_KEY_ISSUER)
 if [ -n "$KEY_PATH$KEY_ID$KEY_ISSUER" ]; then
@@ -16,7 +16,7 @@ if [ -n "$KEY_PATH$KEY_ID$KEY_ISSUER" ]; then
   [ -f "$KEY_PATH" ] && [ -r "$KEY_PATH" ] || { echo "cannot read the file that UPLOAD_KEY_PATH names" >&2; exit 1; }
   KEY=(-authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$KEY_ISSUER")
 fi
-[ -z "$(git status --porcelain)" ] || { echo "there are changes that are not committed:"; git status --short; exit 1; }
+[ -z "$(git status --porcelain .)" ] || { echo "there are changes to the app that are not committed:"; git status --short .; exit 1; }
 if git rev-parse -q --verify "refs/tags/$TAG" > /dev/null; then echo "$TAG is published already: the next one needs a new commit"; exit 1; fi
 
 mkdir -p build

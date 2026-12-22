@@ -3,7 +3,7 @@
 #   check.sh           the app's core, signing in, sending and deleting against local stand-ins, the reader of the captures, and whether the catalog's API is as the stand-ins have it
 #   check.sh quick     without the reader: for every change to the app
 #   check.sh screens   the tests in uitest/, in a simulator
-#   check.sh release   everything before a release: all of these and publish.sh --dry-run. It says how long it took: see the budget in CLAUDE.md
+#   check.sh release   everything before a release: all of these and publish.sh --dry-run. It says how long it took: see the budget in ../CLAUDE.md
 #   check.sh ... --all   run them all, whatever passed before
 set -euo pipefail
 cd "$(dirname "$0")"; . ./settings.sh; . ./build.sh
@@ -28,7 +28,7 @@ core() {
   key "$(inputs core)" > $S.by
 }
 send() { ./sendtest.sh; known send < build/core/sendtest.files; }
-# The reader is the one of the skill house-capture. reader/ gives only the generator and the test; they run from a copy, so that no reader beside them is taken instead.
+# The reader is the one of the skill, in ../skill. reader/ gives only the generator and the test; they run from a copy, so that no reader beside them is taken instead.
 reader() {
   local z
   rm -rf $R; mkdir -p $R; cp reader/synth.py reader/test_reader.py $R
@@ -58,6 +58,6 @@ case $MODE in ''|release) ./catalog-api.sh check;; esac         # half a second:
 case $MODE in screens|release) group screens "the screens" with screens;; esac
 if [ "$MODE" = release ]; then
   ./publish.sh --dry-run
-  [ $SECONDS -le 300 ] || echo "OVER THE BUDGET of 300 s: merge or replace a test, see CLAUDE.md"
+  [ $SECONDS -le 300 ] || echo "OVER THE BUDGET of 300 s: merge or replace a test, see ../CLAUDE.md"
 fi
 total "check.sh${MODE:+ $MODE}"
