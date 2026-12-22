@@ -16,6 +16,9 @@ use crate::{Error, V3, dot, narrow, norm, sub, wide};
 
 /// Maps that are worked on at once. The result does not depend on it.
 const BATCH: usize = 32;
+/// Most bytes of pictures and maps that wait to be worked on, and that are kept for the colours.
+const MOST_WAITING: usize = 256 << 20;
+const MOST_KEPT: usize = 2 << 30;
 /// Maps that are asked what they see through.
 const WITNESSES: usize = 500;
 /// Metres from one end of the place to the other.
@@ -53,6 +56,12 @@ pub struct View {
     pub time: f64,
     pub map: DepthMap,
     pub picture: Option<Picture>,
+}
+
+impl View {
+    fn bytes(&self) -> usize {
+        self.map.bytes() + self.picture.as_ref().map_or(0, |p| p.rgb.len())
+    }
 }
 
 /// The cloud, its points in the order of their cells.
@@ -208,6 +217,7 @@ struct Best {
 pub struct Fusion {
     settings: Settings,
     waiting: Vec<View>,
+    waiting_bytes: usize,
     taken: usize,
     grid: Grid<Sums>,
     witnesses: Vec<Arc<DepthMap>>,
@@ -220,10 +230,11 @@ impl Fusion {
         if !(settings.voxel >= FAR_AWAY * 1.01 / f64::from(1 << 18) && settings.voxel <= 1.0) {
             return Err(Error::Invalid("a cell of an impossible size"));
         }
-        if !(settings.span.0.is_finite() && settings.span.1.is_finite()) || settings.maps >= u32::MAX as usize {
+        let ordered = settings.span.0.is_finite() && settings.span.1.is_finite() && settings.span.0 <= settings.span.1;
+        if !ordered || settings.maps >= u32::MAX as usize {
             return Err(Error::Invalid("maps of an impossible time or number"));
         }
-        Ok(Self { settings, waiting: Vec::new(), taken: 0, grid: Grid::new(), witnesses: Vec::new(), best: Vec::new() })
+        Ok(Self { settings, waiting: Vec::new(), waiting_bytes: 0, taken: 0, grid: Grid::new(), witnesses: Vec::new(), best: Vec::new() })
     }
 
     /// Takes one more map. Every so many of them this does the work for all that wait.
@@ -231,15 +242,19 @@ impl Fusion {
         if self.taken + self.waiting.len() >= self.settings.maps {
             return Err(Error::Invalid("more maps than were announced"));
         }
-        if !view.time.is_finite() {
+        // Outside of what was announced there would be no end to the pictures that are kept.
+        let (first, last) = self.settings.span;
+        if !(first - 1.0..=last + 1.0).contains(&view.time) {
             return Err(Error::Invalid("a map of an impossible time"));
         }
+        self.waiting_bytes += view.bytes();
         self.waiting.push(view);
-        if self.waiting.len() >= BATCH { self.work() } else { Ok(()) }
+        if self.waiting.len() >= BATCH || self.waiting_bytes >= MOST_WAITING { self.work() } else { Ok(()) }
     }
 
     fn work(&mut self) -> Result<(), Error> {
         let views = std::mem::take(&mut self.waiting);
+        self.waiting_bytes = 0;
         let voxel = self.settings.voxel;
         let made: Vec<_> = views.par_iter().map(|v| (samples(v, voxel), v.picture.as_ref().map(Picture::sharpness))).collect();
         let first = self.taken as u32;
@@ -277,7 +292,8 @@ impl Fusion {
                 None => self.best.push(Best { when, sharp, map, picture }),
             }
         }
-        Ok(())
+        let kept: usize = self.best.iter().map(|b| b.map.bytes() + b.picture.rgb.len()).sum();
+        if kept > MOST_KEPT { Err(Error::Invalid("more pictures than can be kept")) } else { Ok(()) }
     }
 
     /// Makes the cloud of all maps.

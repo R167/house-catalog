@@ -80,6 +80,10 @@ impl DepthMap {
         Ok(Self { camera: Camera { lens, pose, width, height }, mm, strong })
     }
 
+    pub(crate) fn bytes(&self) -> usize {
+        2 * self.mm.len()
+    }
+
     /// Metres, nan where there is no sure depth.
     pub(crate) fn metres(&self, x: usize, y: usize) -> f64 {
         match self.mm[y * self.camera.width + x] {

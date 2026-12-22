@@ -2,6 +2,13 @@ use crate::{Camera, Error, Lens, Pose};
 
 /// Most pixels of a picture that is used for colours.
 const MAX_PICTURE: usize = 60_000_000;
+/// Longest side of one. What a strip is resized to on the way to its sharpness follows the long side alone.
+const MAX_SIDE: usize = 20_000;
+
+fn possible(width: usize, height: usize, bytes: usize) -> bool {
+    let side = 1..=MAX_SIDE;
+    side.contains(&width) && side.contains(&height) && width * height <= MAX_PICTURE && 3 * width * height == bytes
+}
 
 /// A picture with its camera, red, green and blue by rows.
 #[derive(Debug, Clone)]
@@ -12,7 +19,7 @@ pub struct Picture {
 
 impl Picture {
     pub fn new(width: usize, height: usize, rgb: Vec<u8>, lens: Lens, pose: Pose) -> Result<Self, Error> {
-        let good = width > 0 && height > 0 && width.checked_mul(height).is_some_and(|n| n <= MAX_PICTURE && 3 * n == rgb.len());
+        let good = possible(width, height, rgb.len());
         if good { Ok(Self { camera: Camera { lens, pose, width, height }, rgb }) } else { Err(Error::Invalid("a picture of an impossible size")) }
     }
 
@@ -71,9 +78,9 @@ fn mix(values: impl Iterator<Item = u8>, shares: &[i64]) -> u8 {
 
 /// Share of fine detail in a picture, for choosing between neighbours that show the same.
 ///
-/// `rgb` by rows. 0 for a picture whose size does not fit.
+/// `rgb` by rows. 0 for a picture of an impossible size.
 pub fn sharpness(width: usize, height: usize, rgb: &[u8]) -> f64 {
-    if width == 0 || height == 0 || width.checked_mul(height).and_then(|n| n.checked_mul(3)) != Some(rgb.len()) {
+    if !possible(width, height, rgb.len()) {
         return 0.0;
     }
     let mut g: Vec<u8> =
@@ -114,5 +121,6 @@ mod tests {
         assert!(sharpness(320, 240, &lines) > 10.0);
         assert_eq!(sharpness(320, 241, &lines), 0.0);
         assert!(sharpness(1, 1, &[1, 2, 3]) == 0.0);
+        assert_eq!(sharpness(1, MAX_SIDE + 1, &vec![9; 3 * (MAX_SIDE + 1)]), 0.0);
     }
 }
