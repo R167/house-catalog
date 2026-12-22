@@ -270,6 +270,9 @@ def test_answers_that_contradict_each_other(same, never, why):
         with pytest.raises(together.Clash) as e:
             together.tied(walks, placed, same, never)
         assert why in str(e.value) and len(str(e.value).splitlines()) == 1
+    if why and "given" not in why:                                         # also where none of them has a given place
+        with pytest.raises(together.Clash):
+            together.tied(walks, {}, same, never)
 
 
 def test_an_answer_that_looks_through_walls(first, second):
@@ -280,6 +283,8 @@ def test_an_answer_that_looks_through_walls(first, second):
             together.tied(walks, dict(first=KNOWN), same)
         assert all(together.answer(*s) in str(e.value) for s in same)
     assert together.tied([first, second], dict(first=KNOWN), [("first", "second", BEGAN)])[0].fixed
+    with pytest.raises(together.Clash, match="first and second then look through"):      # tied to another walk with a given place, not to the one it looks through
+        together.tied([first, bare("m"), second], dict(first=KNOWN, m=KNOWN), [("m", "second", three)])
 
 
 def test_a_place_that_is_given_stays():
@@ -288,11 +293,15 @@ def test_a_place_that_is_given_stays():
     assert [p.move[0] for _, p in u.places()] == [0, .4, 1.4]
 
 
-@pytest.mark.parametrize("place, out", [(moved(0), True), (moved(1), True), (moved(2), False), (moved(0, 12), False), (places.Place(np.radians(5), [0, -40 * np.sin(np.radians(5)), 0]), True), (moved(0, 5), False)])
+SLIGHT = np.radians(5)
+
+
+@pytest.mark.parametrize("place, out", [(moved(0), True), (moved(1), True), (moved(2), False), (moved(0, 12), False), (moved(0, 5), False),
+                                       (places.Place(SLIGHT, np.array([40, 30, 7]) - together.rot(np.array([[40., 30, 7]]), SLIGHT)[0]), True)])
 def test_what_is_ruled_out_is_a_place_and_a_little_around_it(place, out):
-    """the walk lies 40 ft along x from where it began, and it is there that it counts how far it is moved: 5 degrees are 3.5 ft"""
+    """the walk lies 50 ft from where it began, at 40, 30, 7, and it is there that it counts how far it is moved: 5 degrees are 4.4 ft"""
     a, b = bare("a"), bare("b")
-    b.p = np.array([[40., 0, 0]])
+    b.p = np.array([[40., 30, 7]])
     fit = object.__new__(together.Fit)
     fit.at = [place]
     assert together.ruled_out(SimpleNamespace(walks=[a], at=[KNOWN]), SimpleNamespace(walks=[b]), fit, [("a", "b", KNOWN)]) == out

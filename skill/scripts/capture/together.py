@@ -414,27 +414,27 @@ def tied(walks, placed, same, never=()):
     told = [f"--same {answer(*s)}" for s in same]
     links = [(a.name, b.name, places.Place(0, [0, 0, 0]), None) for a in walks for b in walks if a is not b and a.world == b.world]
     links += [(*s, t) for s, t in zip(same, told)] + [(b, a, off(p, places.Place(0, [0, 0, 0])), t) for (a, b, p), t in zip(same, told)]
-    out, left, wrong = [], {w.name: w for w in walks}, []
+    out, left, by = [], {w.name: w for w in walks}, {}                     # by: the answers that put each walk where it is
     for name in [n for n in left if n in placed] + [n for n in left if n not in placed]:
         if name not in left:
             continue
-        body, by, todo = Body(), {}, [(name, placed.get(name) or places.Place(0, [0, 0, 0]), ())]
+        body, todo = Body(), [(name, placed.get(name) or places.Place(0, [0, 0, 0]), ())]
         while todo:
             n, at, way = todo.pop(0)
             if n in left:
-                by[n] = () if n in placed else way                         # by: the answers that put it there
+                by[n] = () if n in placed else way
                 body.add(left.pop(n), placed.get(n) or at)
                 todo += [(b, on(placed.get(n) or at, p), (*by[n], *[t] * (t is not None))) for a, b, p, t in links if a == n]
         out.append(Unit(body, fixed=name in placed))
-        wrong += against(body, by, same, told, never)
-    if wrong:
+    held = [[(w, p) for u in out if u.fixed for w, p in u.places()], *([*u.places()] for u in out if not u.fixed)]      # what lies in one frame: all with a given place, and each other unit
+    if wrong := [line for h in held for line in against(h, by, same, told, never)]:
         raise Clash("\n".join(dict.fromkeys(wrong)))
     return out
 
 
-def against(body, by, same, told, never):
-    """What speaks against the answers that hold a body together. by: those that put each walk where it is"""
-    at, walk, out = {w.name: p for w, p in zip(body.walks, body.at)}, {w.name: w for w in body.walks}, []
+def against(held, by, same, told, never):
+    """What speaks against the answers that put walks where they are. held: (walk, Place) of those in one frame. by: the answers that put each there"""
+    at, walk, out = {w.name: p for w, p in held}, {w.name: w for w, _ in held}, []
     between = lambda a, b: " and ".join(t for t in dict.fromkeys(by[a] + by[b]) if (t in by[a]) != (t in by[b])) or "the places that were given, or one ARKit world"
     for (a, b, p), t in zip(same, told):
         if a in at:
@@ -444,8 +444,8 @@ def against(body, by, same, told, never):
     for a, b, p in never:
         if a in at and b in at and near(walk[b], on(at[a], p), at[b]):
             out.append(f"--not {answer(a, b, p)} contradicts {between(a, b)}: it rules out the place where that puts {b}")
-    for i, a in enumerate(body.walks):
-        for b in body.walks[:i]:
+    for i, (a, _) in enumerate(held):
+        for b, _ in held[:i]:
             if len(a.p) and len(b.p) and set(by[a.name]) != set(by[b.name]):                         # else no answer is between the two
                 f = Fit(alone(b, at[b.name]), alone(a, at[a.name]), 0, [0, 0, 0])
                 if f.agree + f.through >= ALONE and f.share > 2 * THROUGH:      # as much as a place may have that is still asked about
