@@ -274,6 +274,17 @@ higher or lower later on, the phone jumped, and they give the second. Never chan
 settled. If photos sit too high or too low over some things only, compare the floor and the walls first: then
 the things may be wrong, not the walk.
 
+**A floor that is not level**, such as an old deck, is one floor: `walls` says `THIS FLOOR IS NOT LEVEL`, by how much, over what
+length and where it is lower, and `floors` says `NOT LEVEL`. In `walls.json` that floor has `slope`, with `heights`: its height as x, y, z
+about every 3 ft. Its own `z` is the one in its middle. Count a height from the floor under the
+thing. `point` and `box` on the walk itself do, and so do the sill and head of an opening in `walls.json`, which has that floor's height as `floor`.
+Measured on a single photo without the recording, a height is still over the level piece that the phone knew.
+
+`comes out N in lower ... no more than a scan's own error` is a floor to take as level: scans of level floors fall by up to 2 1/2 in, and
+the limit is 3 in, or 1 in 100 over a longer floor. A floor that is really out by less cannot be told from that: use a level or the laser. A phone
+that held a wrong idea of upright for the whole walk would tilt every floor of it, so compare a slope that matters with
+something level in the same photo, such as a window sill. Ramps, steps and stairs are not meant by any of this.
+
 ## Ask where a surface is
 
 Place the walk once, then ask the file instead of writing code for it. `align` takes the model,

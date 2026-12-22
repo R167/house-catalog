@@ -442,7 +442,7 @@ def align(opt):
     def straight(moves):
         "the cloud again, with each camera moved back to where it was"
         pl.drift=moves; session.bend(pl); c=fusion.kept(session,of['world'],colours=C is not None); return pl.points(c['p']),pl.ways(c['n']),c.get('c'),np.zeros(len(c['p']),'u1')
-    if session: drift.say_heights(session,of['world'],[f.y for f in session.floors(of['world'])])
+    if session: drift.say_heights(session,of['world'],[f.y for f in session.floors(of['world']) if f.slope is None])
     if there and there.drift is not None and not opt.drift:
         if not session: stop(f'{opt.place} says how the walk drifted: give the capture too, as each second of it has to be moved')
         H,HN,C,src=straight(there.drift); print("The walk is put right by the moves in it, without the phone's own mesh, which cannot be")
