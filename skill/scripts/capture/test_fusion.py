@@ -156,6 +156,12 @@ def test_a_map_that_let_go_of_its_depth_reads_the_same_again():
     assert all(m.held is None for m in maps) and all((m.mm == mm).all() for m, mm in zip(maps, held))
 
 
+def test_a_map_that_cannot_be_read_again_keeps_its_depth():
+    m = fusion.Map(0., Camera(made.LENS, np.eye(4), 5, 4), np.full((4, 5), 7, "<u2"), None)
+    m.hold(False)
+    assert (m.mm == 7).all()
+
+
 def test_few_of_many_maps():
     """every second one from twice as many on"""
     assert [len(fusion.few(range(n))) for n in (3, 999, 1000, 1499, 1500)] == [3, 999, 500, 750, 500] and list(fusion.few(range(7), 3)) == [0, 2, 4, 6]
