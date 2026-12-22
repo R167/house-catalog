@@ -5,7 +5,7 @@ How a cloud is made:
   2. Points are averaged in small cells, a near and square view counting for more than a far and slanted one.
   3. What later or earlier maps look straight through was not really there, or moved: it goes. So does what stands alone.
 """
-import collections, contextlib, fcntl, hashlib, os, pathlib, sys, tempfile, time, zipfile, zlib
+import collections, contextlib, fcntl, hashlib, os, sys, tempfile, time, zipfile, zlib
 import numpy as np
 from PIL import Image
 
@@ -550,13 +550,22 @@ def seen_through(p, maps, most=500):
     return yes, no
 
 
+def all_of(maps):
+    """The maps as a list, where there is memory for them"""
+    out, free, held = [], needs.memory(), 0
+    for m in maps:
+        enough(held := held + m.mm.nbytes, free)
+        out.append(m)
+    return out
+
+
 def fuse(s, world=None, voxel=VOXEL, stills=False, rate=None, say=print, where=None, colours=True):
     """The cloud as a dict of arrays: p, n, c (RGB), maps (how many saw it). Without colours the rest is the same, and no video is read for it."""
     world = world or s.main_world()
     streamed = not stills and "depth.bin" in s.names
-    maps = list(stream_maps(s, world, rate=rate) if streamed else still_maps(s, world))
+    maps = all_of(stream_maps(s, world, rate=rate) if streamed else still_maps(s, world))
     if not maps and streamed:
-        streamed, maps = False, list(still_maps(s, world))
+        streamed, maps = False, all_of(still_maps(s, world))
     if not maps:
         raise SystemExit("no depth to put together in that world")
     say(f"{len(maps)} depth maps from {'the recording' if streamed else 'the photos'}")
@@ -579,6 +588,9 @@ class Aside:
     """Rows on the disk, each lot under a key, and read back by key. The file has no name: the system takes it away however the program ends."""
     def __init__(self, row, where=None):
         self.row, self.lots, self.file = row, {}, tempfile.TemporaryFile(dir=where)
+
+    def __del__(self):
+        self.file.close()
 
     def put(self, key, rows):
         self.lots.setdefault(key, []).append((self.file.seek(0, os.SEEK_END), len(rows)))
@@ -633,6 +645,10 @@ class Stretches:
             self.squares |= {(i, j) for i in near(x[mine], x0) for j in near(z[mine], z0)}
         cell.done = cell.used = 0
 
+    def many(self, at):
+        """How many rows were written of a square"""
+        return sum(n for _, n in self.rows.lots.get(at, []))
+
     def read(self, x, z):
         """One row per cell of a square and its margin, over all stretches: keys, sums, counts"""
         reach, parts = self.margin / self.voxel, []
@@ -645,6 +661,12 @@ class Stretches:
             parts.append(rows)
         rows = np.concatenate(parts) if len(parts) > 1 else parts[0]
         return (Cells.sums(rows["k"], rows["v"].astype(float), rows["n"]) if len(rows) else (None, None, None))
+
+
+def enough(need, free):
+    """Ends in one line what needs more bytes of memory than are free, before the system ends it without a word"""
+    if need > free:
+        raise Broken(f"this capture needs {need / 1e9:.1f} GB of memory, and {free / 1e9:.1f} GB are free")
 
 
 def most_cells(free, maps, pixels, colours, streamed):
@@ -694,8 +716,9 @@ def put_together(maps, voxel, streamed, where=None, say=lambda *_: None):
             say(f".. depth maps: {i} of {len(maps)}")
     written.write(cell)
     views = [best[k] for k in sorted(best)]
-    said, parts, squares = dict(cells=0, drawn=0, seen_through=0, alone=0, seen_once=0), [], sorted(written.squares)
+    said, parts, squares, free = dict(cells=0, drawn=0, seen_through=0, alone=0, seen_once=0), [], sorted(written.squares), needs.memory()
     for i, at in enumerate(squares, 1):
+        enough(650 * written.many(at) + 160 * sum(len(a[0]) for a in parts), free)       # bytes: for each row of a square, as measured, and for each point until all are in order
         part = square(written, *at, maps, voxel, streamed, views, said)
         if said["cells"] > SURFACE:
             raise Broken("the capture has more surface than a house")
@@ -835,23 +858,23 @@ def kept(s, world=None, stills=False, rate=None, say=print, colours=False):
             return fuse(s, world, stills=stills, rate=rate, say=say, colours=colours)
     with lock:                                                              # closing it, also by a crash, lets the next one in
         if (c := read()) is None:
+            new = f"{path}.{os.getpid()}.new"
             with contextlib.suppress(OSError):                             # a disk on the network may have no locks
                 taken([lock], say, "another command that puts the same walk together")
+                new = path + ".new"                                        # one name under the lock: this writes over what a killed command left
             if (c := read()) is None:
                 with turn(say):
                     c = fuse(s, world, stills=stills, rate=rate, say=say, where=folder, colours=colours)
                 c = {"p": c["p"].astype("f4"), "n": c["n"].astype("f4"), "maps": c["maps"].astype("<u2"), **{k: c[k] for k in c if k == "c"}}
-                new = None
                 try:
-                    f, new = tempfile.mkstemp(prefix="cloud-", dir=folder)
-                    with os.fdopen(f, "wb") as f:
+                    with os.fdopen(os.open(new, os.O_CREAT | os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600), "wb") as f:
                         np.savez(f, **c)
                     os.replace(new, path)                                  # never half a file under its name
                 except OSError as e:
                     say(f"the cloud is not kept: {e.strerror}: {path}")
                 finally:                                                   # also where the program is told to end
-                    if new:
-                        pathlib.Path(new).unlink(missing_ok=True)
+                    with contextlib.suppress(OSError):
+                        os.remove(new)
     return c
 
 

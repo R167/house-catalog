@@ -246,6 +246,18 @@ class Memory(Case):
             fusion.compiled(one, .01, True, 1000)
 
 
+    def test_what_needs_more_than_there_is(self):
+        """is refused in one line: the maps while they are read, and a square of the place before the work on it"""
+        self.addCleanup(setattr, needs, "memory", needs.memory)
+        needs.memory = lambda: 100
+        maps = [types.SimpleNamespace(mm=np.zeros((5, 4), "<u2"))] * 3
+        self.assertEqual(len(fusion.all_of(maps[:2])), 2)
+        with self.assertRaisesRegex(fusion.Broken, "GB are free$"):
+            fusion.all_of(maps)
+        with self.assertRaisesRegex(fusion.Broken, "GB are free$"):
+            fusion.put_together([fusion.Map(0., rc.Camera(np.array([[40., 0, 16], [0, 40, 12], [0, 0, 1]]), np.eye(4), 32, 24), np.full((24, 32), 2000, "<u2"), lambda: None)], .01, True)
+
+
 class Path(Case):
     def test_without_a_recording(self):
         """the ten poses a second of poses.jsonl say where the camera was; a row without one is left out"""
