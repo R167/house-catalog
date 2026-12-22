@@ -79,13 +79,16 @@ class Seen:
 
 def means(stretches):
     """Position and direction of each cell that was written out, square by square"""
-    out = [(np.zeros((0, 3)), np.zeros((0, 3)))]
+    out, cells = [(np.zeros((0, 3)), np.zeros((0, 3)))], 0
     for x, z in sorted(stretches.squares):
         k, v, _ = stretches.read(x, z)
         if k is None:
             continue
         a, b = stretches.cells(k)
         v = v[(a // stretches.across == x) & (b // stretches.across == z)]
+        cells += len(v)
+        if cells > fusion.SURFACE:
+            raise Broken("the capture has more surface than a house")
         out.append((v[:, 1:4] / v[:, :1], v[:, 4:7] / np.maximum(np.linalg.norm(v[:, 4:7], axis=1, keepdims=True), 1e-9)))
     return [np.concatenate(a) for a in zip(*out)]
 

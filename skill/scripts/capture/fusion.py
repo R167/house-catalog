@@ -26,6 +26,8 @@ VOXEL = 0.01
 TILE = 3.6                                  # metres: the place is put together by squares of this, seen from above. A whole number of every cell's size
 COMPILED_MOST = 900                         # maps that the compiled module may be given: it takes some 2.5 GB for 1600
 PARENT, EACH = 0.9e9, 0.5e9                   # bytes: what fuse takes itself, and each process beside it
+SURFACE = 60_000_000                         # cells of one walk: more is more surface than a house has
+WRITTEN = 4 * SURFACE                        # rows that may go to disk, as a cell that is seen again later is written again
 HELD = 1_000_000                            # cells held before they are written out, so that memory does not grow with the walk
 MOV = ["-protocol_whitelist", "file,subfile", "-f", "mov"]    # whatever the file says it is, it is read as a video and opens nothing else
 TURNING = 1.5                               # rad/s: faster than this, map and pose no longer fit
@@ -559,6 +561,7 @@ class Stretches:
 
     def __init__(self, folder, voxel, part=0, margin=MARGIN):
         self.folder, self.voxel, self.across, self.squares, self.part, self.parts, self.margin = folder, voxel, round(TILE / voxel), set(), part, 1, margin
+        self.written, self.most = 0, WRITTEN
 
     def path(self, x, z, part=None):
         return os.path.join(self.folder, f"{x}_{z}_{self.part if part is None else part}")
@@ -571,6 +574,9 @@ class Stretches:
     def write(self, cell):
         """Writes out what a Cells holds, and empties it."""
         cell.fold()
+        self.written += cell.done
+        if self.written > self.most:
+            raise Broken("the capture has more surface than a house")
         k, v, n = (a[:cell.done] for a in cell.rows)
         x, z = self.cells(k)
         a, b = x // self.across, z // self.across
@@ -644,6 +650,7 @@ def stretch(part):
     """The maps of one stretch of the walk: their cells written out, and the sharpest picture of each half second in it"""
     kept_, maps, voxel, streamed, ends, every = JOB
     mine = Stretches(kept_.folder, voxel, part)
+    mine.most = WRITTEN // kept_.parts                                  # the stretches are of one size
     cell, best = Cells(voxel), {}
     for i in range(ends[part], ends[part + 1]):
         m = maps[i]
@@ -695,6 +702,8 @@ def put_together(maps, voxel, streamed, where=None, say=lambda *_: None):
         for i, (part, its) in enumerate(each(one_square, squares, n), 1):
             for k in said:
                 said[k] += its[k]
+            if said["cells"] > SURFACE:
+                raise Broken("the capture has more surface than a house")
             if part is not None:
                 parts.append(part)
             if i % max(1, len(squares) // 5) == 0:
@@ -704,6 +713,7 @@ def put_together(maps, voxel, streamed, where=None, say=lambda *_: None):
         return {**said, "p": np.zeros((0, 3)), "n": np.zeros((0, 3)), "c": np.zeros((0, 3), "u1"), "maps": np.zeros(0, int)}
     order = np.argsort(np.concatenate([a[0] for a in parts]), kind="stable")          # by cell, whatever square it was in
     p, n, c, count = (np.concatenate([a[i] for a in parts])[order] for i in (1, 2, 3, 4))
+    checked.place(p)                                                    # all of it together: each square alone is small
     return {**said, "p": p, "n": n, "c": c, "maps": count}
 
 

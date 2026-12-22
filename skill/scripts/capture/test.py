@@ -666,7 +666,7 @@ def hostile(folder, tmp):
         fusion.fuse = was
         refuses(f"a cloud {what}, fresh", lambda: checked.place(bad["p"]))
         shutil.rmtree(os.path.splitext(s.path)[0] + ".cache")
-    walls.picture([], [], np.array([[0, 0, 1.5], [190, 190, 1.5]]), cloud / "large.png", scale=1000)
+    walls.picture([], [], [], np.array([[0, 0, 1.5], [190, 190, 1.5]]), cloud / "large.png", scale=1000)
     yes("a picture of a large place stays small", np.prod(Image.open(cloud / "large.png").size) < 45e6)
     s = changed("stills/0001.json", lambda r: None)
     s.phrases[0]["words"] = checked.read(checked.PHRASE, dict(t0=0, t1=1, text="", words=[dict(t0=s.phrases[0]["t0"], t1=9, w="\x1b[2Jred\u202e\n")]), "words")["words"]
@@ -741,6 +741,11 @@ def commands(folder, tmp):
         yes("a layer left beside the model is named, another version of the house is not", got == [str(layers / "furnishings.glb")] and not over.left_out(both, over.parts(both)))
     finally:
         over.glb.read = real
+    most, fusion.WRITTEN = fusion.WRITTEN, 10                            # what is written out has a limit, over all its stretches
+    try:
+        refuses("more surface than a house, written out in stretches", lambda: fusion.put_together(list(fusion.stream_maps(rc.Session(zip_), "w-a")), fusion.VOXEL, True))
+    finally:
+        fusion.WRITTEN = most
     import needs
     box = tmp / "box"                                                    # a computer of 16 GB, of which a container may use 6 and 4 processors
     for name, words in (("proc/self/cgroup", "0::/pod\n"), ("proc/meminfo", "MemAvailable:   12000000 kB\n"), ("sys/fs/cgroup/pod/memory.max", "6000000000\n"),
