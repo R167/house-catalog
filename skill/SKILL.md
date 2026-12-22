@@ -115,8 +115,8 @@ For where a wall stands, best first:
 
 The owner expects everything that can run at once to run at once.
 
-**Start slow work in the background, and go on.** `fuse`, `depth`, `walls.py`, a build
-and a drawing take from 20 seconds to some minutes each, longer for a long walk. A
+**Start slow work in the background, and go on.** `start`, `fuse`, `depth`, `walls`, `missed.py align` and `find`,
+a build and a drawing take from 20 seconds to some minutes each, longer for a long walk. A
 command in the foreground stops all of your work until it ends.
 
 - Start them first, as soon as the walks are on your disk: one background command for

@@ -1530,7 +1530,8 @@ def parser():
             "parts the photo's depth has elsewhere. Needs cc, a C compiler.\n"
             "Give every layer of the house, such as over S OUT.jpg house.glb built_ins.glb furnishings.glb 0012: a railing or a table that only\n"
             "a layer holds is else missing from the picture and in the list. It says so when other models lie beside those given.", ("OUT", dict(metavar="OUT.jpg")),
-            ("what", dict(nargs="+", metavar="HOUSE.glb | ID", help="the model, more than one file if it has layers, and the photos, or pictures that frames wrote")), place)
+            ("what", dict(nargs="+", metavar="HOUSE.glb | ID", help="the model, more than one file if it has layers, and the photos, or pictures that frames wrote")),
+            ("--model", dict(action="append", default=[], metavar="HOUSE.glb", help="the same as the model without --model, as point takes it")), place)
     command("sees", "The photos and seconds of the video that show a point, best first, with its pixel and whether something is in the way. Writes OUT/sheet.jpg:\n"
             "1.6 m around the point in each, with a ring where it is. Takes about 10 s for each minute of the walk.", out,
             *[(n, dict(type=float, help="the point: metres in the capture's axes, y up; or feet of the house with --place")) for n in "XYZ"], place)
@@ -1631,7 +1632,7 @@ def main(argv):
         import over
         if not a.OUT.endswith(".jpg"):
             sys.exit(f"{a.OUT}: the name of what over writes ends in .jpg")
-        over.over(s, a.OUT, a.what, place)
+        over.over(s, a.OUT, a.model + a.what, place)
     elif cmd == "sees":
         import measure
         measure.sees(s, a.OUT, (a.X, a.Y, a.Z), place)
