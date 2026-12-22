@@ -446,18 +446,19 @@ class Surface:
         return out
 
     def _near(self, p, n):
-        total = np.zeros((len(p), 7))
-        # Half a cell each way: eight cells that together reach at least half a cell in every direction.
-        for a in (-0.5, 0.5):
-            for b in (-0.5, 0.5):
-                for c in (-0.5, 0.5):
-                    k = keys(p + np.array([a, b, c]) * self.size, self.size, n)
-                    i = np.minimum(np.searchsorted(self.k, k), len(self.k) - 1)
-                    hit = self.k[i] == k
+        # Half a cell each way: eight cells that together reach at least half a cell in every direction. The points of one cell have the same eight.
+        k, back = np.unique(keys(p - self.size / 2, self.size, n), return_inverse=True)
+        total = np.zeros((len(k), 7))
+        for a in (0, 1):
+            for b in (0, 1):
+                for c in (0, 1):
+                    q = k + 6 * ((a << 38) + (b << 19) + c)
+                    i = np.minimum(np.searchsorted(self.k, q), len(self.k) - 1)
+                    hit = self.k[i] == q
                     total[hit] += self.v[i[hit]]
         w = np.maximum(total[:, 0], 1e-12)
         m = total[:, 4:7]
-        return total[:, 1:4] / w[:, None], m / np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-12), total[:, 0]
+        return (total[:, 1:4] / w[:, None])[back], (m / np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-12))[back], total[back, 0]
 
 
 # ---- putting it together
