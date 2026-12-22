@@ -172,14 +172,16 @@ class Stream:
             start = (times[i - 1] + times[i]) / 2e6 if i else 0
             p = subprocess.Popen(["ffmpeg", "-v", "error", "-ss", f"{start:.6f}", *MOV, "-i", path, "-map", "0:v:0", "-fps_mode", "passthrough", "-frames:v", str(j - i),
                                   "-vf", f"scale={w}:{h}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            for k in range(i, j):
-                raw = p.stdout.read(w * h * 3)
-                if len(raw) < w * h * 3:
-                    break
-                near = want.get(int(times[k])) or next((want[q] for q in (int(times[k]) - 1, int(times[k]) + 1) if q in want), None)
-                if near is not None:
-                    yield near, np.frombuffer(raw, "u1").reshape(h, w, 3)
-            p.stdout.close(); p.wait()
+            try:
+                for k in range(i, j):
+                    raw = p.stdout.read(w * h * 3)
+                    if len(raw) < w * h * 3:
+                        break
+                    near = want.get(int(times[k])) or next((want[q] for q in (int(times[k]) - 1, int(times[k]) + 1) if q in want), None)
+                    if near is not None:
+                        yield near, np.frombuffer(raw, "u1").reshape(h, w, 3)
+            finally:                                                # also where nobody asks for the rest: else it waits with its 150 MB until this process ends
+                p.kill(); p.stdout.close(); p.wait()
 
 
 def video_times(path):
