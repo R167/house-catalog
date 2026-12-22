@@ -33,6 +33,7 @@ RATE, MOST = 3.4, 2400                      # maps a second that are read, and m
 TIMES = 1                                   # moments at which unsure depth has to show a place: a map with confidence 1 counts as one, with 0 as a half
 SLANT = {SURE: .2, UNSURE: .17}             # cosine of the steepest view of a surface that counts
 PLAN = .08                                  # metres: cells in which free space and parts are worked out
+INTO = .06                                  # metres: the plan's zero, where its first walls stand, lies so far into a cell and not on its edge
 PATCH = .1                                  # metres: cells in which covered and not covered is counted
 KNEE, HEAD = .5, 1.8
 INK = {SURE: (28, 62, 120), UNSURE: (235, 120, 20), MESH: (140, 90, 170)}
@@ -141,8 +142,38 @@ def maps_of(s, world):
     return read(), None
 
 
+class Place:
+    """What is asked for of a walk: all within r metres of a spot of the plan, on every floor"""
+    MARGIN = 1.5                                                        # metres round it that the work has to see
+
+    def __init__(self, x, y, r):
+        self.at, self.r = np.array([x, y], float), r
+
+    def near(self, q, more=0.):
+        return np.hypot(*(np.asarray(q)[:, :2] - self.at).T) < self.r + more
+
+    def crossed(self, eye, ends):
+        """Whether one of the ways from an eye to these ends leads over it, or over its margin"""
+        way = ends[:, :2] - eye[:2]
+        far = np.clip(((self.at - eye[:2]) * way).sum(1) / np.maximum((way ** 2).sum(1), 1e-9), 0, 1)
+        return bool(self.near(eye[:2] + far[:, None] * way, self.MARGIN).any())
+
+    def __str__(self):
+        return f"within {self.r * FT:.1f} ft of x {self.at[0] * FT:.1f}, y {self.at[1] * FT:.1f}"
+
+
+def rays(cam, z, step=8):
+    """The ways to some of a map's pixels that have depth, in the capture's axes with 1 along the camera's own axis; and how deep they are"""
+    ys, xs = np.mgrid[step // 2:z.shape[0]:step, step // 2:z.shape[1]:step]
+    z = z[step // 2::step, step // 2::step]
+    ok = z > .3
+    K = cam.K
+    return np.stack([(xs[ok] - K[0, 2]) / K[0, 0], -(ys[ok] - K[1, 2]) / K[1, 1], -np.ones(ok.sum())], 1) @ cam.T[:3, :3].T, np.minimum(z[ok], fusion.FAR)
+
+
 class Cloud:
-    """Everything the depth shows of one world. Axes of the capture: metres, y up. After `turn`: of the plan, z up."""
+    """Everything the depth shows of one world, or of one Place in it. Axes of the capture: metres, y up. After `turn`: of the plan, z up.
+    For a place, maps that do not reach it are None: all others keep their numbers, and each sum is over the same maps as for the whole walk."""
 
     def read(self, s, world, say):
         """The points of all maps, one per cell, those of the unsure depth only where it came back"""
@@ -152,9 +183,20 @@ class Cloud:
         seen, self.maps, self.eyes, self.t, self.rows, share = Seen(), [], [], [], [], np.zeros(3)
         read, self.stream = maps_of(s, world)
         for t, cam, z, conf, row in read:
-            p, n, c, w = look(z, conf, cam.K)
-            share += np.bincount(np.minimum(conf.ravel(), 2), minlength=3)
+            self.eyes.append(cam.T[:3, 3]); self.t.append(t); self.rows.append(row)
+            if self.place:
+                way, far = rays(cam, z)
+                eye, ends = (self.own[0].points(a) for a in (cam.T[None, :3, 3], cam.T[:3, 3] + way * far[:, None]))
+                if not self.place.crossed(eye[0], ends):
+                    self.maps.append(None)
+                    continue
+            part = self.window(cam, z, conf) if self.place else (z, conf, cam.K)
+            share += np.bincount(np.minimum(part[1].ravel(), 2), minlength=3)
+            p, n, c, w = look(*part)
             p, n = p @ cam.T[:3, :3].T + cam.T[:3, 3], n @ cam.T[:3, :3].T
+            if self.place:
+                near = self.place.near(self.own[0].points(p), Place.MARGIN)
+                p, n, c, w = p[near], n[near], c[near], w[near]
             for kind, mine in ((SURE, c >= 2), (UNSURE, c < 2)):
                 cells[kind].add(p[mine], n[mine], w[mine])
                 if cells[kind].used > 1.5 * fusion.HELD:
@@ -168,7 +210,6 @@ class Cloud:
             if len(self.maps) % 200 == 199:
                 say(f".. depth maps read: {len(self.maps) + 1}")
             self.maps.append(fusion.Map(t, cam, fusion.sure(z, conf), None))
-            self.eyes.append(cam.T[:3, 3]); self.t.append(t); self.rows.append(row)
         self.eyes, self.t = np.array(self.eyes).reshape(-1, 3), np.array(self.t)
         self.share = share / max(share.sum(), 1)
         for kind in list(cells):
@@ -187,7 +228,8 @@ class Cloud:
             P.append(p); N.append(n); kinds.append(np.full(len(p), kind, "u1"))
         return P, N, kinds
 
-    def __init__(self, s, world, say=print):
+    def __init__(self, s, world, say=print, place=None, own=None):
+        self.place, self.own, self.whole = place, own, place is None      # `own` is what walls.own gives, which a place is told in
         P, N, kinds = self.read(s, world, say)
         self.p, self.n, self.kind = np.concatenate(P), np.concatenate(N), np.concatenate(kinds)
         say(f".. {len(self.p)} points; leaving out what was seen through or moved")
@@ -197,7 +239,7 @@ class Cloud:
             yes, no = fusion.seen_through(mean, self.maps)
             alone = fusion.crowd(mean, np.bincount(back)) < 8
             keep = ~((no > np.maximum(1, .5 * yes)) | alone)[back]
-            say(f"{len(self.maps)} depth maps, {len(self.p)} points, {(~keep).sum()} of them in the air or moving")
+            say(f"{self.many()} depth maps, {len(self.p)} points, {(~keep).sum()} of them in the air or moving")
             self.p, self.n, self.kind = self.p[keep], self.n[keep], self.kind[keep]
         if not self.stream:
             self.mesh()
@@ -210,13 +252,28 @@ class Cloud:
         ghost = self.ghosts()
         self.p, self.n, self.kind = self.p[~ghost], self.n[~ghost], self.kind[~ghost]
         if not len(self.p):
-            raise SystemExit("no depth and no mesh in that world")
+            raise SystemExit(f"the walk shows nothing {self.place}" if self.place else "no depth and no mesh in that world")
         checked.place(self.p)
+
+    def window(self, cam, z, conf):
+        """The part of a map, with its lens, that shows something of the place, and the few pixels around it by which a slant is judged"""
+        ys, xs = np.mgrid[:z.shape[0], :z.shape[1]]
+        ray = np.stack([(xs - cam.K[0, 2]) / cam.K[0, 0], -(ys - cam.K[1, 2]) / cam.K[1, 1], -np.ones(z.shape)], -1)
+        mine = self.place.near(self.own[0].points((ray * z[..., None]).reshape(-1, 3) @ cam.T[:3, :3].T + cam.T[:3, 3]), Place.MARGIN).reshape(z.shape)
+        (y0, y1), (x0, x1) = ((max(0, i.min() - 4), i.max() + 5) if len(i) else (0, 8) for i in np.nonzero(mine))      # a map that only looks over it has nothing in any window
+        K = cam.K.copy()
+        K[:2, 2] -= x0, y0
+        return z[y0:y1, x0:x1], conf[y0:y1, x0:x1], K
+
+    def many(self):
+        return sum(m is not None for m in self.maps)
 
     def ghosts(self):
         """Unsure points that lie behind a sure surface from everywhere that they were seen: what a shiny floor or a mirror shows."""
         out = np.zeros(len(self.p), bool)
         mine = np.flatnonzero(self.kind == UNSURE)
+        if self.place:                                                  # half a metre outside is as far as the report looks for a wall
+            mine = mine[self.place.near(self.own[0].points(self.p[mine]), .6)]
         if not len(mine):
             return out
         sure = np.unique(fusion.keys(self.p[self.kind == SURE], JUDGE))
@@ -245,6 +302,9 @@ class Cloud:
         if not len(f):
             return
         p, n = strewn(v, f, CELL ** 2 / 1.5)
+        if self.place:
+            near = self.place.near(self.own[0].points(p), Place.MARGIN)
+            p, n = p[near], n[near]
         self.p, self.n = np.concatenate([self.p, p]), np.concatenate([self.n, n])
         self.kind = np.concatenate([self.kind, np.full(len(p), MESH, "u1")])
 
@@ -284,9 +344,13 @@ def near_best(z, step, least):
 
 def floor_along(c):
     """Height of the floor under each map's camera, as far as depth shows it. The phone goes up and down in the hand, so its own height says little."""
-    up = c.q[(c.m[:, 2] > .9) & (c.kind == SURE)]                       # a shiny floor has unsure depth under it
-    if len(up) < 500:
-        up = c.q[c.m[:, 2] > .9]
+    if c.own:                                                           # by the cloud of the walls: it is there for all of the walk, also where a place is asked for
+        frame, cloud, _ = c.own
+        up = frame.points(cloud["p"][frame.ways(cloud["n"])[:, 2] > .9])
+    else:
+        up = c.q[(c.m[:, 2] > .9) & (c.kind == SURE)]                   # a shiny floor has unsure depth under it
+        if len(up) < 500:
+            up = c.q[c.m[:, 2] > .9]
     up = up[np.unique(np.floor(up / .05).astype(int), axis=0, return_index=True)[1]]
     order = np.argsort(up[:, 0])
     up = up[order]
@@ -375,8 +439,10 @@ class Group:
     def __init__(self, c, at, stairs):
         self.c, self.at, self.stairs, self.parts, self._over = c, np.array(at), stairs, [], None
         e = c.at[self.at]
-        self.low = np.maximum(e[:, :2].min(0) - 5.5, c.q[:, :2].min(0) - .5)
-        high = np.minimum(e[:, :2].max(0) + 5.5, c.q[:, :2].max(0) + .5)
+        all_ = c.q if c.whole else c.own[0].points(c.own[1]["p"])
+        self.low = np.maximum(e[:, :2].min(0) - 5.5, all_[:, :2].min(0) - .5)
+        self.low = np.floor((self.low + INTO) / PLAN) * PLAN - INTO        # the same cells for a place as for the whole walk
+        high = np.minimum(e[:, :2].max(0) + 5.5, all_[:, :2].max(0) + .5)
         self.n = np.ceil((high - self.low) / PLAN).astype(int) + 1
         self.floor = self.nearest(e, c.floor[self.at])
 
@@ -426,11 +492,9 @@ class Group:
         count = np.zeros(self.n, np.int32)
         for i in self.at[:: -(-len(self.at) // 700)]:
             m = c.maps[i]
-            z = m.mm[4::8, 4::8] / 1000.
-            ys, xs = np.mgrid[4:m.mm.shape[0]:8, 4:m.mm.shape[1]:8]
-            ok = z > .3
-            K, z = m.cam.K, np.minimum(z[ok], fusion.FAR)
-            ray = np.stack([(xs[ok] - K[0, 2]) / K[0, 0], -(ys[ok] - K[1, 2]) / K[1, 1], -np.ones(ok.sum())], 1) @ m.T[:3, :3].T
+            if m is None:
+                continue
+            ray, z = rays(m.cam, m.mm / 1000.)
             ray = ray @ c.frame.R.T
             k = np.arange(.05, fusion.FAR, PLAN)
             j, u = np.nonzero(k[None] < z[:, None] - .1)
@@ -464,8 +528,12 @@ class Group:
         areas = grow(seed, free & (wide(seed > 0, (1.2 if self.stairs else .7) / PLAN) | self.mark(e, .9)))     # what is seen through a doorway is a narrow fan: cut off, unless somebody went there
         self.free = free
         near = grow(areas, wide(areas > 0, .55 / PLAN), int(.6 / PLAN) * 2)
-        for i in np.unique(areas[areas > 0]):
-            self.parts.append(Part(self, areas == i, near == i))
+        mine = np.ones(self.n, bool)
+        if c.place:
+            x, y = (self.low[i] + (np.arange(self.n[i]) + .5) * PLAN for i in (0, 1))
+            mine = np.hypot(x[:, None] - c.place.at[0], y[None] - c.place.at[1]) < c.place.r
+        for i in np.unique(areas[(areas > 0) & mine]):
+            self.parts.append(Part(self, areas == i, near == i, mine))
         self.parts.sort(key=lambda p: p.when[0][0] if p.when else 1e9)
         return self
 
@@ -478,16 +546,16 @@ class Group:
 
 
 class Part:
-    """A room, as far as the walk shows it, or a stair."""
+    """A room, as far as the walk shows it, or a stair. Of a place, what lies in it: `whole` goes on where that ends."""
 
-    def __init__(self, g, area, near):
-        self.g, self.area, self.near = g, area, near
+    def __init__(self, g, area, near, mine):
+        self.g, self.whole, self.area, self.near = g, area, area & mine, near & mine
         c = g.c
-        inside = g.of(area, c.at[g.at], False)
+        inside = g.of(self.area, c.at[g.at], False)
         self.maps = g.at[inside]
         self.when = [(float(c.t[self.maps[a]]), float(c.t[self.maps[b]])) for a, b in pairs(c.t[self.maps])]
-        self.level = float(np.median(c.floor[self.maps])) if len(self.maps) else float(np.median(g.floor[area]))
-        self.square = float(area.sum() * PLAN ** 2)
+        self.level = float(np.median(c.floor[self.maps])) if len(self.maps) else float(np.median(g.floor[self.area]))
+        self.square = float(self.area.sum() * PLAN ** 2)
 
 
 def pairs(t, gap=6.):
@@ -502,7 +570,8 @@ def place_of(c):
     """Turns the cloud into the plan's axes and parts the walk: sets c.groups."""
     flat = c.kind == SURE if (c.kind == SURE).sum() > 5000 else np.ones(len(c.p), bool)
     try:                                                                # the same axes and the same zero as the plan of the walls
-        c.frame, _, floors = walls.own(c.s, c.world, say=lambda *_: None)
+        c.own = c.own or walls.own(c.s, c.world, say=lambda *_: None)
+        c.frame, _, floors = c.own
         c.same = True
     except SystemExit:                                                  # hardly any sure depth, or no floor in it
         c.frame, floors, c.same = walls.Frame(walls.heading(c.p[flat], c.n[flat]), 0.), [], False
@@ -607,6 +676,17 @@ def lumps(cells):
     return out
 
 
+def facing(area):
+    """[2, x, y]: the way out of an area at its edge, as one sees it from some steps away. Along a wall the edge has steps of a cell, here or there as the cells
+    happen to lie: they look along the wall, and by this they count for nothing."""
+    a = area.astype(float)
+    for _ in range(6):
+        for axis in (0, 1):
+            a = (a + np.roll(a, 1, axis) + np.roll(a, -1, axis)) / 3
+    out = -np.stack(np.gradient(a))
+    return out / np.maximum(np.hypot(*out), 1e-9)
+
+
 def cover(g):
     """Sets on each part of a group what sure depth, unsure depth, mesh and nothing covers, and the holes."""
     c = g.c
@@ -631,17 +711,17 @@ def cover(g):
         x, y = np.nonzero(p.area)
         kinds["floor"] = np.c_[x, y, np.zeros(len(x), int)], np.where((ground[x, y] == 9) & things[x, y], 8, ground[x, y]), None
         kinds["ceiling"] = np.c_[x, y, np.zeros(len(x), int)], ceiling[x, y], None
-        rows, kind, side = [], [], []
+        rows, kind, side, parts, out = [], [], [], [], facing(p.whole)
         for k, (dx, dy) in enumerate(((1, 0), (-1, 0), (0, 1), (0, -1))):
             ok = (x + dx >= 0) & (y + dy >= 0) & (x + dx < g.n[0]) & (y + dy < g.n[1])
-            ok[ok] = ~p.area[x[ok] + dx, y[ok] + dy]
+            ok[ok] = ~p.whole[x[ok] + dx, y[ok] + dy]
             ex, ey = x[ok], y[ok]
             best = np.full((len(ex), bins), 9, "u1")
             through = np.zeros(len(ex), int)
             for far in range(0, int(.5 / PLAN) + 1):
                 u, v = np.clip(ex + dx * far, 0, g.n[0] - 1), np.clip(ey + dy * far, 0, g.n[1] - 1)
                 best = np.minimum(best, upright[u, v])
-                through += g.free[u, v] & ~p.area[u, v]
+                through += g.free[u, v] & ~p.whole[u, v]
             top = g.high[ex, ey] - g.floor[ex, ey]
             top = np.where(np.isfinite(top), top, room).clip(1.8, bins * PATCH)
             h = np.arange(bins) + .5
@@ -649,22 +729,25 @@ def cover(g):
             best = np.where((best == 9) & (through >= 3)[:, None] & (h[None] * PATCH < 2.2), 7, best)
             i, j = np.nonzero(inside)
             rows.append(np.c_[ex[i], ey[i], j]); kind.append(best[i, j]); side.append(np.full(len(i), k))
+            parts.append((dx * out[0] + dy * out[1])[ex[i], ey[i]].clip(0))
         kinds["walls"] = np.concatenate(rows), np.concatenate(kind), np.concatenate(side)
         for what, (at, k, side) in kinds.items():
-            size = PLAN * (PLAN if side is None else PATCH)
-            n = max(len(k), 1)
-            p.cover[what] = {"square_m": len(k) * size, **{name: float((k == v).sum() / n) for name, v in (("sure", 0), ("unsure", 1), ("mesh", 2), ("open", 7), ("covered", 8), ("nothing", 9))}}
+            size = PLAN * PLAN * np.ones(len(k)) if side is None else PLAN * PATCH * np.concatenate(parts)      # square metres of each
+            n = max(size.sum(), 1e-9)
+            p.cover[what] = {"square_m": float(size.sum()), **{name: float(size[k == v].sum() / n) for name, v in (("sure", 0), ("unsure", 1), ("mesh", 2), ("open", 7), ("covered", 8), ("nothing", 9))}}
             for v, name in ((9, "nothing"), (1, "only unsure depth"), (2, "only the mesh")):
-                mine = at[k == v]
+                mine, each = at[k == v], size[k == v]
                 for l in lumps(mine):
-                    if len(l) * size < .2:
+                    if each[l].sum() < .2:                              # nothing but steps of the edge, or small
                         continue
                     q = mine[l]
                     lo, hi = g.low + q[:, :2].min(0) * PLAN, g.low + (q[:, :2].max(0) + 1) * PLAN
-                    hole = {"in": what, "covered_by": name, "square_m": len(l) * size, "middle": [*(g.low + (q[len(l) // 2 if side is not None else np.argmin(((q[:, :2] - q[:, :2].mean(0)) ** 2).sum(1)), :2] + .5) * PLAN)], "x": [lo[0], hi[0]], "y": [lo[1], hi[1]]}
+                    hole = {"in": what, "covered_by": name, "square_m": len(l) * PLAN * (PLAN if side is None else PATCH), "middle": [*(g.low + (q[len(l) // 2 if side is not None else np.argmin(((q[:, :2] - q[:, :2].mean(0)) ** 2).sum(1)), :2] + .5) * PLAN)], "x": [lo[0], hi[0]], "y": [lo[1], hi[1]]}
                     if side is not None:
                         hole["above_floor"] = [q[:, 2].min() * PATCH, (q[:, 2].max() + 1) * PATCH]
                         hole["side"] = ("right", "left", "top", "bottom")[np.bincount(side[k == v][l]).argmax()]
+                    if c.place and not c.place.near(g.low + (q[:, :2] + .5) * PLAN, -1.5 * PLAN).all():
+                        hole["goes_on"] = True                          # outside of the place
                     p.holes.append(hole)
         p.holes.sort(key=lambda h: (h["covered_by"] != "nothing", -h["square_m"]))
 
@@ -1026,11 +1109,17 @@ def upright(im, T):
     return im.transpose({90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}[turn]) if turn else im
 
 
+def shows(c, m):
+    """Whether a good part of what a map shows lies in the place"""
+    way, far = rays(m.cam, m.mm / 1000.)
+    return len(way) > 0 and c.place.near(c.frame.points(m.T[:3, 3] + way * far[:, None])).mean() > .3
+
+
 def raw_sheet(c, many):
     """(picture, words) of depth maps spread over the walk, as the phone gave them: nothing filtered. In each stretch the one that shows the most, so no close-ups."""
-    st, n = c.stream, len(c.maps)
+    st, there = c.stream, np.flatnonzero([m is not None and (not c.place or shows(c, m)) for m in c.maps])
     chosen = []
-    for a in np.array_split(np.arange(n), min(many, n)):
+    for a in np.array_split(there, max(1, min(many, len(there)))) if len(there) else []:
         a = [i for i in a if not st or c.rows[i].get("video") is not None] or list(a)
         far = [np.median(c.maps[i].mm[c.maps[i].mm > 0]) if (c.maps[i].mm > 0).any() else 0 for i in a[:: max(1, len(a) // 40)]]
         chosen.append(int(a[:: max(1, len(a) // 40)][int(np.argmax(far))]))
@@ -1111,8 +1200,8 @@ def flow(ims, width, gap):
 # ---- words
 
 def words_of(c):
-    say = [f"What the depth of {c.s.info['id']} shows (world {c.world})",
-           f"{len(c.maps)} depth maps {'of the recording' if c.stream else 'of photos, and the mesh that the phone made'}. Of their pixels {100 * c.share[2]:.0f}% are sure, {100 * c.share[1]:.0f}% medium and {100 * c.share[0]:.0f}% low: medium and low are called unsure here.",
+    say = [f"What the depth of {c.s.info['id']} shows (world {c.world})" + (f" {c.place}. Parts, holes and sections are numbered for this place alone" if c.place else ""),
+           f"{c.many()} depth maps {'of the recording' if c.stream else 'of photos, and the mesh that the phone made'}. Of their pixels {100 * c.share[2]:.0f}% are sure, {100 * c.share[1]:.0f}% medium and {100 * c.share[0]:.0f}% low: medium and low are called unsure here.",
            ("Feet, in the axes of the walk's own plan, as the walls have them" if c.same else "Feet, in axes of its own: too little sure depth to share those of the walls") + ". x to the right and y up in the pictures from above, z from the lowest floor. A part is what lies between places as narrow as a door, and is not always one room."]
     for g in c.groups:
         for p in g.parts:
@@ -1128,7 +1217,7 @@ def words_of(c):
             for h in in_feet(p.holes[:14]):
                 say.append("  " + (f"hole {h['number']}: " if h.get("number") else "") + f"{h['covered_by']} on {h['square_ft']:.0f} sq ft of the {h['in'].rstrip('s') if h['in'] == 'walls' else h['in']}"
                            + (f" ({h['side']} side)" if h.get("side") else "") + f", x {h['x'][0]:.1f} to {h['x'][1]:.1f}, y {h['y'][0]:.1f} to {h['y'][1]:.1f}"
-                           + (f", {h['above_floor'][0]:.1f} to {h['above_floor'][1]:.1f} over the floor" if "above_floor" in h else ""))
+                           + (f", {h['above_floor'][0]:.1f} to {h['above_floor'][1]:.1f} over the floor" if "above_floor" in h else "") + (", and goes on outside" if h.get("goes_on") else ""))
             if len(p.holes) > 14:
                 say.append(f"  and {len(p.holes) - 14} smaller places, in depth.json")
     others = [w["id"] for w in c.s.info.get("worlds") or [] if w["id"] != c.world]
@@ -1148,7 +1237,7 @@ def overview(c, maps, sections, pairs, words, side=2000):
     text = 15
     head = Image.new("RGB", (side - 30, 62), "white")
     d = ImageDraw.Draw(head)
-    say_at(d, (0, 0), f"Depth of {c.s.info['id']}", 24, halo=0)
+    say_at(d, (0, 0), f"Depth of {c.s.info['id']}" + (f" {c.place}" if c.place else ""), 24, halo=0)
     x = 0
     for k in (SURE, UNSURE, MESH):
         if (c.kind == k).any() or k == UNSURE:
@@ -1197,16 +1286,25 @@ def overview(c, maps, sections, pairs, words, side=2000):
     return out
 
 
-def run(s, out, world=None, say=print):
+def place_in(s, world, at=None, near=None):
+    """(Place, what walls.own gives) for a photo and a distance, or for x, y and a distance; all in feet, x and y of the walls' plan"""
+    own = walls.own(s, world, say=lambda *_: None)
+    if at:
+        photo, r = at
+        near = (*(own[0].points(photo.cam.origin[None])[0, :2] * FT), r)
+    return Place(*(v / FT for v in near)), own
+
+
+def run(s, out, world=None, say=print, at=None, near=None):
     world = world or s.main_world()
     if world not in [w["id"] for w in s.info.get("worlds") or []]:
         raise SystemExit(f"the capture has no world {world!r}")
     os.makedirs(out, exist_ok=True)
-    cloud = Cloud(s, world, say)
+    cloud = Cloud(s, world, say, *(place_in(s, world, at, near) if at or near else ()))
     say(".. finding the floors and the things")
     c = place_of(cloud)
     if not c.groups:
-        raise SystemExit("no place that somebody stood in can be made out of this depth")
+        raise SystemExit(f"the walk shows no free ground {c.place}" if c.place else "no place that somebody stood in can be made out of this depth")
     n, maps, sections, files = 0, [], [], []
 
     def keep(im, name):
@@ -1239,7 +1337,7 @@ def run(s, out, world=None, say=print):
                 ims = [v.draw(min(220, 2400 / max(v.size)), 20) for v in both]
                 keep(flow(ims, max(i.width for i in ims), 20), f"section-{l}.png")
                 sections.append(max(both, key=lambda v: len(np.unique(np.floor(np.c_[v.u, c.q[v.i, 2]] / .05) @ [1e6, 1]))))
-    pairs = raw_sheet(c, 20)
+    pairs = raw_sheet(c, 8 if c.place else 20)
     keep(draw_sheet(pairs, 2400, 385, 18), "raw.png")
     words = words_of(c)
     few = pairs[:: max(1, -(-len(pairs) // 7))]
@@ -1250,10 +1348,12 @@ def run(s, out, world=None, say=print):
     to_world[:3, :3] = c.frame.R.T
     to_world[:3, 3] = c.frame.R.T @ (c.frame.low + [0, 0, c.frame.floor])
     to_world[:3, :3] /= FT                                              # from feet on the plan to metres of the capture
-    told = plain(in_feet({"units": "feet", "capture": s.info["id"], "world": world, "maps": len(c.maps), "from": "recording" if c.stream else "photos and mesh", "confidence": dict(zip(("low", "medium", "high"), c.share)), "plan_to_world": to_world,
+    told = plain(in_feet({"units": "feet", "capture": s.info["id"], "world": world, "maps": c.many(), "from": "recording" if c.stream else "photos and mesh", "confidence": dict(zip(("low", "medium", "high"), c.share)), "plan_to_world": to_world,
                      "parts": [{"part": p.number, "stairs": bool(g.stairs), "floor": p.level, "ceiling_over_floor": p.height, "free_ground_square_m": p.square, "walked": p.when, "picture": g.number,
                                 "cover": p.cover, "holes": p.holes, "sections": [{"letter": l, "along": "xy"[k], "xy"[1 - k]: at, "from": lo, "to": hi} for l, (k, at, lo, hi) in zip(p.letters, p.cuts)]} for g in c.groups for p in g.parts],
                      "files": files}))
+    if c.place:
+        told["place"] = plain({"x": c.place.at[0] * FT, "y": c.place.at[1] * FT, "radius": c.place.r * FT})
     told["plan_to_world"] = to_world.round(6).tolist()                   # thousandths would be off by half an inch across a house
     json.dump(told, open(os.path.join(out, "depth.json"), "w"), indent=1)
     say(words)

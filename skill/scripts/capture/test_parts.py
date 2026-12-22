@@ -20,8 +20,10 @@ needs.packages()
 
 import numpy as np
 
+import depthview
 import fusion
 import roomcapture as rc
+import synth
 import walls
 
 
@@ -307,6 +309,11 @@ class LookedThrough(Case):
         self.assertTrue(blind[:, 37:].any() and not blind[:, :34].any())    # the upper rows have no depth
         self.assertTrue((seen >= through + blind).all() and seen[21:, :34].any())
 
+    def test_a_map_that_is_left_out_keeps_its_number(self):
+        """so that a place is looked at by the same maps as the whole walk: here every second of the four"""
+        m, p = self.maps[0], self.frame.back([[0, 2.2, 1.5], [0, 1.8, 1.5]])
+        self.assertEqual([a.tolist() for a in fusion.seen_through(p, [m, None, m, m], most=2)], [[2, 0], [0, 2]])
+
     def test_behind_a_face_nothing_is_seen(self):
         self.assertFalse(walls.looked_slowly(self.maps, self.frame, self.found)[1].any())
 
@@ -314,6 +321,49 @@ class LookedThrough(Case):
     def test_the_compiled_module_says_the_same(self):
         for a, b in zip(walls.looked(self.maps, self.frame, self.found), walls.looked_slowly(self.maps, self.frame, self.found)):
             np.testing.assert_array_equal(np.array(a), b)
+
+
+class Edge(Case):
+    def test_a_wall_has_one_length_wherever_the_cells_begin(self):
+        """a straight one that runs a little askew, so that its edge has steps, here or there as the cells happen to lie"""
+        x, y = np.mgrid[:60, :60]
+        for shift in (0, .3, .7):
+            out = depthview.facing(area := x + .1 * y < 30 + shift)
+            i = np.flatnonzero(np.arange(3600) % 60 // 20 == 1)                          # the middle third of it, 20 cells
+            steps = [(np.roll(area, -d, axis) < area).ravel()[i] * out[axis].ravel()[i].clip(0) for axis, d in ((0, 1), (1, 1))]
+            self.assertAlmostEqual(sum(a.sum() for a in steps) / 20, np.hypot(1, .1), delta=.03)
+
+
+class DepthOfAPlace(Case):
+    def test_says_what_the_whole_walk_says_there(self):
+        """on a walk through the two rooms of synth.py's house: 60 small maps, most of the second of this test"""
+        K, maps = np.array([[40., 0, 32], [0, 40, 24], [0, 0, 1]]), []
+        for i, f in enumerate(np.linspace(0, 1, 60)):
+            eye = np.array([1 + 5.2 * f, 1.4, 2.4 - 1.4 * abs(2 * f - 1.1)])
+            cam = rc.Camera(K, synth.pose(eye, eye + [np.cos(2.4 * i), (-.7, 0, .5)[i % 3], np.sin(2.4 * i)], 0), 64, 48)
+            z = synth.render(K, cam.T, 64, 48)[0]
+            maps.append((i / depthview.RATE, cam, z, np.where(z < 3.5, 2, 1).astype("u1"), None))
+        cloud = fusion.put_together([fusion.Map(t, cam, fusion.sure(z, conf), lambda: None) for t, cam, z, conf, _ in maps], .02, True)
+        for module, name, stand_in in ((depthview, "maps_of", lambda *_: (iter(maps), True)), (fusion, "kept", lambda *_, **__: cloud)):
+            self.addCleanup(setattr, module, name, getattr(module, name))
+            setattr(module, name, stand_in)
+        s = types.SimpleNamespace(info={"id": "walk"})
+        place, own = depthview.place_in(s, "a", near=(5., 8., 5.))
+        near, whole = depthview.Cloud(s, "a", lambda _: None, place, own), depthview.Cloud(s, "a", lambda _: None)
+        self.assertLess(near.many(), whole.many())
+        self.assertLess(len(near.p), len(whole.p))
+        whole.place, whole.own = place, own                                         # all of the walk was read, and the report is cut out of it
+        said = []
+        for c in near, whole:
+            depthview.place_of(c)
+            for g in c.groups:
+                g.number = 1
+                depthview.cover(g)
+                for p in g.parts:
+                    p.letters = []
+            said.append(depthview.words_of(c).split("\n", 3)[3])                      # below the lines that count the maps
+        self.assertIn("sq ft of free ground", said[0])
+        self.assertEqual(*said)
 
 
 if __name__ == "__main__":

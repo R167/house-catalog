@@ -29,7 +29,8 @@ The parts of start, alone:
 
 And:
 
-  roomcapture.py depth  S OUT [WORLD]        what the depth holds: OUT/overview.png, the same views larger, and in words what is covered and where the holes are
+  roomcapture.py depth  S OUT [WORLD] --at ID [FEET]    what the depth holds around the place where a photo was taken, or --near X,Y,FEET: OUT/overview.png, the same views larger,
+                                             and in words what is covered and where the holes are. Without a place: of the whole walk, in minutes
   roomcapture.py floors S                    the floors that were seen, and over which of them each press is
   roomcapture.py cloud  S OUT.ply [WORLD]    coloured point cloud of the photos' depth
   roomcapture.py map    S OUT.png [WORLD]    top-down plan with the marks
@@ -1381,7 +1382,7 @@ def limited(call, limit, told, stop=None):
 
 def together(free, minutes):
     """Whether start makes the photos and the walls at the same time, by the bytes of memory that are free (0 where there is one processor alone) and the minutes of depth.
-    Together they were measured to take 1.5 GB for 5 minutes and 2.2 GB for 14."""
+    Together they were measured to take 1.3 GB for 5 minutes and 2 GB for 14."""
     return free > 1.3e9 + .1e9 * minutes
 
 
@@ -1402,7 +1403,7 @@ def start(s, out):
     print(f"\n== being made now, {'at the same time' if both else 'one after the other, as this computer has little memory or one processor'}. Go on with what is above meanwhile")
     for _, title, _, file in parts:
         print(f"  {file}: {title}")
-    print(f"What the depth shows is not made here. Where point, box, quad, crop and sees do not answer a question: roomcapture.py depth {s.path} {at('depth')}")
+    print(f"What the depth shows is not made here. Where point, box, quad, crop and sees do not answer a question: roomcapture.py depth {s.path} {at('depth')} --at ID")
     sys.stdout.flush()
     limit = min(3600, 600 + 300 * long)                                  # seconds: several times what a walk takes
     say, stop, began = threading.Lock(), threading.Event(), time.monotonic()
@@ -1452,6 +1453,21 @@ def times(words):
     if not step > 0:
         raise argparse.ArgumentTypeError(f"{words!r} has no step over 0")
     return [lo] if hi is None else np.arange(lo, hi + 1e-6, step).tolist()
+
+
+def around(words):
+    """Feet around a place"""
+    if not re.fullmatch(r"\d{1,3}(\.\d+)?", words) or not 1 <= float(words) <= 100:
+        raise SystemExit(f"{words!r} is no distance: give the feet around the place, 1 to 100")
+    return float(words)
+
+
+def spot(words):
+    """X,Y,FEET"""
+    x, y, r = words.split(",") if words.count(",") == 2 else ("", "", "")
+    if not all(re.fullmatch(r"-?\d{1,4}(\.\d+)?", v) for v in (x, y)):
+        raise argparse.ArgumentTypeError(f"{words!r} is no place: give x, y and the feet around it, such as 12.5,3,6")
+    return float(x), float(y), around(r)
 
 
 class Parser(argparse.ArgumentParser):
@@ -1521,7 +1537,11 @@ def parser():
     command("map", "Plan from above with the walls and the marks: x to the right, z down.", ("OUT", dict(metavar="OUT.png")), world)
     command("fuse", "Every depth map put together, as PLY with normals. Metres, y up. Takes about 4 s for each minute of the walk, with colours 7.", ("OUT", dict(metavar="OUT.ply")),
             ("more", dict(nargs="*", metavar="WORLD | color | stills | rate=N", help="id of a world; color: with the colours of the video, which only missed.py cut --color photo needs; stills: only the photos' depth; rate=5: only so many of the recorded maps a second")))
-    command("depth", "What the depth holds, as pictures and in words. Feet, in the axes of walls. Takes about 15 s for each minute of the walk.", out, world)
+    command("depth", "What the depth holds, as pictures and in words. Feet, in the axes of walls. Takes about 15 s for each minute of the walk; for one place, with\n"
+            "--at or --near, about 7 s, and says the same about it.\n"
+            "  depth S OUT --at 0012         the place where photo 0012 was taken, 8 ft around\n"
+            "  depth S OUT --near 12.5,3,6   6 ft around x 12.5, y 3, as walls.png has them; write --near=-3,2,6 where it begins with a minus", out, world,
+            ("--at", dict(nargs="+", metavar=("ID", "FEET"), help="only the place where this photo was taken, and how far around it")), ("--near", dict(metavar="X,Y,FEET", type=spot, help="only the place at this x and y, and how far around it")))
     command("frames", "The sharpest picture of the video within a quarter of a second of each time, upright, with its camera in OUT/frames.json.", out,
             ("T", dict(nargs="+", type=times, help="second of the walk, or FROM-TO/STEP, such as 5-9/0.5")), sheet)
     import walls
@@ -1631,7 +1651,15 @@ def main(argv):
         say_problems(s)
     elif cmd == "depth":
         import depthview
-        depthview.run(s, a.OUT, s.world(a.WORLD))
+        at = None
+        if a.at:
+            if a.near or len(a.at) > 2:
+                sys.exit("depth: one place at a time, --at ID FEET or --near X,Y,FEET")
+            photo = s.still(a.at[0])
+            at, a.WORLD = (photo, around(a.at[1]) if len(a.at) > 1 else 8.), a.WORLD or photo.world
+            if s.world(a.WORLD) != photo.world:
+                sys.exit(f"photo {photo.id} is in world {photo.world}")
+        depthview.run(s, a.OUT, s.world(a.WORLD), at=at, near=a.near)
         say_problems(s)
     elif cmd == "frames":
         write_frames(s, a.OUT, sum(a.T, []), a.sheet)

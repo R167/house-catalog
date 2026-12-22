@@ -525,8 +525,8 @@ def paint(m, p, picture):
 
 
 def seen_through(p, maps, most=500):
-    """For each point: how many maps show it, and how many show something well behind it."""
-    maps = maps[:: max(1, len(maps) // most)]
+    """For each point: how many maps show it, and how many show something well behind it. A map that is None shows neither."""
+    maps = [m for m in maps[:: max(1, len(maps) // most)] if m is not None]
     if house_capture and len(p):
         return tuple(a.astype(np.int32) for a in house_capture.seen_through(np.ascontiguousarray(p, float), [(m.mm, m.cam.K, m.T) for m in maps]))
     yes, no, cubes = np.zeros(len(p), np.int32), np.zeros(len(p), np.int32), Cubes(p)

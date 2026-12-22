@@ -293,7 +293,7 @@ def depth_of(path, out, streamed):
     panes = [h for x in d["parts"] for h in x["holes"] if h["covered_by"] == "only unsure depth" and h["in"] == "walls"]
     yes("the window is the place that only unsure depth shows", len(panes) == 1)
     for h in panes:
-        check("its size, m2", h["square_ft"] * .3048 ** 2, .9, .3)          # 1.2 less its edge, where the wall beside it is sure
+        check("its size, m2", h["square_ft"] * .3048 ** 2, .83, .3)         # 1.2 x 1.0 less a cell at each side, where the wall beside it is sure
         check("its sill", h["above_floor"][0] * .3048, .9, .15)
         mid = (np.array([*h["middle"], 4.6, 1]) @ to.T)[:3]
         check("how far it is from where the window is", abs(((mid - synth.ORIGIN) @ synth.M)[2]), 0, .3)
