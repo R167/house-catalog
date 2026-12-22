@@ -9,10 +9,10 @@ Look closer, and measure:
 
   roomcapture.py frames S OUT T [T ...]      the sharpest video picture near each time (seconds, or FROM-TO/STEP), with its camera in OUT/frames.json; --sheet: also all on one picture
   roomcapture.py point  S ID X Y             3D point behind a pixel. Pixels are those of the upright photos that start and views write
-                        ... --on y=20        several pixels on a plane that is known, how far apart, and what the depth says there
+                        ... --on y=20        several pixels on a plane that is known, how far apart, and what the depth says there. X0,Y0,X1,Y1: a wall askew; depth: the surface seen there
                         --join ID X Y ID X Y one point that several photos show, and by how much each misses it
   roomcapture.py box    S ID X0 Y0 X1 Y1     size and place of the object in a box
-  roomcapture.py quad   S ID X Y X Y X Y X Y the same for a flat thing on a wall, by its corners (clockwise from top left)
+  roomcapture.py quad   S ID X Y X Y X Y X Y the same for a flat thing, by its corners (clockwise from top left), on the surface that the depth shows around them
   roomcapture.py crop   S OUT.jpg ID X0 Y0 X1 Y1 [ID ...]   parts of photos, cut from the full ones; --grid: lines with the pixels to give to the others
   roomcapture.py over   S OUT.jpg HOUSE.glb ID [ID ...] --place FILE    the model's edges over the photo, and the model beside it from the same place
   roomcapture.py path   S [T ...]            second by second where the camera was and which way it looked, with the photos
@@ -320,23 +320,110 @@ class Still:
                 rows.append({"distance": float(d.min()), **w.label()})
         return sorted(rows, key=lambda r: r["distance"])[:limit]
 
-    def measure_quad(self, quad, wall=None):
-        """A flat thing on a wall from its 4 view corners: top-left, top-right, bottom-right, bottom-left."""
-        rays = [self.cam.ray(*self.to_stored(x, y)) for x, y in quad]
-        o = self.cam.origin
-        if wall is None:
-            mid = unit(np.sum(rays, 0))
-            hits = [(np.linalg.norm(h - o), w) for w in self.s.walls(self.world) if (h := w.hit(o, mid)) is not None and w.spans(h, 0.3)]
-            if not hits:
-                return {"error": "no wall plane behind those corners"}
-            wall = min(hits, key=lambda h: h[0])[1]
-        c = [wall.hit(o, r) for r in rays]
-        if any(p is None for p in c):
-            return {"error": "a corner misses the wall"}
-        c = np.array(c)
-        width = (np.linalg.norm((c[1] - c[0])[[0, 2]]) + np.linalg.norm((c[2] - c[3])[[0, 2]])) / 2
-        height = (c[0][1] - c[3][1] + c[1][1] - c[2][1]) / 2
-        return self._placed({"shape": "flat on a wall", "wall": wall.label(), "width": width, "height": height, "depth": 0.0}, c)
+    def around(self, quad):
+        """What the depth, or else the phone's mesh, shows at the edge of a view quad and in it: points, the way each looks, which part of it each is at (0 to 3: along a side; 4: inside), and the source."""
+        q = np.asarray(quad, float)
+        ahead = np.roll(q, -1, 0) - q
+        long = np.linalg.norm(ahead, axis=1)
+        if long.min() < 1:
+            raise SystemExit("two of the corners are the same pixel")
+        out = np.stack([ahead[:, 1], -ahead[:, 0]], 1) / long[:, None]
+        out *= np.sign(((q + ahead / 2 - q.mean(0)) * out).sum(1))[:, None]
+        shape = (self.row.get("depth") or {}).get("shape") or (192, 256)
+        wide = max(.15 * min(long[0] + long[2], long[1] + long[3]) / 2, 5 * max(self.vw, self.vh) * self.scale / max(shape))
+
+        def parts(v):
+            off = np.stack([(v - c) @ n for c, n in zip(q, out)], -1)
+            return np.where(off.max(-1) < -wide, 4, off.argmax(-1)), off.max(-1) < wide
+        p, n = (g.reshape(-1, 3) for g in self.grid())
+        ok = np.isfinite(p[:, 0]) & np.isfinite(n[:, 0])
+        p, n = p[ok], n[ok]
+        if len(p):
+            x, y, _ = self.cam.project(p)
+            part, near = parts(np.stack(self.to_view(x, y), -1))
+            if near.sum() >= 40:
+                return p[near], n[near], part[near], "depth"
+        low, high = q.min(0) - wide, q.max(0) + wide
+        v = np.stack(np.meshgrid(*np.linspace(low, high, 14).T), -1).reshape(-1, 2)
+        part, near = parts(v)
+        hits = [(m["position"], m["normal"], k) for (x, y), k in zip(v[near], part[near]) if (m := self.s.mesh_hit(self.world, self.cam.origin, self.cam.ray(*self.to_stored(x, y))))]
+        p, n, part = (np.array(c) for c in zip(*hits)) if hits else (np.zeros((0, 3)), np.zeros((0, 3)), np.zeros(0, int))
+        return p, n, part, "mesh"
+
+    def flat(self, quad):
+        """The flat surfaces that a view quad may lie on, at any angle, the best first: planes fitted to the depth at its edges and in it, each with how it fits"""
+        p, n, part, source = self.around(quad)
+        if len(p) < 20:
+            return []
+        rng, some = np.random.default_rng(0), np.arange(len(p))
+        if len(p) > 4000:
+            some = rng.choice(len(p), 4000, False)
+        p, n, part = p[some], n[some], part[some]
+        tol = max(.02, .008 * np.median(np.linalg.norm(p - self.cam.origin, axis=1)))
+        many = np.maximum(np.bincount(part, minlength=5), 5)
+        share = lambda on: np.bincount(part[on], minlength=5) / many
+        seeds = rng.choice(len(p), min(len(p), 150), False)
+        tries = [share(abs((p - p[i]) @ n[i]) < 2 * tol).sum() for i in seeds]
+        found = []
+        for i in seeds[np.argsort(tries)[::-1][:40]]:
+            on = abs((p - p[i]) @ n[i]) < 2 * tol
+            for _ in range(5):
+                if on.sum() < 15:
+                    break
+                c = p[on].mean(0)
+                fits = [np.linalg.svd(p[on] - c, full_matrices=False)[2][2], np.append(np.linalg.svd((p[on] - c)[:, [0, 2]], full_matrices=False)[2][1], 0)[[0, 2, 1]], UP]
+                rough = [np.sqrt((((p[on] - c) @ w) ** 2).mean()) for w in fits]
+                k = next((k for k in (1, 2) if rough[k] < 1.25 * rough[0] + .002 or abs(fits[0] @ fits[k]) > .9986), 0)      # upright or level where the points allow it, or 3 degrees off: gravity is the best-known direction
+                w = fits[k]
+                on = abs((p - c) @ w) < tol
+            if on.sum() < 15:
+                continue
+            w = w * np.sign((self.cam.origin - c) @ w or 1)
+            plane = Plane(w, c @ w, None, source, p[on])
+            plane.n, plane.d = w, float(np.median(p[on] @ w))
+            plane.along = unit(np.cross(UP, w)) if abs(w[1]) < .99 else plane.along
+            each = share(on)
+            plane.score, plane.sides, plane.rough, plane.many = float(each.sum()), int((each[:4] > .3).sum()), float(np.std(p[on] @ w)), int(on.sum())
+            if plane.sides >= 2 and plane.score > 1.2:
+                found.append(plane)
+        out, ray = [], self.cam.ray(*self.to_stored(*np.mean(quad, 0)))
+        for f in sorted(found, key=lambda f: -f.score):
+            at = f.hit(self.cam.origin, ray)
+            if at is not None and all(abs(f.n @ g.n) < .985 or np.linalg.norm(at - g.at) > .05 for g in out):
+                f.at = at
+                out.append(f)
+        return out
+
+    def measure_quad(self, quad):
+        """A flat thing from its 4 view corners: top-left, top-right, bottom-right, bottom-left. It lies on the surface that the depth shows around them."""
+        o, rays = self.cam.origin, [self.cam.ray(*self.to_stored(x, y)) for x, y in quad]
+        sizes = []
+        for wall in self.flat(quad):
+            c = [wall.hit(o, r) for r in rays]
+            if any(p is None for p in c):
+                continue
+            c = np.array(c)
+            upright = abs(wall.n[1]) < 1e-6
+            long = lambda a, b: np.linalg.norm((c[a] - c[b])[[0, 2]] if upright else c[a] - c[b])
+            tall = lambda a, b: c[a][1] - c[b][1] if upright else np.linalg.norm(c[a] - c[b])
+            sizes.append((wall, c, (long(1, 0), long(2, 3)), (tall(0, 3), tall(1, 2))))
+        if not sizes:
+            return {"error": "no flat surface was seen around those corners: too little depth there, or it is not flat. Take another photo or a picture of the video that shows it from nearer or more from the front, or give `point` the wall with --on"}
+        wall, c, wide, high = sizes[0]
+        width, height = sum(wide) / 2, sum(high) / 2
+        doubt = []
+        for name, two in (("top and bottom", wide), ("left and right", high)):
+            if abs(two[0] - two[1]) > max(.03, .1 * max(two)):
+                doubt.append(f"its {name} differ in length by {100 * abs(two[0] - two[1]) / max(map(abs, two)):.0f}%, so a corner is wrong, or the surface is not the one it lies on")
+        for other, _, w, _ in sizes[1:]:
+            if other.score > .6 * wall.score and abs(sum(w) / 2 / width - 1) > .04:
+                doubt.append(f"another surface fits those corners nearly as well, and there it is {sum(w) / 2 / width:.2f} times as wide")
+                break
+        out = {"shape": "flat on a wall" if abs(wall.n[1]) < .3 else "flat", "wall": wall.label(), "width": width, "height": height, "depth": 0.0,
+               "fit": {"sides_of_4": wall.sides, "points": wall.many, "rough": wall.rough}}
+        if doubt:
+            out["doubt"] = "; ".join(doubt)
+        return self._placed(out, c)
 
     def measure_box(self, x0, y0, x1, y1):
         """The object in a view box. The box may include some floor and wall around it."""
@@ -1249,13 +1336,16 @@ def parser():
     command("point", "The surface point behind a pixel, as JSON. Metres, in the capture's axes, y up; or feet of the house with --place.\n\n"
             "  point S 0012 700 940                                         by the depth\n"
             "  point S 0012 700 900 730 980 --on y=20 --place walk.npz    where they meet a wall that is known, how far apart, and what the depth says\n"
+            "  point S 0012 700 900 730 980 --on 12.5,3,20.1,6.4 --place walk.npz    the same on a wall that runs askew, through two points of the plan\n"
+            "  point S 0012 700 900 730 980 --on depth --place walk.npz    or on the flat surface that the depth shows around them\n"
             "  point S --join 0012 700 940 0014 220 610 --place walk.npz       one point that several photos show, and by how much each misses it\n\n"
             "With several pixels, --on or --join it prints lines, not JSON.",
             ("ID", dict(help=photo_too[1]["help"])), ("XY", dict(nargs="+", metavar="X Y", help="pixel of the upright photo, as views writes it. Several pairs may follow; with --join, ID X Y of the next photos")),
-            ("--on", dict(metavar="z=4", help="a plane that the pixels lie on, in the units of the answer: feet of the house with --place, else metres with y up")), ("--join", dict(action="store_true", help="the same point in several photos")),
+            ("--on", dict(metavar="z=4", help="a plane that the pixels lie on, in the units of the answer: feet of the house with --place, else metres with y up. X0,Y0,X1,Y1: an upright wall through two points of the plan, at any angle (X0,Z0,X1,Z1 without --place); write --on=-3,2,5,6 where it begins with a minus. depth: the flat surface that the depth shows around the pixels")), ("--join", dict(action="store_true", help="the same point in several photos")),
             ("--model", dict(action="append", metavar="HOUSE.glb", help="says what of the model is behind each pixel, and whether the depth agrees. Needs --place. Again for each layer")), place)
     command("box", "Size and place of the object in a box, as JSON. Metres, or feet with --place. The box may include some floor and wall around it.", photo_too, *pixels("X0", "Y0", "X1", "Y1"), place)
-    command("quad", "A flat thing on a wall, by its four corners, clockwise from top left, as JSON. Metres, or feet with --place.", photo_too, *pixels("X1", "Y1", "X2", "Y2", "X3", "Y3", "X4", "Y4"), place)
+    command("quad", "A flat thing, by its four corners, clockwise from top left, as JSON. Metres, or feet with --place. The surface it lies on is fitted to the\n"
+            "depth at its edges, at any angle. fit says how well: rough is how far those points lie from it. Read doubt, if there is one.", photo_too, *pixels("X1", "Y1", "X2", "Y2", "X3", "Y3", "X4", "Y4"), place)
     command("crop", "Parts of photos, cut from the full picture, by the pixels of the views images. One is written as it is. Several are each made\n"
             "900 to 960 pixels long, under their names, and as many as fit go on a sheet: OUT.jpg, then OUT-2.jpg and on. All that are said are to be looked at.",
             ("OUT", dict(metavar="OUT.jpg")), ("what", dict(nargs="+", metavar="ID X0 Y0 X1 Y1", help="photo, or picture that frames wrote, and the box in it. Several may follow")),

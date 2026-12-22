@@ -57,7 +57,7 @@ def picture(s, id):
 
 # ---- in feet
 POINTS, WAYS = {"position", "center", "corners"}, {"normal"}
-LENGTHS = {"distance", "width", "height", "depth", "above_floor", "distance_from_camera", "bottom_above_floor", "top_above_floor"}
+LENGTHS = {"distance", "width", "height", "depth", "above_floor", "distance_from_camera", "bottom_above_floor", "top_above_floor", "rough"}
 
 
 def in_house(r, place):
@@ -107,29 +107,50 @@ def fits(t, place):
         raise SystemExit(f"photo {t.id} is in world {t.world}, and the place holds for {place.world}: the two are not joined")
 
 
-def plane(word):
-    m = re.fullmatch(r"([xyz])=(-?\d+(?:\.\d*)?|-?\.\d+)", word)
-    if not m:
-        raise SystemExit(f"--on {word!r} is no plane: give one such as z=4 or y=20")
-    return "xyz".index(m[1]), float(m[2])
+def plane(word, t, xy, a):
+    """The plane that --on names, in the units of the answer: a normal, how far along it, and what to call it"""
+    if m := re.fullmatch(r"([xyz])=(-?\d+(?:\.\d*)?|-?\.\d+)", word):
+        return np.eye(3)["xyz".index(m[1])], float(m[2]), word
+    if word == "depth":
+        low, high = np.min(xy, 0), np.max(xy, 0)
+        more = np.maximum(0, .04 * max(t.vw, t.vh) * t.scale - (high - low) / 2)      # around one pixel, or a line of them
+        (x0, y0), (x1, y1) = low - more, high + more
+        found = t.flat([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
+        if not found:
+            raise SystemExit("--on depth: no flat surface was seen around those pixels. Give the wall itself, such as --on 12.5,3,20.1,6.4")
+        n, p = a.ways(found[0].n), a.points(found[0].points)
+        turn = np.degrees(np.arctan2(-n[0], n[1] if a.place else n[2])) % 180
+        print(f"that surface: {found[0].many} points of the {found[0].source}, {a.small(found[0].rough * a.k)} rough" + (f"; its wall runs {turn:.1f} degrees from x" if abs(n[2 if a.place else 1]) < .1 else "; it is not upright"))
+        return n, float(np.median(p @ n)), "that surface"
+    try:
+        x0, y0, x1, y1 = (float(v) for v in word.split(","))
+        n = np.array([y0 - y1, x1 - x0, 0.]) if a.place else np.array([y0 - y1, 0., x1 - x0])
+        n /= np.linalg.norm(n) or float("nan")
+        if not np.isfinite([*n, x0, y0]).all():
+            raise ValueError
+    except ValueError:
+        raise SystemExit(f"--on {word!r} is no plane: give one such as z=4 or y=20, or X0,Y0,X1,Y1 for an upright wall through two points of the plan, or depth for the surface that the depth shows there")
+    return n, float(n @ ((x0, y0, 0) if a.place else (x0, 0, y0))), "that wall"
 
 
 def points(s, id, xy, place, on):
     """Where each pixel is: on a plane that is known, and by the depth"""
     t, a = picture(s, id), Axes(place)
     fits(t, place)
-    axis, at = plane(on) if on else (None, None)
-    print(f"photo {t.id}; {a.units}")
-    print(f"{'pixel':>15}   " + (f"{'where it meets ' + f'{on[:2]}{at:g}':29}" if on else "") + f"{'by the depth':29}" + "from the one before")
-    last = None
     for x, y in xy:
         t.inside(x, y)
+    print(f"photo {t.id}; {a.units}")
+    n, at, called = plane(on, t, xy, a) if on else (None, None, "")
+    print(f"{'pixel':>15}   " + (f"{'where it meets ' + called:29}" if on else "") + f"{'by the depth':29}" + "from the one before")
+    last = None
+    for x, y in xy:
         said = t.measure_point(x, y)
         seen = a.points(said["position"]) if said.get("position") is not None else None
         o, ray = a.points(t.cam.origin), a.ways(t.cam.ray(*t.to_stored(x, y)))
         words, here = "", seen
         if on:
-            far = (at - o[axis]) / ray[axis] if abs(ray[axis]) > 1e-6 else -1
+            steep = ray @ n
+            far = (at - o @ n) / steep if abs(steep) > 1e-6 else -1
             here = o + far * ray if far > 0 else None
             words = f"{a.text(here) if here is not None else 'it looks away from it':29}"
         words += f"{a.text(seen) if seen is not None else 'no depth there':29}"
@@ -138,8 +159,8 @@ def points(s, id, xy, place, on):
             off = np.linalg.norm(seen - o) - far
             if abs(off) > max(.04 * a.k, .02 * far):
                 words += f"   THE DEPTH IS {a.small(abs(off))} {'NEARER' if off < 0 else 'FARTHER'}: is it on that plane?"
-        if on and here is not None and abs(ray[axis]) < .2:
-            words += f"   seen flat: one pixel is {a.small(far / t.cam.K[0, 0] / t.scale / abs(ray[axis]))} there"
+        if on and here is not None and abs(steep) < .2:
+            words += f"   seen flat: one pixel is {a.small(far / t.cam.K[0, 0] / t.scale / abs(steep))} there"
         if said.get("source") == "mesh":
             words += "   (from the phone's mesh, less exact)"
         print(f"{x:7.1f} {y:7.1f}   {words.rstrip()}")
