@@ -2,8 +2,6 @@
 
 With HOUSE_CAPTURE_SCRIPTS set to the folder that has fusion.py, the cloud is also compared with the Python version."""
 import os
-import pathlib
-import subprocess
 import sys
 import threading
 import zlib
@@ -41,11 +39,15 @@ VIEWS = [view(i) for i in range(TURN)]
 MAPS = [(mm, K, T) for mm, T, _ in VIEWS]
 
 
-def cloud(**more):
+def filled(**more):
     f = hc.Fusion(2 * TURN, 0.0, 12.0, **more)
     for i, (mm, T, rgb) in enumerate(VIEWS * 2):
         f.add(i / 10, mm, K, T, 1.0, (rgb, K, T) if i % 2 else None)
-    return f.finish()
+    return f
+
+
+def cloud(**more):
+    return filled(**more).finish()
 
 
 def test_cloud():
@@ -206,39 +208,50 @@ def test_splat(shape, kind):
 
 
 def test_others_run_while_it_works():
-    """Python is not held up: another thread gets on during the work."""
+    """Python is not held up: another thread gets on during one long call. It takes a thread to see that."""
     ticks, done = [0], threading.Event()
 
     def tick():
         while not done.is_set():
             ticks[0] += 1
             done.wait(0.0005)
-    t = threading.Thread(target=tick)
+    f = filled()
+    t = threading.Thread(target=tick, daemon=True)
     t.start()
-    cloud()
-    done.set()
-    t.join(10)
-    assert ticks[0] > 5
+    try:
+        before = ticks[0]
+        f.finish()
+        during = ticks[0] - before
+    finally:
+        done.set()
+        t.join(5)
+    assert not t.is_alive(), "the other thread did not end"
+    assert during > 5
 
 
 SCRIPTS = os.environ.get("HOUSE_CAPTURE_SCRIPTS")
 
 
 @pytest.mark.skipif(not SCRIPTS, reason="HOUSE_CAPTURE_SCRIPTS is not set")
-def test_same_as_the_python_version(tmp_path):
+def test_same_as_the_python_version():
+    """The same maps through both, with something in the air that some of them show and others see through."""
     sys.path.insert(0, SCRIPTS)
     import fusion
-    import roomcapture
-    fusion.house_capture = None  # else fuse would use this very module
-    walk = tmp_path / "2030-01-01_100000-walk"
-    subprocess.run([sys.executable, "-I", pathlib.Path(SCRIPTS) / "synth.py", walk], check=True, stdout=subprocess.DEVNULL)
-    s = roomcapture.Session(f"{walk}.zip")
-    maps = list(fusion.stream_maps(s, s.main_world()))
+    from roomcapture import Camera
+    fusion.house_capture = None  # else it would use this very module
+    maps = []
+    for i, (mm, T, rgb) in enumerate(VIEWS):
+        mm, cam = mm.copy(), Camera(K, T, W, H)
+        if i in (10, 11, 12):
+            mm[30:60, 40:80] //= 2
+        shown = (rgb, cam) if i % 2 else None
+        maps.append(fusion.Map(i / 10, cam, mm / 1000, np.full(mm.shape, 2), lambda shown=shown: shown, 1.0 if i % 3 else 0.4))
     f = hc.Fusion(len(maps), maps[0].t, maps[-1].t)
-    for m in maps:
-        shown = m.picture()
-        f.add(m.t, m.mm, m.cam.K, m.cam.T, m.strong, shown and (shown[0], shown[1].K, shown[1].T))
-    got, want = f.finish(), fusion.fuse(s, say=lambda *_: None)
-    assert len(got["p"]) == len(want["p"])
+    for m, (_, T, rgb) in zip(maps, VIEWS):
+        f.add(m.t, m.mm, K, T, m.strong, m.picture() and (rgb, K, T))
+    got, want = f.finish(), fusion.put_together(maps, fusion.VOXEL, True)
+    for n in ("cells", "drawn", "seen_through", "alone", "seen_once"):
+        assert got[n] == want[n] > 0
+    assert len(got["p"]) == len(want["p"]) > 100_000
     assert abs(got["p"] - want["p"]).max() < 1e-6 and abs(got["n"] - want["n"]).max() < 1e-5
     assert abs(got["c"].astype(int) - want["c"]).max() <= 1 and (got["maps"] == want["maps"]).all()

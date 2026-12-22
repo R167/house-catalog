@@ -33,7 +33,7 @@ env:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,7 +55,7 @@ jobs:
           - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, compatibility: manylinux_2_28 }
           - { runner: ubuntu-24.04, target: aarch64-apple-darwin, compatibility: "off" }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -70,15 +70,13 @@ jobs:
           --target ${{ matrix.target }} --compatibility ${{ matrix.compatibility }} --out dist
       # One wheel serves every Python from 3.11 on, so the oldest and the newest are tried. The cloud is compared with the skill's own.
       - if: ${{ !contains(matrix.target, 'apple') }}
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - if: ${{ !contains(matrix.target, 'apple') }}
-        run: pip install dist/*.whl pytest pillow && HOUSE_CAPTURE_SCRIPTS=$PWD/../skill/scripts/capture pytest python
+        run: pip install dist/*.whl pytest pytest-timeout pillow && HOUSE_CAPTURE_SCRIPTS=$PWD/../skill/scripts/capture pytest python
       - if: ${{ !contains(matrix.target, 'apple') }}
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
       - if: ${{ !contains(matrix.target, 'apple') }}
-        run: pip install dist/*.whl pytest pillow && HOUSE_CAPTURE_SCRIPTS=$PWD/../skill/scripts/capture pytest python
+        run: pip install dist/*.whl pytest pytest-timeout pillow && HOUSE_CAPTURE_SCRIPTS=$PWD/../skill/scripts/capture pytest python
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wheel-${{ matrix.target }}

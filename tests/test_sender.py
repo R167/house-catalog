@@ -55,6 +55,40 @@ async def start(
     await until(lambda: receiver.value(LOCK))
 
 
+class Clock:
+    """The sender's clock. It goes with the real one, and a test can move it on."""
+
+    def __init__(self) -> None:
+        """Begin at the real time."""
+        self.ahead = 0.0
+
+    def __call__(self) -> float:
+        """Return the time, as monotonic() does."""
+        return time.monotonic() + self.ahead
+
+    async def move(self, entry: MockConfigEntry, seconds: float) -> None:
+        """Let time pass, and wait until what is due by then has been sent."""
+        self.ahead += seconds
+        it = entry.runtime_data
+        it._wake.set()
+        # It clears this when it has looked at the clock and has nothing to send.
+        await until(lambda: not it._wake.is_set() and not it._reporting)
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    """Give the sender a clock that the test moves."""
+    it = Clock()
+    monkeypatch.setattr(sender, "monotonic", it)
+    return it
+
+
+def sending() -> asyncio.Task[None]:
+    """Return the task that sends."""
+    (task,) = [t for t in asyncio.all_tasks() if t.get_name() == DOMAIN]
+    return task
+
+
 async def test_start(
     hass: HomeAssistant, entry: MockConfigEntry, receiver: Receiver
 ) -> None:
@@ -121,6 +155,7 @@ async def test_scene(
     lamps: Callable[[str], None],
     entry: MockConfigEntry,
     receiver: Receiver,
+    clock: Clock,
 ) -> None:
     """Lights arrive when they are switched, many in one message."""
     await start(hass, entry, receiver)
@@ -131,7 +166,7 @@ async def test_scene(
     assert len(receiver.reports[-1]["values"]["values"]) == len(LAMPS)
     # Only its brightness: the catalog doesn't get that.
     hass.states.async_set(LAMPS[0], "on", {"brightness": 100})
-    await asyncio.sleep(3.5)
+    await clock.move(entry, sender.APART + 1)
     assert len(receiver.reports) == before + 1
 
 
@@ -185,19 +220,18 @@ async def test_flapping(
 
 
 async def test_measured(
-    hass: HomeAssistant, entry: MockConfigEntry, receiver: Receiver
+    hass: HomeAssistant, entry: MockConfigEntry, receiver: Receiver, clock: Clock
 ) -> None:
     """A temperature waits, and goes with a lock that changed."""
     await start(hass, entry, receiver)
     hass.states.async_set(
         "sensor.hall_temperature", "70", {"unit_of_measurement": "°F"}
     )
-    await asyncio.sleep(3.5)
+    await clock.move(entry, sender.APART + 1)
     assert len(receiver.reports) == 2
-    changed = time.monotonic()
     hass.states.async_set(LOCK, "unlocked")
-    await until(lambda: receiver.value(LOCK).get("yes") is False)
-    assert time.monotonic() - changed < 5
+    await clock.move(entry, sender.GATHER)
+    assert receiver.value(LOCK)["yes"] is False
     assert receiver.reports[-1]["values"]["full"] is False
     assert len(receiver.reports[-1]["values"]["values"]) == 2
 
@@ -282,13 +316,14 @@ async def test_other_copy(
 ) -> None:
     """A second copy with the same key stops, and says so."""
     await start(hass, entry, receiver)
+    task = sending()
     receiver.fail = "aborted"
     hass.states.async_set(LOCK, "unlocked")
-    await until(lambda: ir.async_get(hass).async_get_issue(DOMAIN, "other_copy"))
+    async with asyncio.timeout(8):
+        await task
+    assert ir.async_get(hass).async_get_issue(DOMAIN, "other_copy")
     receiver.fail = None
     before = len(receiver.reports)
-    await asyncio.sleep(1)
-    assert len(receiver.reports) == before
     await hass.config_entries.async_reload(entry.entry_id)
     await until(lambda: len(receiver.reports) > before)
     assert not ir.async_get(hass).async_get_issue(DOMAIN, "other_copy")
@@ -379,15 +414,19 @@ async def test_too_much(
 
 
 async def test_unload_and_remove(
-    hass: HomeAssistant, entry: MockConfigEntry, receiver: Receiver
+    hass: HomeAssistant, house: House, entry: MockConfigEntry, receiver: Receiver
 ) -> None:
     """Nothing runs after unloading, and removing gives up the key."""
     await start(hass, entry, receiver)
+    it, task = entry.runtime_data, sending()
     assert await hass.config_entries.async_unload(entry.entry_id)
-    before = len(receiver.reports)
+    assert task.done()
+    # Nor does it listen any more.
+    it._wake.clear()
     hass.states.async_set(LOCK, "unlocked")
-    await asyncio.sleep(2)
-    assert len(receiver.reports) == before
+    house.device("Sink", "Hall")
+    await hass.async_block_till_done()
+    assert not it._wake.is_set()
     await hass.config_entries.async_remove(entry.entry_id)
     assert receiver.disconnected
 

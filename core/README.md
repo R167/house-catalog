@@ -46,10 +46,10 @@ These functions do single steps of the work. `help(house_capture)` describes the
 The number of threads never changes the result, down to the last bit.
 
 The library replaces a slower numpy version, which remains the reference. Both give the same points, colors and map counts, with
-positions within 0.01 µm. This was checked on a generated walk of 34 seconds, which a test repeats, and on one recording of
-4 minutes. Another recording may differ at single points. Both versions add in 64 bits but not in the same order, so the last
-digit of a sum can differ. Where a point lies exactly on the border of a cell, that digit decides which cell it goes to, and
-the points within a few centimeters then move by some micrometers.
+positions within 0.01 µm. This was checked on a generated walk of 34 seconds and on one recording of 4 minutes, and a test
+compares them on an invented room. Another recording may differ at single points. Both versions add in 64 bits but not in the
+same order, so the last digit of a sum can differ. Where a point lies exactly on the border of a cell, that digit decides
+which cell it goes to, and the points within a few centimeters then move by some micrometers.
 
 ## Limits
 
@@ -65,12 +65,12 @@ Memory use depends on the size of the house, not on the length of the walk.
 
 ```bash
 (cd crates && cargo test --release)
-pip install maturin pytest pillow
+pip install maturin pytest pytest-timeout pillow
 maturin develop --release -m python/Cargo.toml        # in a virtual environment
 pytest python
 ```
 
-To compare with the numpy version as well, set `HOUSE_CAPTURE_SCRIPTS=$PWD/../skill/scripts/capture`. It needs ffmpeg.
+To compare with the numpy version as well, set `HOUSE_CAPTURE_SCRIPTS=$PWD/../skill/scripts/capture`.
 
 ## Wheels
 
@@ -88,7 +88,7 @@ publishes nothing.
 The workflow has no Mac to run it on. Test it on a Mac before a release:
 
 ```bash
-python3 -m venv try && try/bin/pip install house_capture-*-macosx_11_0_arm64.whl pytest pillow
+python3 -m venv try && try/bin/pip install house_capture-*-macosx_11_0_arm64.whl pytest pytest-timeout pillow
 try/bin/pytest python
 ```
 

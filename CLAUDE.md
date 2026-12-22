@@ -2,6 +2,8 @@
 
 [README.md](README.md) says what is in each folder. Each part has its own documentation: [app](app/README.md), [skill](skill/SKILL.md), [library](core/README.md), [integration](custom_components/house_catalog/README.md).
 
+**Before you write a test, or code that waits, starts a thread or a process, read [REVIEW.md](REVIEW.md).** Every change is reviewed against it.
+
 ## This repository is public
 
 - Anybody can read every file, picture, commit message, branch and tag that is pushed, and a later commit does not take anything back. Pushing is for the owner to ask for.
