@@ -294,11 +294,15 @@ class Sender:
             self._wake.clear()
             if self.connection.error and not self._waiting:
                 return
-            try:
-                async with asyncio.timeout(left):
-                    await self._wake.wait()
-            except TimeoutError:
-                return
+            await self._woken(left)
+
+    async def _woken(self, seconds: float) -> None:
+        """Wait so long, or until there is news. Tests put their clock here."""
+        try:
+            async with asyncio.timeout(seconds):
+                await self._wake.wait()
+        except TimeoutError:
+            pass
 
     async def _connect(self) -> None:
         """Open a connection, if there is none and it is time to try."""
