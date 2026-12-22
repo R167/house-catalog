@@ -133,5 +133,5 @@ def _read(piece, files, at, w, h, code, problems):
         heard = words.read(200)
         if left:
             problems.append(f"{len(left)} pictures of the video, the first at {at[left[0]] / 1e6:.1f} s, cannot be read: ffmpeg ended with {code}, {said(heard)}")
-        elif heard:                                                     # it fills in what is broken from the pictures before
-            problems.append(f"the video is damaged between {at[piece[0]] / 1e6:.1f} and {at[piece[-1]] / 1e6:.1f} s, and pictures from there can show an earlier moment: ffmpeg says {said(heard)}")
+        elif heard:                                                     # it fills in what is broken from the pictures before. It reads some 20 pictures on past the last, and speaks of those too
+            problems.append(f"the video is damaged between {at[piece[0]] / 1e6:.1f} and {at[piece[-1]] / 1e6:.1f} s or soon after, and pictures from there can show an earlier moment: ffmpeg says {said(heard)}")
