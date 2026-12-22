@@ -1,5 +1,6 @@
 """The model of the house seen from the camera of a photo: its edges over the photo, and what of it is behind a pixel. Commands over and point --model of roomcapture.py."""
 import ctypes
+import functools
 import os
 import sys
 
@@ -56,6 +57,14 @@ def say_left_out(files, model):
               "what only it holds, such as railings or furniture, seems to be missing without it.")
 
 
+@functools.lru_cache(1)
+def opened(files):
+    """A model and its sides, read once for all questions about it"""
+    model = parts(files)
+    say_left_out(files, model)
+    return model, sides(model)
+
+
 def named(part):
     """its name, and the level or group that it is in"""
     return part["name"] + "".join(f" in {c}" for c in part["chain"][1:-1][:1])
@@ -86,9 +95,7 @@ def behind(model, tris, place, t, x, y, most=3):
 
 def say_behind(s, seen, place, files):
     """Each pixel, of one photo or of several: the parts of the model behind it, and by how much the depth differs from the first"""
-    shown, model = measure.pictures(s, seen, place), parts(files)
-    say_left_out(files, model)
-    tris = sides(model)
+    shown, (model, tris) = measure.pictures(s, seen, place), opened(tuple(files))
     for id, x, y in seen:
         t = shown[id]
         seen, met = t.point_at(x, y).get("position"), behind(model, tris, place, t, x, y)
@@ -188,8 +195,7 @@ def over(s, out, words, place):
         lib = look.rasterizer()
     except (OSError, __import__("subprocess").CalledProcessError):
         raise SystemExit("over needs a C compiler, cc")
-    model, cells = parts(files), []
-    say_left_out(files, model)
+    (model, _), cells = opened(tuple(files)), []
     for id in ids:
         t = measure.picture(s, id)
         measure.fits(t, place)

@@ -27,11 +27,17 @@ def test_what_is_behind_a_pixel_the_nearest_first():
     assert [round(far, 1) for far, _, _ in over.behind(twice, over.sides(twice), HOME, t, 199.5, 149.5)] == [7.0]      # its near side
 
 
+@pytest.fixture(autouse=True)
+def read_anew():
+    over.opened.cache_clear()
+
+
 def test_it_says_whether_the_depth_agrees(monkeypatch, capsys):
     s = made.capture(made.still(boxes=[([-9, -9, -9], [9, 9, -10 / FT])]))
     for model, says in (([part("wall", 10)], "the depth agrees\n"), ([part("wall", 12)], "THE DEPTH IS 24 in NEARER than wall"), ([part("glass", 6), part("wall", 10)], "the depth agrees with wall"), ([part("wall", -3)], "the model has nothing there")):
         monkeypatch.setattr(over, "parts", lambda files: model)
         monkeypatch.setattr(over, "say_left_out", lambda *_: None)
+        over.opened.cache_clear()
         over.say_behind(s, [("0001", 199.5, 149.5)], HOME, ["house.glb"])
         assert says in capsys.readouterr().out
 

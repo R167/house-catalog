@@ -12,6 +12,7 @@ Look closer, and measure:
                         ... --on y=20        several pixels on a plane that is known, how far apart, and what the depth says there. X0,Y0,X1,Y1: a wall askew; depth: the surface seen there
                         --each ID X Y ID X Y many points of several photos in one call, which takes hardly longer than one point; or a file of them. With --model HOUSE.glb: what is behind each
                         --join ID X Y ID X Y one point that several photos show, and by how much each misses it
+  roomcapture.py ask    S FILE               many of these questions in one call, one on each line, each answered under its name; - for what is piped in
   roomcapture.py box    S ID X0 Y0 X1 Y1     size and place of the object in a box
   roomcapture.py quad   S ID X Y X Y X Y X Y the same for a flat thing, by its corners (clockwise from top left), on the surface that the depth shows around them
   roomcapture.py crop   S OUT.jpg ID X0 Y0 X1 Y1 [ID ...]   parts of photos, cut from the full ones; --grid: lines with the pixels to give to the others
@@ -35,7 +36,7 @@ And:
   roomcapture.py cloud  S OUT.ply [WORLD]    coloured point cloud of the photos' depth
   roomcapture.py map    S OUT.png [WORLD]    top-down plan with the marks
 
-COMMAND --help says more. Lengths are metres, but feet in marks, walls and depth, which share one frame. With --place FILE, point, box, quad, path and sees speak feet of the house, z up. FILE is the
+COMMAND --help says more. Lengths are metres, but feet in marks, walls and depth, which share one frame. With --place FILE, ask, point, box, quad, path and sees speak feet of the house, z up. FILE is the
 walk.npz of missed.py align or of walls --house, or the capture's record from the catalog as JSON, if it has frame_x, frame_y, frame_z and frame_rotation.
 The parts of a model, by name, material and how far each reaches: model/look.py HOUSE.glb --list.
 
@@ -1553,6 +1554,15 @@ def parser():
             ("ID", dict(help=photo_too[1]["help"])), ("XY", dict(nargs="*", metavar="X Y", help="pixel of the upright photo, as views writes it. Several pairs may follow; with --join and --each, ID X Y of the next ones")),
             ("--on", dict(metavar="z=4", help="a plane that the pixels lie on, in the units of the answer: feet of the house with --place, else metres with y up. X0,Y0,X1,Y1: an upright wall through two points of the plan, at any angle (X0,Z0,X1,Z1 without --place); write --on=-3,2,5,6 where it begins with a minus. depth: the flat surface that the depth shows around the pixels")), ("--join", dict(action="store_true", help="the same point in several photos")), ("--each", dict(action="store_true", help="other points, each with its photo: ID X Y ID X Y; or a file with one on each line, - for what is piped in")),
             ("--model", dict(action="append", metavar="HOUSE.glb", help="says what of the model is behind each pixel, and whether the depth agrees. Needs --place. Again for each layer")), place)
+    command("ask", "Many questions in one call, which opens the walk once. FILE has one on each line: a name if you like, then point, box, quad, crop, over, sees,\n"
+            "frames or path as you would type it, without the capture and --place. - takes them from a pipe. Each answer stands under its name. A line that\n"
+            "is wrong says why, and the others are answered.\n\n"
+            "  outlet: point 0012 700 940\n"
+            "  shelf: point 0012 700 900 1130 910 --on y=20\n"
+            "  lamp: point --join 0012 700 940 0014 220 610\n"
+            "  door: quad 0012 500 400 900 420 890 1200 510 1220\n"
+            "  labels: crop OUT.jpg 0012 500 700 800 1100 0014 200 600 260 640",
+            ("FILE", dict(help="the questions, or -")), ("--model", dict(action="append", default=[], metavar="HOUSE.glb", help="for each over, and for each point without --on or --join, which then says where it is and what of the model is behind it. Needs --place. Again for each layer")), place)
     command("box", "Size and place of the object in a box, as JSON. Metres, or feet with --place. The box may include some floor and wall around it.", photo_too, *pixels("X0", "Y0", "X1", "Y1"), place)
     command("quad", "A flat thing, by its four corners, clockwise from top left, as JSON. Metres, or feet with --place. The surface it lies on is fitted to the\n"
             "depth at its edges, at any angle. fit says how well: rough is how far those points lie from it. Read doubt, if there is one.", photo_too, *pixels("X1", "Y1", "X2", "Y2", "X3", "Y3", "X4", "Y4"), place)
@@ -1599,11 +1609,21 @@ def main(argv):
     if getattr(a, "place", None) and cmd != "walls":                      # before any photo is opened: a drift in it moves their cameras
         import place as places
         place = places.load(a.place, s)
+    if cmd != "ask":
+        return answer(s, a, place)
+    import ask
+    if wrong := ask.ask(s, read(a.FILE), place, a.model):
+        sys.exit(f"not answered: line {', '.join(map(str, wrong))} of {a.FILE}")
+
+
+def answer(s, a, place, say=None):
+    """One command, as the parser gives it. say: prints what one that answers in JSON has found"""
+    cmd = a.command
 
     def measured(t, r):
         """One answer as JSON, in the units that were asked for"""
         measure.fits(t, place)
-        print_json(measure.in_house(r, place))
+        (say or print_json)(measure.in_house(r, place))
     if cmd == "start":
         start(s, a.OUT)
     elif cmd == "info":
@@ -1714,6 +1734,14 @@ def numbers(words):
         return [float(w) for w in words]
     except ValueError:
         sys.exit(f"{' '.join(words)}: a pixel is two numbers, X Y")
+
+
+def read(name):
+    """A file, or what is piped in"""
+    try:
+        return sys.stdin.read() if name == "-" else open(name, encoding="utf-8").read()
+    except (OSError, UnicodeDecodeError) as e:
+        sys.exit(f"{name}: {getattr(e, 'strerror', None) or 'no text'}")
 
 
 def listed(name):
