@@ -1,0 +1,407 @@
+"""walls.py: the turn of the walls, the faces, what is no wall, the openings, where that is in the house, and the rows for the fit."""
+import json
+import pathlib
+import sys
+import tomllib
+from types import SimpleNamespace as Some
+
+import numpy as np
+import pytest
+from PIL import Image
+
+import fusion
+import walls
+from place import Place
+from roomcapture import Camera
+
+FT = walls.FT
+
+
+def patch(k, at, sign, along, up, step=.04, lean=0.):
+    """Points of an upright wall x = at (k 0) or y = at (k 1) that looks along sign, on the plan in metres, and the way they look"""
+    a, z = (v.ravel() for v in np.meshgrid(np.arange(*along, step) + step / 2, np.arange(*up, step) + step / 2))
+    p = np.zeros((len(a), 3))
+    p[:, k], p[:, 1 - k], p[:, 2] = at + np.tan(np.radians(lean)) * (a - along[0]), a, z
+    return p, np.tile(np.eye(3)[k] * sign, (len(p), 1))
+
+
+def level(z, sign, x, y, step=.05):
+    a, b = (v.ravel() for v in np.meshgrid(np.arange(*x, step), np.arange(*y, step)))
+    return np.c_[a, b, np.full(len(a), z)], np.tile([0., 0, sign], (len(a), 1))
+
+
+def both(*pieces):
+    return tuple(np.concatenate(v) for v in zip(*pieces))
+
+
+def names(found):
+    return {f["way"]: f for f in found}
+
+
+# ---- the turn, and small helpers
+
+def round_a_room(turn, wide=4., deep=3.):
+    """four walls round a room, in the capture's axes, turned to the left by so many degrees"""
+    p, n = both(patch(0, 0, 1, (0, deep), (0, 2)), patch(0, wide, -1, (0, deep), (0, 2)), patch(1, 0, 1, (0, wide), (0, 2)), patch(1, deep, -1, (0, wide), (0, 2)))
+    frame = walls.Frame(np.radians(turn), 0)
+    return frame.back(p), n @ frame.R
+
+
+@pytest.mark.parametrize("turn", [0, 23, 61.3])
+def test_heading_is_the_turn_of_the_walls(turn):
+    got = np.degrees(walls.heading(*round_a_room(turn)))
+    assert abs((got - turn + 45) % 90 - 45) < .1
+
+
+def test_heading_near_a_turn_that_is_known():
+    assert abs(np.degrees(walls.heading(*round_a_room(23), about=np.radians(20))) - 23) < .1
+
+
+def test_the_points_that_are_drawn_are_the_same_in_another_order_and_with_one_less():
+    """The turn of a large cloud is that of some 200,000 of its points, and may not jump when one is gone"""
+    p = np.random.default_rng(1).normal(0, 3, (2000, 3)).astype("f4")
+    n = walls.lot(p)
+    assert (walls.lot(p[::-1])[::-1] == n).all() and (walls.lot(p[1:]) == n[1:]).all()
+    assert abs(n.mean() - .5) < .03 and n.min() >= 0 and n.max() < 1
+
+
+def test_heading_draws_from_a_large_cloud_by_place(monkeypatch):
+    p, n = round_a_room(23)
+    drawn = []
+    monkeypatch.setattr(walls, "lot", lambda p: drawn.append(len(p)) or np.zeros(len(p)))
+    walls.heading(p, n)
+    assert drawn == [len(p)]
+
+
+def test_runs_join_over_small_holes():
+    assert walls.runs(np.array([0, 1, 1, 0, 1, 0, 0, 0, 1], bool), 1) == [[1, 4], [8, 8]]
+
+
+def test_a_hole_reaches_to_the_wall_beside_it_if_that_is_near():
+    full = np.array([1, 0, 0, 0, 0, 0, 1], bool)
+    assert walls.to_wall(full, 2, 4, 3) == (1, 5)
+    assert walls.to_wall(full, 3, 3, 1) == (3, 3)
+
+
+def test_levels_are_floor_and_ceiling_largest_first():
+    p, n = both(level(0, 1, (0, 4), (0, 3)), level(.7, 1, (0, 1.5), (0, 1)), level(2.5, -1, (0, 4), (0, 3)))
+    floors, (ceiling,) = walls.levels(p, n, 1), walls.levels(p, n, -1)
+    assert np.allclose([f[0] for f in floors], [0, .7]) and abs(floors[0][1] - 12) < .5
+    assert abs(ceiling[0] - 2.5) < .001
+
+
+def test_the_ground_is_the_lowest_large_floor():
+    p, n = both(level(-1.4, 1, (0, 4), (0, 3)), level(-.7, 1, (0, 4), (0, 3.5)), level(-3, 1, (0, 1), (0, 1.2)))
+    frame = walls.Frame(0, 0)
+    _, floors = walls.ground(frame, frame.back(p), n @ frame.R)
+    assert abs(frame.floor + 1.4) < .001
+    assert np.allclose(sorted(f[0] for f in floors), [-1.6, 0, .7])
+
+
+def test_a_walk_without_a_floor_is_refused():
+    with pytest.raises(SystemExit, match="no floor was seen"):
+        walls.ground(walls.Frame(0, 0), *round_a_room(0))
+
+
+# ---- faces
+
+def test_faces_of_a_room_and_nothing_else():
+    """a doorway of .8 m, nearly up to the ceiling, in the wall y = 0, and a table of .6 m"""
+    p, n = both(patch(0, 0, 1, (0, 3), (0, 2.5)), patch(0, 4, -1, (0, 3), (0, 2.5)), patch(1, 3, -1, (0, 4), (0, 2.5)),
+                patch(1, 0, 1, (0, 1), (0, 2.5)), patch(1, 0, 1, (1.8, 4), (0, 2.5)), patch(1, 0, 1, (1, 1.8), (2.3, 2.5)), patch(0, 2, 1, (1, 2), (0, .6), .02))
+    found = walls.faces(p, n, 2.5)
+    assert sorted(f["way"] for f in found) == ["+x", "+y", "-x", "-y"]
+    by = names(found)
+    assert np.allclose([by[w]["at"] for w in ("+x", "-x", "+y", "-y")], [0, 4, 0, 3], atol=.002)
+    assert np.allclose([by["+y"]["lo"], by["+y"]["hi"], by["+y"]["top"]], [0, 4, 2.5], atol=.05)
+    assert not by["+y"]["grid"][24:32, 5:40].any() and by["+y"]["grid"][:18, 5:40].all()
+
+
+def test_a_face_that_leans_says_by_how_much():
+    f, = walls.faces(*patch(0, 0, 1, (0, .9), (0, 2.5), lean=2), 2.5)
+    assert abs(f["lean"] - 2) < .1 and f["rough"] < .003
+
+
+def test_a_second_layer_of_a_wall_is_none_of_its_own():
+    wall = dict(way="+x", at=1., lo=0., hi=4., area=9.)
+    kept = walls.merge([dict(wall, at=1.05, lo=1., hi=2., area=1.), dict(wall), dict(wall, at=1.5, area=2.)])
+    assert [f["at"] for f in kept] == [1., 1.5]
+    assert kept[0]["second"] == round(.05 * FT * 12, 2) and "second" not in kept[1]
+    f, = walls.faces(*both(patch(0, 1, 1, (0, 4), (0, 2.5)), patch(0, 1.05, 1, (1, 2), (0, 2))), 2.5)
+    assert abs(f["second"] - 1.97) < .1
+
+
+def seen_by_nobody(found):
+    for f in found:
+        f["seen"] = f["through"] = f["blind"] = np.zeros(f["grid"].shape, int)
+    return found
+
+
+def test_a_line_on_a_round_tank_is_said_to_be_one_and_measures_nothing():
+    """a tank of .9 m round 4, 2, whose points look all ways, before a wall x = 0 whose directions are off by a degree or two"""
+    p, n = patch(0, 0, 1, (0, 4), (0, 2.5))
+    off = np.radians(1.5) * np.resize([-1, 0, 1], len(p))
+    a, z = (v.ravel() for v in np.meshgrid(np.pi + np.arange(-1, 1, .02), np.arange(0, 2.5, .02)))
+    tank = np.c_[4 + .9 * np.cos(a), 2 + .9 * np.sin(a), z], np.c_[np.cos(a), np.sin(a), 0 * a]
+    p, n = both((p, np.c_[np.cos(off), np.sin(off), 0 * off]), tank)
+    found = seen_by_nobody([f for f in walls.faces(p, n, 2.5) if f["axis"] == 0])
+    assert {f["way"]: "not_flat" in f for f in found} == {"+x": False, "-x": True}
+    rows, _ = walls.report(found, p, n, [])
+    assert not walls.pairs(rows, {})
+
+
+def test_walls_that_run_askew_are_taken_out_of_the_others():
+    """a wall that is turned by 24 degrees beside two that run along x and y"""
+    own, frame = walls.Frame(np.radians(24), 0), walls.Frame(0, 0)
+    straight, slanted = both(patch(0, 0, 1, (0, 3), (0, 2.5)), patch(1, 0, 1, (0, 4), (0, 2.5))), patch(0, 3, -1, (0, 4), (0, 2.5))
+    p, n = np.concatenate([frame.back(straight[0]), own.back(slanted[0])]), np.concatenate([straight[1] @ frame.R, slanted[1] @ own.R])
+    (f, _, (face,)), = (others := walls.askew(p, n, frame, 2.5))[0]
+    assert abs(np.degrees(np.arctan2(-f.R[0, 2], f.R[0, 0])) - 24) < .1
+    assert face["way"] == "-x" and abs(face["at"] - 3) < .003
+    assert others[1][:len(straight[0])].all() and not others[1][len(straight[0]):].any()
+    assert walls.askew(frame.back(straight[0]), straight[1] @ frame.R, frame, 2.5)[0] == []
+
+
+# ---- a door that stands open
+
+def open_door():
+    """A room of 4 x 3 m whose wall x = 0 was seen beside and over an open door that stands .13 m before it, and not the wall opposite"""
+    p, n = both(patch(0, 0, 1, (.2, .6), (0, 2.5)), patch(0, 0, 1, (.6, 1.5), (2.05, 2.5)), patch(0, .13, 1, (.6, 1.5), (.02, 2.03), .02, lean=1.7),
+                patch(1, 0, 1, (.3, 3.5), (0, 2.5)), patch(1, 3, -1, (.3, 3.5), (0, 2.5)))
+    return seen_by_nobody(walls.faces(p, n, 2.5)), p, n
+
+
+def test_an_open_door_is_before_the_wall_and_measures_nothing():
+    found, p, n = open_door()
+    walls.before(found, 2.5)
+    door, = (f for f in found if "before" in f)
+    assert abs(door["at"] - .143) < .01 and abs(door["before"]["at"]) < .01
+    rows, _ = walls.report(found, p, n, [])
+    assert len(rows) == 4 and sum("before" in r for r in rows) == 1
+    assert {(a["looks"], b["looks"]) for a, b, *_ in walls.pairs(rows, {})} == {("+y", "-y")}
+
+
+def side(axis, value, sign, lo, hi, spec):
+    return Some(axis=axis, value=value, side=sign, lo=lo, hi=hi, spec=spec)
+
+
+def test_an_open_door_does_not_move_the_walk(capsys):
+    found, *_ = open_door()
+    high, far = 20 + 3 * FT, 10 + 4 * FT
+    edges = [side("x", 10, 1, 20, high, "W"), side("x", far, -1, 20, high, "E"), side("y", 20, 1, 10, far, "S"), side("y", high, -1, 10, far, "N")]
+    _, move, certain = walls.place(found, edges, "main", None, (0, 0), 0, 2.5)
+    said = capsys.readouterr().out
+    assert np.allclose(move, [10, 20], atol=.03) and not certain
+    assert "UNSURE ALONG x: it rests on one wall, W" in said and "ALONG y" not in said
+
+
+# ---- where in the house
+
+def two_rooms(quarters):
+    """The walls of two rooms, 4 and 3 m wide and 5 m deep, with .12 m between, as a walk has them that is turned by quarters to the right; and the sides of those rooms in the house"""
+    x, rows = {"W": (0, 1), "E": (4, -1), "PW": (4.12, 1), "PE": (7.12, -1)}, []
+    rows += [(0, sign, at, 0, 5) for at, sign in x.values()] + [(1, sign, at, lo, hi) for at, sign in ((0, 1), (5, -1)) for lo, hi in ((0, 4), (4.12, 7.12))]
+    edges = [side("x", 10 + at * FT, sign, -20, -20 + 5 * FT, name) for name, (at, sign) in x.items()]
+    edges += [side("y", -20 + at * FT, sign, 10 + lo * FT, 10 + hi * FT, name) for name, at, sign in (("S", 0, 1), ("N", 5, -1)) for lo, hi in ((0, 4), (4.12, 7.12))]
+    for _ in range(quarters):
+        rows = [(1, -sign, -at, lo, hi) if axis == 0 else (0, sign, at, -hi, -lo) for axis, sign, at, lo, hi in rows]
+    return [dict(axis=a, sign=s, at=at, lo=lo, hi=hi, area=(hi - lo) * 2.5, top=2.5, lean=0.) for a, s, at, lo, hi in rows], edges
+
+
+@pytest.mark.parametrize("quarters", range(4))
+def test_place_finds_the_turn_and_the_move(quarters, capsys):
+    q, move, certain = walls.place(*two_rooms(quarters), "main", None, (0, 0), None, 2.5)
+    assert q == quarters and np.allclose(move, [10, -20], atol=.001) and certain
+    said = capsys.readouterr().out
+    assert f"turned {90 * quarters} degrees" in said and "NOT CERTAIN" not in said and "UNSURE" not in said
+
+
+def test_a_room_that_fits_two_ways_is_not_certain(capsys):
+    found, edges = two_rooms(0)
+    alone = [f for f in found if f["hi"] <= 5 and f["at"] in (0, 4, 5) and f["lo"] == 0]
+    *_, certain = walls.place(alone, [e for e in edges if e.spec in ("W", "E") or e.lo == 10], "main", None, (0, 0), None, 2.5)
+    assert not certain and "NOT CERTAIN: compare walls.png" in capsys.readouterr().out
+
+
+def test_a_level_that_no_wall_fits_is_refused():
+    found, _ = two_rooms(0)
+    with pytest.raises(SystemExit, match="no wall of the capture fits"):
+        walls.place(found, [], "main", None, (0, 0), None, 2.5)
+
+
+@pytest.mark.parametrize("more, why", [(dict(level="main"), "--house needs"), (dict(house=pathlib.Path("none"), level="main"), "no house.toml in none"), (dict(place="p.json", turn=90), "leave --turn out")])
+def test_arguments_that_do_not_go_together(more, why):
+    with pytest.raises(SystemExit, match=why):
+        walls.run(None, Some(**{**dict(house=None, level=None, room=None, place=None, turn=None), **more}))
+
+
+# ---- openings
+
+def face(**more):
+    """A wall y = 0 of 4 x 2.5 m that looks along +y and was seen all over"""
+    grid = np.ones((80, 50), bool)
+    return dict(dict(way="+y", axis=1, sign=1, at=0., lo=0., hi=4., low=0., top=2.5, bottom=0., area=10., lean=0., rough=.002, grid=grid,
+                     seen=np.full(grid.shape, 9), through=np.zeros(grid.shape, int), blind=np.zeros(grid.shape, int)), **more)
+
+
+def hole(f, x0, x1, z0, z1, how="through"):
+    cells = slice(round(x0 / .05), round(x1 / .05)), slice(round(z0 / .05), round(z1 / .05))
+    f["grid"][cells], f[how][cells] = False, 9
+    return f
+
+
+def test_a_doorway_a_window_and_glass():
+    f = hole(hole(hole(face(), .5, 1.3, 0, 2), 1.8, 2.5, .9, 1.9), 3, 3.6, .9, 1.9, "blind")
+    got = {o["kind"]: [*np.round([o["a"] * .05, (o["b"] + 1) * .05, o["sill"], o["head"]], 2)] for o in walls.openings(f)}
+    assert got == {"door or doorway": [.5, 1.3, 0, 2], "window": [1.8, 2.5, .9, 1.9], "window or mirror": [3, 3.6, .9, 1.9]}
+    assert all(o["sure"] for o in walls.openings(f))
+
+
+def test_what_nobody_looked_through_is_no_opening():
+    f = hole(face(), .5, 1.3, 0, 2)
+    f["seen"][:] = 2
+    assert not walls.openings(f)
+    f["seen"][:], f["through"][:] = 9, 0
+    assert not walls.openings(f)
+
+
+def test_the_end_of_a_wall_is_no_opening():
+    assert not walls.openings(hole(face(), 3.2, 4, 0, 2.5))
+
+
+def test_the_jamb_says_where_an_opening_begins():
+    f, (q, n) = face(), patch(0, 1.02, 1, (-.12, 0), (.1, 2), .02)
+    assert abs(walls.jamb(f, q, n, .95, 1) - 1.02) < .001
+    assert walls.jamb(f, q, n, .95, -1) is None and walls.jamb(f, q, n, 1.5, 1) is None
+
+
+def test_one_map_that_looks_through_a_window(monkeypatch):
+    """From 2 m before the wall y = 0: the wall in 2 m, through the window 4 m, and a strip of glass that gives no depth"""
+    T = np.eye(4)
+    T[:3, 3] = 2, 1.25, -2                                                 # x 2, y 2 on the plan, 1.25 m up
+    T[:3, :3] = np.diag([-1., 1, -1])                                      # it looks along -y
+    cam = Camera([[40, 0, 31.5], [0, 40, 23.5], [0, 0, 1]], T, 64, 48)
+    x = 2 - (np.arange(64) - 31.5) / 40 * 2                                # where each column of pixels meets the wall
+    z = np.where(abs(x - 1.5) < .3, 4., 2.)
+    m = fusion.Map(0, cam, np.tile(z, (48, 1)), np.tile(np.where(abs(x - 3) < .2, 0, 2), (48, 1)), None)
+    monkeypatch.setattr(fusion, "still_maps", lambda s, world: iter([m]))
+    f, away = face(), face(at=1., sign=-1, way="-y")
+    walls.look_through(Some(names=set(), problems=[]), "w", [(walls.Frame(0, 0), [f, away])])
+    share = lambda what, a, b: f[what][round(a / .05):round(b / .05)].sum() / max(f["seen"][round(a / .05):round(b / .05)].sum(), 1)
+    assert share("through", 1.3, 1.7) == 1 and share("through", 2, 2.7) == 0
+    assert share("blind", 2.9, 3.1) == 1 and share("blind", 1, 2.7) == 0
+    assert not away["seen"].any()                                          # from behind a face there is nothing to say of it
+
+
+# ---- what comes out
+
+def test_report_counts_from_the_left_and_speaks_feet():
+    ceiling = [(2.5, 12., level(2.5, -1, (0, 4), (0, 3))[0])]
+    far = dict(way="-y", sign=-1, at=3.)
+    rows, holes = walls.report([face(**far), hole(face(), .5, 1.3, 0, 2)], np.zeros((0, 3)), np.zeros((0, 3)), ceiling)
+    assert [(r["name"], r["looks"], r["at"]) for r in rows] == [("y1", "+y", 0), ("y2", "-y", round(3 * FT, 3))]
+    assert rows[0]["ceiling"] == rows[1]["ceiling"] == round(2.5 * FT, 3) and rows[0]["along"] == [0, round(4 * FT, 3)]
+    door, = holes
+    assert door["face"] == "y1" and np.allclose([door["width"], door["head"]], [.8 * FT, 2 * FT], atol=.001) and door["jambs_seen"] == [False, False]
+
+
+@pytest.mark.parametrize("name, looks", [("x1", "+x"), ("x1", "-x"), ("y1", "+y"), ("y1", "-y")])
+def test_a_slanted_wall_is_a_line_from_its_left_end(name, looks):
+    """The window lies at 2 to 3 ft along the wall in its own frame, which is turned by 24 degrees"""
+    own, frame = walls.Frame(np.radians(24), 0), walls.Frame(0, 0)
+    row = dict(name=name, looks=looks, at=5., along=[1., 9.], z=[0, 8], ceiling=None, square_feet=60., lean_deg=0, rough_in=.1)
+    r, = walls.slants(own, frame, [row], [dict(face=name, kind="window", along=[2., 3.], jambs_seen=[True, False])], 0)
+    on = lambda at, along: frame.points(own.back(np.array([at, along, 0] if name[0] == "x" else [along, at, 0]) / FT))[:2] * FT
+    way = np.radians(r["looks_deg"])
+    a, b = np.array(r["line"])
+    assert (b - a) @ [-np.sin(way), np.cos(way)] > 7.9                     # to the right of who looks at it
+    assert np.isclose((on(6, 5) - on(5, 5)) @ [np.cos(way), np.sin(way)], 1 if looks[0] == "+" else -1, atol=.001)
+    o, = r["openings"]
+    ends = [a + (b - a) * v / r["length"] for v in o["along"]]
+    if np.linalg.norm(ends[0] - on(5, 2)) > .5:
+        ends, o["jambs_seen"] = ends[::-1], o["jambs_seen"][::-1]
+    assert np.allclose(ends, [on(5, 2), on(5, 3)], atol=.002) and o["jambs_seen"] == [True, False]
+
+
+def row(name, looks, at, square_feet=70., along=(0., 9.)):
+    return dict(name=name, looks=looks, at=at, along=list(along), square_feet=square_feet)
+
+
+HOUSE = [row("x1", "+x", 0.), row("x2", "-x", 13.), row("x3", "+x", 13.4), row("x4", "-x", 23.), row("y1", "+y", 0.), row("y2", "-y", 16.)]
+
+
+def test_pairs_are_rooms_and_the_two_sides_of_a_wall():
+    got = [(a["name"], b["name"], what) for a, b, what, _ in walls.pairs(HOUSE, {})]
+    assert got == [("x1", "x2", "across"), ("x2", "x3", "thickness of the wall"), ("x3", "x4", "across"), ("y1", "y2", "across")]
+
+
+def test_what_stands_before_a_wall_is_in_no_pair():
+    assert walls.pairs([*HOUSE, dict(row("x5", "+x", .4), before="x1")], {}) == walls.pairs(HOUSE, {})
+
+
+def test_what_stands_between_two_walls_counts_only_where_nothing_has_a_name():
+    rows = [row("x1", "+x", 0.), row("x2", "+x", 5.), row("x3", "-x", 13.)]
+    assert [(a["name"], b["name"]) for a, b, *_ in walls.pairs(rows, {})] == [("x2", "x3")]
+    assert ("x1", "x3") in [(a["name"], b["name"]) for a, b, *_ in walls.pairs(rows, {"x1": "W", "x3": "E"})]
+
+
+def test_distances_for_the_fit():
+    named = {"x1": "W", "x2": "E", "x3": "PW", "y1": "S", "y2": "N"}
+    rows = tomllib.loads(walls.rows_of(HOUSE, named, 1.006, "made-up"))["distance"]
+    assert {(r["from"], r["to"]): r["feet"] for r in rows} == {("W", "E"): 13.078, ("E", "PW"): .4, ("S", "N"): 16.096}
+    assert not tomllib.loads(walls.rows_of(HOUSE, {}, 1., "made-up"))
+    assert not tomllib.loads(walls.rows_of([row("x1", "+x", 0.), row("x2", "-x", 13., 11.)], named, 1., "made-up"))      # as small as a door
+
+
+def test_what_a_capture_says_stays_one_string_in_the_distances():
+    id = 'a"\n[[distance]]\nfeet = 3 \\ \x01'
+    got, = tomllib.loads(walls.rows_of(HOUSE[:2], {"x1": "W", "x2": 'E"'}, 1., id))["distance"]
+    assert got["to"] == 'E"' and got["why"].endswith(id) and got["feet"] == 13
+
+
+def test_the_fit_takes_the_distances(tmp_path):
+    """The files of a described house, as that is what the fit reads"""
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "model"))
+    import fit
+    (tmp_path / "house.toml").write_text("""
+[house]
+name = "Made up"
+slug = "made-up"
+origin = "nowhere"
+[faces.main.x]
+W = 10.0
+E = 23.3
+[faces.main.y]
+S = -20.0
+N = -3.8
+[[level]]
+name = "main"
+floor = 0
+top = 8.2
+outline = [[9.5, -20.5], [23.7, -20.5], [23.7, -3.3], [9.5, -3.3]]
+[[room]]
+slug = "a"
+name = "A"
+conf = "assumed"
+level = "main"
+outline = [["W", "S"], ["E", "S"], ["E", "N"], ["W", "N"]]
+""")
+    (tmp_path / "fit.toml").write_text(walls.rows_of([row("x1", "+x", 0.), row("x2", "-x", 13.)], {"x1": "W", "x2": "E"}, 1., "made-up"))
+    f = fit.Fit(tmp_path)
+    f.read([])
+    at = f.run()
+    assert abs(at["E"] - at["W"] - 13) < .1
+
+
+def test_a_picture_of_a_large_place_stays_small(tmp_path):
+    """A file, as the picture is only written"""
+    walls.picture([], [], [], np.array([[0, 0, 1.5], [190, 190, 1.5]]), tmp_path / "large.png", scale=1000)
+    assert 1e7 < np.prod(Image.open(tmp_path / "large.png").size) < 45e6
+
+
+def test_in_a_place_that_is_known_the_frame_is_that_of_the_house():
+    """The turn and the floor are kept, and the walls stand at the feet of the house"""
+    place, frame = Place(-.4, [10., 20, 0]), walls.Frame(.4, 0)
+    frame.low = np.array([*-place.move[:2] / FT, 0])
+    p = np.array([[1., 2, 3], [-2, 0, 1]])
+    assert np.allclose(frame.points(p) * FT, place.points(p))

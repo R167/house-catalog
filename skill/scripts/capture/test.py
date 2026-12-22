@@ -649,74 +649,6 @@ def photos_only(folder, truth):
     reads(folder, truth)
 
 
-def open_door():
-    """A door that stands open before a wall is no second wall: a room of 4 x 3 m of which its wall x=0 was seen beside and over the door, and not the wall opposite"""
-    rng, p, n = np.random.default_rng(3), [], []
-
-    def patch(k, at, sign, along, up, askew=0.):
-        m = int((along[1] - along[0]) * (up[1] - up[0]) * 6000)
-        q = np.zeros((m, 3))
-        q[:, 1 - k], q[:, 2] = rng.uniform(*along, m), rng.uniform(*up, m)
-        q[:, k] = at + askew * (q[:, 1 - k] - along[0]) + rng.normal(0, .003, m)
-        p.append(q)
-        n.append(np.tile(np.eye(3)[k] * sign, (m, 1)))
-    patch(0, 0, 1, (.2, .6), (0, 2.5))
-    patch(0, 0, 1, (.6, 1.5), (2.05, 2.5))
-    patch(0, .13, 1, (.6, 1.5), (.02, 2.03), .03)
-    patch(1, 0, 1, (.3, 3.5), (0, 2.5))
-    patch(1, 3, -1, (.3, 3.5), (0, 2.5))
-    found = walls.faces(np.concatenate(p), np.concatenate(n), 2.5)
-    ft = walls.FT
-    side = lambda axis, value, sign, lo, hi, spec: types.SimpleNamespace(axis=axis, value=value, side=sign, lo=lo, hi=hi, spec=spec)
-    edges = [side("x", 10, 1, 20, 20 + 3 * ft, "W"), side("x", 10 + 4 * ft, -1, 20, 20 + 3 * ft, "E"), side("y", 20, 1, 10, 10 + 4 * ft, "S"), side("y", 20 + 3 * ft, -1, 10, 10 + 4 * ft, "N")]
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out):
-        q, move, _ = walls.place(found, edges, "main", None, (0, 0), 0, 2.5)
-    walls.before(found, 2.5)
-    check("an open door does not move the walk, ft", move[0], 10, .03)
-    check("nor the other way, ft", move[1], 20, .03)
-    yes("what rests on one wall is said to be unsure", "UNSURE ALONG x: it rests on one wall, W" in out.getvalue() and "ALONG y" not in out.getvalue())
-    doors = [f for f in found if "before" in f]
-    yes("and the door is said to stand before the wall", len(doors) == 1 and abs(doors[0]["at"] - .143) < .01 and abs(doors[0]["before"]["at"]) < .01)
-    for f in found:
-        f["seen"] = f["through"] = f["blind"] = np.zeros(f["grid"].shape, int)                       # nobody looked through them
-    rows, _ = walls.report(found, np.concatenate(p), np.concatenate(n), [])
-    yes("and measures nothing", len(rows) == 4 and all("before" not in a and "before" not in b for a, b, *_ in walls.pairs(rows, {})))
-
-
-def tank():
-    """A line laid on a round tank is said to be one, a wall seen a degree or two askew is not, and the tank measures nothing"""
-    rng, m = np.random.default_rng(4), 60_000
-    y, turn = rng.uniform(0, 4, m), np.radians(rng.normal(0, 1.5, m))
-    wall = np.c_[rng.normal(0, .004, m), y, rng.uniform(0, 2.5, m)], np.c_[np.cos(turn), np.sin(turn), np.zeros(m)]
-    a = np.pi + rng.uniform(-1, 1, m)
-    ways = np.c_[np.cos(a + turn), np.sin(a + turn), np.zeros(m)]
-    round_ = np.c_[4 + .9 * np.cos(a) + rng.normal(0, .004, m), 2 + .9 * np.sin(a), rng.uniform(0, 2.5, m)], ways
-    found = [f for f in walls.faces(*(np.concatenate(x) for x in zip(wall, round_)), 2.5) if f["axis"] == 0]
-    curved = [f for f in found if "not_flat" in f]
-    yes("only the tank is said not to be flat", bool(curved) and all(f["sign"] == -1 for f in curved) and any("not_flat" not in f and f["sign"] == 1 for f in found))
-    for f in found:
-        f["seen"] = f["through"] = f["blind"] = np.zeros(f["grid"].shape, int)
-    rows, _ = walls.report(found, *(np.concatenate(x) for x in zip(wall, round_)), [])
-    yes("and no distance goes to it", not walls.pairs(rows, {}))
-
-
-def steady():
-    """One point less, or another order, does not turn the walls of a walk"""
-    rng, m, turn = np.random.default_rng(5), 400_000, np.radians(23)
-    k, u, w = rng.integers(0, 4, m), rng.uniform(0, 4, m), rng.normal(0, .02, m)
-    out = np.array([[1, 0], [0, 1], [-1, 0], [0, -1]])[k]                 # four walls round a room, seen with a turn that is off by a degree or two
-    flat = out * (2 + w)[:, None] + out[:, ::-1] * (u - 2)[:, None]
-    a = turn + np.radians(rng.normal(0, 1.5, m))
-    spin = lambda v: np.stack([v[:, 0] * np.cos(a) - v[:, 1] * np.sin(a), v[:, 0] * np.sin(a) + v[:, 1] * np.cos(a)], 1)
-    p, n = spin(flat), spin(out.astype(float))
-    p, n = np.c_[p[:, 0], rng.uniform(0, 2, m), -p[:, 1]].astype("f4"), np.c_[n[:, 0], np.zeros(m), -n[:, 1]].astype("f4")
-    first = np.degrees(walls.heading(p, n))
-    check("the turn of the walls, degrees", first, 23, .6)
-    others = [np.degrees(walls.heading(p[i], n[i])) for i in (np.arange(1, m), np.delete(np.arange(m), np.argmin(p[:, 0])), rng.permutation(m))]
-    check("and it stays with one point less and in another order", max(abs(v - first) for v in others), 0, .002)
-
-
 def surface_of(zip_, truth):
     """quad lays its corners on the surface that the depth shows there, at any angle, whatever planes the phone knew, and says when it cannot"""
     s = rc.Session(zip_)
@@ -955,8 +887,7 @@ PIXEL = 97.335, 167.452
 PARTS = {
     "zip": ("the zip", lambda f, tmp, truth: reads(f"{f}.zip", truth)),
     "commands": ("what somebody types", lambda f, tmp, truth: commands(f, tmp)),
-    "walls": ("walls and openings", lambda f, tmp, truth: (walls_of(f"{f}.zip", tmp), open_door(), tank(), steady())),
-    "door": ("a door that stands open, a round tank", lambda f, tmp, truth: (open_door(), tank(), steady())),
+    "walls": ("walls and openings", lambda f, tmp, truth: walls_of(f"{f}.zip", tmp)),
     "floors": ("several floors", lambda f, tmp, truth: (several_floors(tmp), hard_floors(tmp))),
     "hostile": ("captures that somebody has tampered with", lambda f, tmp, truth: hostile(f, tmp)),
     "photos": ("photos and depth only", lambda f, tmp, truth: photos_only(f, truth)),
@@ -977,7 +908,7 @@ if __name__ == "__main__":
             shutil.rmtree(made, ignore_errors=True)
             made.with_name("truth.json").write_text(json.dumps(synth.main(str(made))))
         truth = json.loads(made.with_name("truth.json").read_text())
-        for part in a.part or [p for p in PARTS if p != "door"]:
+        for part in a.part or PARTS:
             print("==", PARTS[part][0])
             own = pathlib.Path(tmp) / part
             shutil.copytree(made, own / made.name)                          # some parts change it
