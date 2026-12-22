@@ -1,7 +1,10 @@
 //! The Python module: numpy arrays in and out, and nothing that is not in the library.
 
 use ::house_capture as hc;
-use numpy::{AllowTypeChange, IntoPyArray, PyArray2, PyArrayLike2, PyArrayMethods, PyReadonlyArray2, PyReadonlyArray3, PyUntypedArrayMethods};
+use numpy::{
+    AllowTypeChange, IntoPyArray, PyArray1, PyArray2, PyArrayLike1, PyArrayLike2, PyArrayLikeDyn, PyArrayMethods, PyReadonlyArray2, PyReadonlyArray3,
+    PyReadwriteArray2, PyReadwriteArray3, PyUntypedArrayMethods,
+};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -155,11 +158,149 @@ fn sharpness(rgb: PyReadonlyArray3<'_, u8>) -> PyResult<f64> {
     Ok(hc::sharpness(w, h, &rgb))
 }
 
+type Column<'py, T> = PyArrayLike1<'py, T, AllowTypeChange>;
+type Map<'py> = (PyReadonlyArray2<'py, u16>, Matrix<'py>, Matrix<'py>);
+
+fn triples(a: &Matrix<'_>) -> PyResult<Vec<[f64; 3]>> {
+    let a = a.as_array();
+    if a.ncols() != 3 {
+        return Err(PyValueError::new_err("an array of N x 3 was expected"));
+    }
+    Ok(a.rows().into_iter().map(|r| [r[0], r[1], r[2]]).collect())
+}
+
+fn depth_maps(maps: &[Map<'_>]) -> PyResult<Vec<hc::DepthMap>> {
+    maps.iter()
+        .map(|(mm, k, t)| {
+            let (h, w) = (mm.shape()[0], mm.shape()[1]);
+            if w.saturating_mul(h) > hc::MAX_PIXELS {
+                return Err(PyValueError::new_err("a depth map of an impossible size"));
+            }
+            hc::DepthMap::new(w, h, mm.as_array().iter().copied().collect(), lens(k)?, pose(t)?, 1.0).map_err(refused)
+        })
+        .collect()
+}
+
+/// Weighted means of points in small cells of `size` metres; the six ways a surface can face are kept apart.
+#[pyclass(module = "house_capture")]
+struct Cells(hc::Cells);
+
+#[pymethods]
+impl Cells {
+    #[new]
+    #[pyo3(signature = (size, most_cells=60_000_000))]
+    fn new(size: f64, most_cells: usize) -> PyResult<Self> {
+        hc::Cells::new(size, most_cells).map(Self).map_err(refused)
+    }
+
+    /// Adds points `p` that look along `n` (both N x 3) with weights `w`.
+    fn add(&mut self, py: Python<'_>, p: Matrix<'_>, n: Matrix<'_>, w: Column<'_, f64>) -> PyResult<()> {
+        let (p, n, w) = (triples(&p)?, triples(&n)?, w.as_array().to_vec());
+        py.detach(|| self.0.add(&p, &n, &w)).map_err(refused)
+    }
+
+    /// Places (float64), directions (float32), weights (float32) and how many times something was added to each (uint32),
+    /// in the order of the cells.
+    #[expect(clippy::type_complexity, reason = "four arrays")]
+    fn means<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<(Bound<'py, PyArray2<f64>>, Bound<'py, PyArray2<f32>>, Bound<'py, PyArray1<f32>>, Bound<'py, PyArray1<u32>>)> {
+        let m = py.detach(|| self.0.means());
+        Ok((rows(py, m.points)?, rows(py, m.normals)?, m.weights.into_pyarray(py), m.times.into_pyarray(py)))
+    }
+}
+
+/// For each of the places `p` (N x 3) how many points lie in the cells of `size` around it, where each stands for `count` of them.
+#[pyfunction]
+#[pyo3(signature = (p, count, size=0.05))]
+fn crowd<'py>(py: Python<'py>, p: Matrix<'py>, count: Column<'py, u32>, size: f64) -> PyResult<Bound<'py, PyArray1<u64>>> {
+    let (p, count) = (triples(&p)?, count.as_array().to_vec());
+    Ok(py.detach(|| hc::crowd(&p, &count, size)).map_err(refused)?.into_pyarray(py))
+}
+
+/// For each of the places `p` (N x 3): how many of `maps` show it, and how many show something well behind it.
+/// A map is (mm, k, pose), as in `Fusion.add`.
+#[pyfunction]
+#[expect(clippy::type_complexity, reason = "two arrays")]
+fn seen_through<'py>(py: Python<'py>, p: Matrix<'py>, maps: Vec<Map<'py>>) -> PyResult<(Bound<'py, PyArray1<u32>>, Bound<'py, PyArray1<u32>>)> {
+    let (p, maps) = (triples(&p)?, depth_maps(&maps)?);
+    let (yes, no): (Vec<u32>, Vec<u32>) = py.detach(|| hc::seen_through(&p, &maps)).map_err(refused)?.into_iter().unzip();
+    Ok((yes.into_pyarray(py), no.into_pyarray(py)))
+}
+
+/// Where the camera looked through walls. `maps` as in `seen_through`, but with poses in the frame of the walls, z up.
+/// A face is (axis, sign, at, low, (cells along, cells up)): it looks along x (0) or y (1), and its first cell begins at `low`.
+/// Gives for each face three arrays of its cells: how often a map saw something behind it, had no depth there, and looked there at all.
+#[pyfunction]
+#[pyo3(signature = (maps, faces, cell=0.05))]
+#[expect(clippy::type_complexity, reason = "three arrays for each face")]
+fn look_through<'py>(
+    py: Python<'py>,
+    maps: Vec<Map<'py>>,
+    faces: Vec<(usize, i32, f64, f64, (usize, usize))>,
+    cell: f64,
+) -> PyResult<Vec<(Bound<'py, PyArray2<u32>>, Bound<'py, PyArray2<u32>>, Bound<'py, PyArray2<u32>>)>> {
+    let maps = depth_maps(&maps)?;
+    let faces: Vec<hc::Face> = faces.into_iter().map(|(axis, sign, at, low, cells)| hc::Face { axis, ahead: sign > 0, at, low, cells }).collect();
+    let looks = py.detach(|| hc::look_through(&maps, &faces, cell)).map_err(refused)?;
+    looks
+        .into_iter()
+        .zip(&faces)
+        .map(|(l, f)| {
+            let grid = |v: Vec<u32>| v.into_pyarray(py).reshape([f.cells.0, f.cells.1]);
+            Ok((grid(l.through)?, grid(l.blind)?, grid(l.seen)?))
+        })
+        .collect()
+}
+
+#[derive(FromPyObject)]
+enum Image<'py> {
+    Colours(PyReadwriteArray3<'py, u8>),
+    Kinds(PyReadwriteArray2<'py, u8>),
+    Heights(PyReadwriteArray2<'py, f64>),
+}
+
+/// Paints points into an image as squares of 2 r + 1 pixels; the last point lies on top. `im` is height x width x 3 (uint8) with
+/// `colour` N x 3, or height x width (uint8 or float64) with `colour` N.
+#[pyfunction]
+fn splat(im: Image<'_>, x: Column<'_, i64>, y: Column<'_, i64>, colour: PyArrayLikeDyn<'_, f64, AllowTypeChange>, r: i64) -> PyResult<()> {
+    let (x, y, colour) = (x.as_array().to_vec(), y.as_array().to_vec(), colour.as_array());
+    let solid = || PyValueError::new_err("the image has to be one piece of memory, by rows");
+    let deep = if matches!(im, Image::Colours(_)) { vec![x.len(), 3] } else { vec![x.len()] };
+    if colour.shape() != deep {
+        return Err(PyValueError::new_err("as many colours as points were expected"));
+    }
+    let colour: Vec<f64> = colour.iter().copied().collect();
+    match im {
+        Image::Colours(mut im) => {
+            let &[_, w, 3] = im.shape() else { return Err(PyValueError::new_err("a picture is height x width x 3")) };
+            let (pixels, _) = im.as_slice_mut().map_err(|_| solid())?.as_chunks_mut::<3>();
+            let colour: Vec<[u8; 3]> = colour.as_chunks::<3>().0.iter().map(|c| c.map(|v| v as u8)).collect();
+            hc::splat(pixels, w, &x, &y, |i| colour[i], r)
+        }
+        Image::Kinds(mut im) => {
+            let w = im.shape()[1];
+            hc::splat(im.as_slice_mut().map_err(|_| solid())?, w, &x, &y, |i| colour[i] as u8, r)
+        }
+        Image::Heights(mut im) => {
+            let w = im.shape()[1];
+            hc::splat(im.as_slice_mut().map_err(|_| solid())?, w, &x, &y, |i| colour[i], r)
+        }
+    }
+    .map_err(refused)
+}
+
 /// Reads the LiDAR walk of a phone: many depth maps in, one clean point cloud out.
 #[pymodule]
 fn house_capture(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add_class::<Fusion>()?;
+    m.add_class::<Cells>()?;
+    m.add_function(wrap_pyfunction!(crowd, m)?)?;
+    m.add_function(wrap_pyfunction!(seen_through, m)?)?;
+    m.add_function(wrap_pyfunction!(look_through, m)?)?;
+    m.add_function(wrap_pyfunction!(splat, m)?)?;
     m.add_function(wrap_pyfunction!(sure_depth, m)?)?;
     m.add_function(wrap_pyfunction!(sharpness, m)?)
 }

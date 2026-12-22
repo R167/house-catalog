@@ -28,7 +28,7 @@ const SURFACE: f64 = 0.04;
 const PIECE: f64 = 0.03;
 const CROWD: f64 = 0.05;
 /// Points that are worked on as one lump, small enough to be left out together where a camera does not see them.
-const LUMP: usize = 512;
+pub(crate) const LUMP: usize = 512;
 
 /// What a [`Fusion`] has to know before the first map.
 #[derive(Debug, Clone, Copy)]
@@ -93,8 +93,8 @@ struct Sample {
 }
 
 /// Weighted sums of one cell.
-struct Sums {
-    key: Key,
+pub(crate) struct Sums {
+    pub key: Key,
     weight: f32,
     p: [f32; 3],
     n: [f32; 3],
@@ -113,11 +113,17 @@ impl Cell for Sums {
 }
 
 impl Sums {
-    fn new(key: Key) -> Self {
+    pub fn new(key: Key) -> Self {
         Self { key, weight: 0.0, p: [0.0; 3], n: [0.0; 3], colour: [0.0; 3], shine: 0.0, maps: 0, last: u32::MAX }
     }
 
-    fn add(&mut self, p: [f32; 3], n: [f32; 3], weight: f32, colour: [f32; 3], shine: f32) {
+    /// Counts maps, not pixels.
+    pub fn seen_by(&mut self, map: u32) {
+        self.maps += u32::from(self.last != map);
+        self.last = map;
+    }
+
+    pub fn add(&mut self, p: [f32; 3], n: [f32; 3], weight: f32, colour: [f32; 3], shine: f32) {
         self.weight += weight;
         self.shine += shine;
         for i in 0..3 {
@@ -127,7 +133,7 @@ impl Sums {
         }
     }
 
-    fn mean(&self, size: f64) -> Point {
+    pub fn mean(&self, size: f64) -> Point {
         let corner = self.key.corner(size);
         let n = wide(self.n);
         let long = norm(n).max(1e-9);
@@ -143,12 +149,12 @@ impl Sums {
 }
 
 #[derive(Clone, Copy)]
-struct Point {
-    p: V3,
-    n: [f32; 3],
-    weight: f32,
+pub(crate) struct Point {
+    pub p: V3,
+    pub n: [f32; 3],
+    pub weight: f32,
     colour: [f32; 3],
-    maps: u32,
+    pub maps: u32,
 }
 
 /// A little flat piece of the place.
@@ -194,7 +200,7 @@ impl Piece {
     }
 }
 
-struct Company {
+pub(crate) struct Company {
     key: Key,
     points: u64,
 }
@@ -263,10 +269,7 @@ impl Fusion {
                 for a in &samples[ends[s]..ends[s + 1]] {
                     let cell = table.entry(a.key, || Sums::new(a.key));
                     cell.add(a.p, a.n, a.weight, a.colour.map(f32::from), a.shine);
-                    // Counts maps, not pixels.
-                    let map = first + i as u32;
-                    cell.maps += u32::from(cell.last != map);
-                    cell.last = map;
+                    cell.seen_by(first + i as u32);
                 }
             }
         });
@@ -470,8 +473,7 @@ fn judge(lists: &[Vec<(Key, Point)>], witnesses: &[Arc<DepthMap>], streamed: boo
         },
     );
     let middles: Vec<Vec<(V3, u32)>> = pieces.shards.par_iter().map(|t| t.cells.iter().map(|p| (p.middle(), p.points)).collect()).collect();
-    // A key without a direction goes to its part of the grid as well as one with: only which part it is has no meaning.
-    let company = Grid::gather(&middles, |(p, _)| Key::new(*p, CROWD), |key, _| Company { key, points: 0 }, |c, (_, n)| c.points += u64::from(*n));
+    let company = company(&middles, CROWD);
     pieces.shards.par_iter_mut().zip(&middles).for_each(|(Table { cells, .. }, middles)| {
         // Lumps of what lies together, whatever the order in the table.
         let mut order: Vec<u32> = (0..cells.len() as u32).collect();
@@ -488,7 +490,7 @@ fn judge(lists: &[Vec<(Key, Point)>], witnesses: &[Arc<DepthMap>], streamed: boo
                 let cell = &mut cells[i as usize];
                 cell.verdict = if f64::from(no) > f64::max(1.0, 0.5 * f64::from(yes)) {
                     Verdict::SeenThrough
-                } else if around(&company, middles[i as usize].0) < 12 {
+                } else if around(&company, middles[i as usize].0, CROWD) < 12 {
                     Verdict::Alone
                 } else if streamed && (cell.maps as f64) / f64::from(cell.points) < 1.5 {
                     Verdict::Once
@@ -502,7 +504,7 @@ fn judge(lists: &[Vec<(Key, Point)>], witnesses: &[Arc<DepthMap>], streamed: boo
 }
 
 /// Whether a map shows a point, or something well behind it.
-fn look_through(m: &DepthMap, p: V3, yes: &mut u32, no: &mut u32) {
+pub(crate) fn look_through(m: &DepthMap, p: V3, yes: &mut u32, no: &mut u32) {
     let (x, y, z) = m.camera.pixel(m.camera.pose.to_camera(p));
     if !(z > NEAR && z < FAR) {
         return;
@@ -522,9 +524,15 @@ fn look_through(m: &DepthMap, p: V3, yes: &mut u32, no: &mut u32) {
     );
 }
 
+/// Places, each with how many points it stands for, by cell.
+pub(crate) fn company(places: &[Vec<(V3, u32)>], size: f64) -> Grid<Company> {
+    // A key without a direction goes to some part of the grid like one with: which part it is has no meaning.
+    Grid::gather(places, |(p, _)| Key::new(*p, size), |key, _| Company { key, points: 0 }, |c, (_, n)| c.points += u64::from(*n))
+}
+
 /// Points in the cells around a place: a surface has many, a stray has not.
-fn around(company: &Grid<Company>, p: V3) -> u64 {
-    let key = Key::new(p, CROWD);
+pub(crate) fn around(company: &Grid<Company>, p: V3, size: f64) -> u64 {
+    let key = Key::new(p, size);
     let mut total = 0;
     for a in -1..=1 {
         for b in -1..=1 {

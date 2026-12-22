@@ -160,13 +160,26 @@ impl<T: Cell + Send + Sync> Grid<T> {
         self.shards.iter().map(|t| t.cells.len()).sum()
     }
 
-    /// Adds every item of all lists, in their order, to the cell of its key.
+    /// A grid of every item of all lists.
     pub fn gather<I: Sync>(
         lists: &[Vec<I>],
         key: impl Fn(&I) -> Key + Sync,
         new: impl Fn(Key, &I) -> T + Sync,
         add: impl Fn(&mut T, &I) + Sync,
     ) -> Self {
+        let mut grid = Self::new();
+        grid.add(lists, key, new, add);
+        grid
+    }
+
+    /// Adds every item of all lists, in their order, to the cell of its key.
+    pub fn add<I: Sync>(
+        &mut self,
+        lists: &[Vec<I>],
+        key: impl Fn(&I) -> Key + Sync,
+        new: impl Fn(Key, &I) -> T + Sync,
+        add: impl Fn(&mut T, &I) + Sync,
+    ) {
         let routes: Vec<Vec<Vec<u32>>> = lists
             .par_iter()
             .map(|items| {
@@ -177,21 +190,15 @@ impl<T: Cell + Send + Sync> Grid<T> {
                 to
             })
             .collect();
-        let shards = (0..SHARDS)
-            .into_par_iter()
-            .map(|s| {
-                let mut table = Table::default();
-                for (items, route) in lists.iter().zip(&routes) {
-                    for &i in &route[s] {
-                        let item = &items[i as usize];
-                        let k = key(item);
-                        add(table.entry(k, || new(k, item)), item);
-                    }
+        self.shards.par_iter_mut().enumerate().for_each(|(s, table)| {
+            for (items, route) in lists.iter().zip(&routes) {
+                for &i in &route[s] {
+                    let item = &items[i as usize];
+                    let k = key(item);
+                    add(table.entry(k, || new(k, item)), item);
                 }
-                table
-            })
-            .collect();
-        Self { shards }
+            }
+        });
     }
 }
 

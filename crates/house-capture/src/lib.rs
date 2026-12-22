@@ -10,11 +10,13 @@ mod depth;
 mod fusion;
 mod grid;
 mod picture;
+mod tools;
 
 pub use camera::{Camera, Lens, Pose};
 pub use depth::{DepthMap, FAR, MAX_PIXELS, NEAR, unpack_depth};
 pub use fusion::{Cloud, Fusion, Settings, View};
 pub use picture::{Picture, sharpness};
+pub use tools::{Cells, Face, Looks, Means, crowd, look_through, seen_through, splat};
 
 /// Why something was refused. A capture may come from anybody, so everything that is read has a limit.
 #[derive(Debug, Clone, PartialEq, Eq)]
