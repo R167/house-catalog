@@ -320,6 +320,16 @@ def test_the_maps_are_chosen_before_any_is_read(monkeypatch):
     assert read == [0, 3, 6, 9] and looked == [(read, "frame")] and f == dict(through="through", blind="blind", seen="seen")
 
 
+def test_what_the_compiled_module_is_given(monkeypatch):
+    """The plan is turned by a quarter, and its floor is at 1: x of the plan is -z of the walk, y is -x. So the camera at 1, 2, 3 is at -3, -1, 1 there"""
+    T = np.eye(4)
+    T[:3, 3] = 1, 2, 3
+    monkeypatch.setattr(fusion, "house_capture", Some(look_through=lambda *a: a))
+    m, f = Some(mm="mm", cam=Some(K="K"), T=T), dict(axis=0, sign=1, at=2., low=3., grid=np.zeros((4, 5)))
+    ((mm, K, pose),), found, cell = walls.looked([m], walls.Frame(np.pi / 2, 1.), [f])
+    assert (mm, K, found, cell) == ("mm", "K", [(0, 1, 2., 3., (4, 5))], walls.CELL) and np.allclose(pose, [[0, 0, -1, -3], [-1, 0, 0, -1], [0, 1, 0, 1], [0, 0, 0, 1]])
+
+
 def test_what_the_compiled_module_cannot_say(monkeypatch):
     def no(*_):
         raise ValueError("a pose that no phone has")

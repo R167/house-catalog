@@ -383,6 +383,14 @@ def test_a_doorway_parts_two_rooms_and_only_those_that_somebody_stood_in(stood, 
     assert not (g.parts[0].area & g.parts[-1].area).any() or parts == 1
 
 
+def test_only_rooms_that_reach_into_the_place_are_parts():
+    """1 m around the middle of the first of the two: a circle of 3.14 m2 out of its 9"""
+    g = group([(1.5, 1.5, 1.4), (4.7, 1.5, 1.4)], (np.array([[0, 0, 0], [6.2, 3, 2.5]]), UP, 0), place=D.Place(1.5, 1.5, 1))
+    g.part_up(within(g, 0, 3, 0, 3) | within(g, 3.2, 6.2, 0, 3) | within(g, 2.9, 3.3, 1.1, 1.9))
+    p, = g.parts
+    assert p.square == pytest.approx(3.14, abs=.1) and 8.7 < p.whole.sum() * D.PLAN ** 2 < 10
+
+
 @pytest.mark.parametrize("post", [True, False])
 def test_free_is_what_a_map_looks_through_and_nothing_stands_in(post):
     """One map from 1.4 m up that sees a wall 2 m ahead, which is +y on the plan, and perhaps a post 1 m ahead that this map does not show"""
@@ -448,6 +456,15 @@ def test_a_hole_that_goes_on_outside_of_the_place(r, goes_on):
     D.cover(g)
     hole, = p.holes
     assert hole.get("goes_on", False) == goes_on
+
+
+def test_a_place_too_small_to_speak_of_is_no_hole():
+    """.44 x .4 m in the wall y = 0, which is under the .2 m2 that count"""
+    g, p = room(ceiling=D.SURE, window=D.SURE)
+    q = g.c.q
+    g.c.kind[(q[:, 1] == 0) & (abs(q[:, 0] - 1) < .22) & (abs(q[:, 2] - 1.4) < .2)] = D.UNSURE
+    D.cover(g)
+    assert p.cover["walls"]["unsure"] > 0 and not p.holes
 
 
 def test_a_room_is_cut_off_at_the_place_and_has_no_wall_there():

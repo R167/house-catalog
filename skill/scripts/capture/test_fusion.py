@@ -200,6 +200,25 @@ def test_frames_have_the_pose_that_was_corrected(monkeypatch, tmp_path):
     assert np.allclose([np.array(m["T"])[:3, 3] for m in got], [[0, 0, 0], [.05, 0, 0], [.1, 0, 0]]) and [m["K"] for m in got] == [made.LENS] * 3
 
 
+def test_frames_come_in_the_order_in_which_they_were_asked_for(filmed, tmp_path):
+    assert [m["asked"] for m in fusion.save_frames(filmed, str(tmp_path), [3., 1., 2.])] == [3, 1, 2]
+
+
+def test_a_map_that_was_taken_while_turning_counts_less():
+    st = fusion.Stream(made.capture(**made.frames((1., np.eye(4), WALL), (2., np.eye(4), WALL), (3., np.eye(4), WALL))))
+    for r, turn in zip(st.rows, (.6, .8, 0)):
+        r["turn"] = turn
+    assert [m.strong for m in st.maps(st.rows)] == [1, .4, 1]
+
+
+def test_what_one_map_of_many_saw_is_left_out():
+    """two maps see the wall before them, and one looks the other way. Of photos, each surface has only one or two, so there it stays"""
+    room = WALL + [([-9, -9, 2], [9, 9, 3])]
+    maps = [depth_map(shifted(0), room), depth_map(shifted(.05), room), depth_map(np.diag([-1., 1, -1, 1]), room)]
+    of_film, of_photos = (fusion.put_together(maps, .02, streamed) for streamed in (True, False))
+    assert of_film["seen_once"] > 1000 and of_film["p"][:, 2].max() < -1.9 and of_photos["seen_once"] == 0 and of_photos["p"][:, 2].max() > 1.9
+
+
 def test_a_capture_without_a_video(tmp_path):
     with pytest.raises(SystemExit, match="no video"):
         fusion.save_frames(made.capture(), str(tmp_path), [1.])
@@ -607,9 +626,12 @@ def test_a_walk_for_each_3_GB_at_a_time(monkeypatch, tmp_path, free, at_once):
     """`taken`, which waits for one of the locks, is a stand-in, and is tested by itself"""
     asked = []
     monkeypatch.setattr(fusion.needs, "memory", lambda: free)
-    monkeypatch.setattr(fusion, "taken", lambda locks, say, what: asked.append((len(locks), what)))
+    monkeypatch.setattr(fusion, "taken", lambda locks, say, what: asked.append((list(locks), what)))
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     with fusion.turn(len):
         assert len(os.listdir(tmp_path)) == at_once
-    (n, what), = asked
-    assert n == at_once and f"{at_once} at a time" in what
+    (locks, what), = asked
+    for f in locks:                                                        # given back
+        with pytest.raises(OSError):
+            os.fstat(f)
+    assert len(locks) == at_once and f"{at_once} at a time" in what

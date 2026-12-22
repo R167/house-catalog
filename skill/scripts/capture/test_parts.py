@@ -59,6 +59,9 @@ class Limited(unittest.TestCase):
     def test_says_all_and_gives_its_code(self):
         self.assertEqual(self.run_("print('one'); print('.. two', end=''); raise SystemExit(3)", 600), (3, "one\n.. two\n"))
 
+    def test_says_what_went_wrong_too(self):
+        self.assertEqual(self.run_("import sys; print('no floor', file=sys.stderr); sys.exit('ended')", 600), (1, "no floor\nended\n"))
+
     def test_ends_at_the_limit_with_what_it_started(self):
         code, said = self.run_(self.LEFT + "print(os.getpid(), flush=True); time.sleep(60)", 60)
         self.assertIsNone(code)
@@ -147,9 +150,11 @@ class Film(unittest.TestCase):
         self.addCleanup(setattr, fusion, "video", was)
         stream = object.__new__(fusion.Stream)
         stream.s, stream._times = types.SimpleNamespace(names=["video/000.mov", "video/001.mov"], problems=[], url=str), {}
-        rows = [dict(video=n, size=[640, 480], pts=pts) for n, pts in ((0, 5), (1, 101), (1, 150), (1, 200), (2, 5))]
+        rows = [dict(video=n, size=[640, 480], pts=pts) for n, pts in ((0, 5), (1, 101), (1, 150), (1, 199), (2, 5))]      # 101 and 199 are 100 and 200, rounded apart by a microsecond
         self.assertEqual(list(stream.pictures(rows, 320)), [(rows[1], ("video/001.mov", 320, 240)), (rows[3], ("video/001.mov", 320, 240))])
         self.assertEqual(stream.s.problems, ["no more pictures from video/000.mov: ffprobe found none", "missing video/002.mov"])
+        rows[1]["size"] = [640, 482]                                        # half of it is 241 high, and a video has no odd side
+        self.assertEqual([size for _, size in stream.pictures(rows[1:2], 320)], [("video/001.mov", 320, 240)])
 
 
 class Locks(unittest.TestCase):

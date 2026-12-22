@@ -67,6 +67,15 @@ def test_the_depth_of_the_walk(walk, tmp_path):
     assert depth["parts"][0]["ceiling_over_floor"] == pytest.approx(8.2, abs=.03) and depth["plan_to_world"][1][:3] == [0, 0, .3048]      # not .305: that is half an inch across a house
 
 
+@pytest.mark.timeout(60)
+def test_the_depth_of_one_place(walk, tmp_path, capsys):
+    """4 ft around the photos, which were taken in the middle of the room of 4 x 5 m: 6.56 and 8.2 ft from its corner"""
+    rc.main(["depth", walk, str(tmp_path), "--at", "0001", "4"])
+    depth = json.loads((tmp_path / "depth.json").read_text())
+    assert sorted((depth["place"]["x"], depth["place"]["y"])) == pytest.approx([6.56, 8.2], abs=.05) and depth["place"]["radius"] == pytest.approx(4)
+    assert capsys.readouterr().out.count("within 4.0 ft of x ") == 1 and depth["parts"][0]["free_ground_square_ft"] == pytest.approx(np.pi * 16, rel=.05)
+
+
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
 def test_the_pictures_of_the_video(walk, tmp_path, capsys):
     s = rc.Session(walk)

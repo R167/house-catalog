@@ -114,6 +114,23 @@ def test_nothing_goes_on_when_nobody_asks_for_the_rest(started, monkeypatch):
     assert len(processes) == 2 and all(p.returncode is not None for p in processes)
 
 
+def test_ffmpeg_begins_between_two_pictures(monkeypatch):
+    """picture 7 is at .7 s and the one before it at .6. Nothing is started: the stand-in ends the test"""
+    def popen(call, **_):
+        raise RuntimeError(call[call.index("-ss") + 1])
+    monkeypatch.setattr(video.subprocess, "Popen", popen)
+    for wanted, start in ((7, "0.650000"), (0, "0.000000")):
+        with pytest.raises(RuntimeError, match=f"^{start}$"):
+            list(video.pictures("x", FILM, [wanted], 64, 48, []))
+
+
+def test_detail_by_hand():
+    """one pixel of 1: in the 3 x 3 inside the edge that gives 4 and four times -1, whose squares are 20 of 9. A slope has none"""
+    one = np.zeros((5, 5))
+    one[2, 2] = 1
+    assert video.detail(one) == pytest.approx(20 / 9) and video.detail(np.arange(25).reshape(5, 5)) == 0
+
+
 def test_more_detail_counts_for_more():
     lines = np.tile(np.array([0, 0, 200, 200], "u1"), (480, 160))
     assert video.detail(np.full((480, 640), 90, "u1")) == 0 < 1000 < video.detail(lines)

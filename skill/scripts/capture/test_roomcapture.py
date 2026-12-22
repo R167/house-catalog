@@ -968,6 +968,16 @@ def test_start_says_what_was_not_made(typed, monkeypatch, tmp_path, code, says, 
     assert ("at the same time" in said, "-- now: views and walls" in said, "one after the other" in said) == (cores == 2, cores == 2, cores == 1)
 
 
+@pytest.mark.parametrize("depth, seconds", [(0, 600), (44_000_000, 1800), (990_000_000, 3600)])
+def test_a_long_walk_has_more_time(monkeypatch, tmp_path, depth, seconds):
+    """10 minutes, and 5 more for each minute of the walk, which is 11 MB of depth; an hour at the most"""
+    s, limits = made.capture(made.still()), []
+    s._size["depth.bin"] = depth
+    monkeypatch.setattr(rc, "limited", lambda call, limit, *_: limits.append(limit) or 0)
+    rc.start(s, str(tmp_path))
+    assert limits == [seconds] * 2
+
+
 def test_who_stops_start_stops_its_parts(monkeypatch, tmp_path):
     """one part is interrupted, the other is told to stop: it would go on for 10 s"""
     told = []
