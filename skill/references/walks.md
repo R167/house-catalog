@@ -153,6 +153,8 @@ With a place, the commands answer in feet of the house, z up:
 ```bash
 R=$SKILL/scripts/capture/roomcapture.py; M=$SKILL/scripts/missed.py
 $PY -I $R point CAPTURE.zip 0012 400 900 420 860 --on y=20 --place walk.npz       # pixels on a known wall, and how far apart
+$PY -I $R point CAPTURE.zip 0012 400 900 420 860 --on 12.5,3,20.1,6.4 --place walk.npz     # the same on a wall askew, through two points of the plan
+$PY -I $R quad CAPTURE.zip 0012 500 400 900 420 890 1200 510 1220 --place walk.npz         # a panel or door by its corners, clockwise from top left
 $PY -I $R point CAPTURE.zip --join 0012 300 400 0014 250 350 --place walk.npz     # one point that several photos show
 $PY -I $R box CAPTURE.zip 0012 300 400 700 900 --place walk.npz
 $PY -I $R sees CAPTURE.zip OUT 12 18.5 4 --place walk.npz                         # who shows this point, best first
@@ -164,6 +166,9 @@ $PY -I $R crop CAPTURE.zip crop.jpg 0012 500 700 800 1100 --grid                
 - `--on` is better than the depth for a small thing on a wall: a plate, a switch, a trim. It also says
   what the depth finds there. `THE DEPTH IS 5 in NEARER` means that the thing is not on that plane, or
   that the walk lies off by so much there.
+- `--on depth` takes the flat surface that the depth shows around the pixels, and says which way it runs. Use it where the wall's place is not known.
+- `quad` fits that surface at the edges of its corners by itself, at any angle. Read `doubt` in its answer: opposite sides that differ in length mean a
+  corner beside the thing, and a second surface as good means that the thing stands out from its wall. It gives no size where it saw nothing flat, as at glass seen from outdoors.
 - `--join` says how far each photo misses the point. A miss of more than an inch is a wrong pixel or
   not the same corner. Photos less than 8 degrees apart say little about how far away it is.
 - `over` is the quickest check of a changed model, and of the walk's place. Where all edges miss by the same, the

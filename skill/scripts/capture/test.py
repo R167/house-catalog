@@ -796,6 +796,40 @@ def steady():
     check("and it stays with one point less and in another order", max(abs(v - first) for v in others), 0, .002)
 
 
+def surface_of(zip_, truth):
+    """quad lays its corners on the surface that the depth shows there, at any angle, whatever planes the phone knew, and says when it cannot"""
+    s = rc.Session(zip_)
+    st = next(s.stills[k] for k, v in truth.items() if v["what"] == "window")
+    corners = list(zip(*(v.tolist() for v in st.to_view(*np.array(truth[st.id]["px"]).T))))
+    ahead = st.cam.ray(st.cam.w / 2, st.cam.h / 2) * [1, 0, 1]
+    near = rc.Plane(-ahead, 0, "wall", "arkit", st.cam.origin + .5 * ahead + np.array([[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]]))
+    s._planes[st.world] = [near]
+    check("quad: a nearer plane that the phone knew is not taken for the wall", st.measure_quad(corners).get("width"), 1.2, .04)
+    d = st.measure_quad([corners[0], corners[1], (corners[2][0] + 150, corners[2][1]), corners[3]])
+    yes("a corner that is wrong is said", "a corner is wrong" in d.get("doubt", ""))
+
+    x, y = st.to_stored(*np.meshgrid(np.arange(0, st.vw * st.scale, 8), np.arange(0, st.vh * st.scale, 8)))
+    o = st.cam.origin
+    rays = st.cam.unproject(x, y, 1.) - o
+    rays /= np.linalg.norm(rays, axis=-1, keepdims=True)
+    side = np.cross(ahead / np.linalg.norm(ahead), rc.UP)
+    for turn, lean in ((0, 0), (24, 0), (-50, 0), (10, 30), (0, 60)):
+        a, b = np.radians(turn), np.radians(lean)
+        along = np.cos(a) * side + np.sin(a) * ahead / np.linalg.norm(ahead)
+        up = np.cos(b) * rc.UP + np.sin(b) * np.cross(rc.UP, along)
+        n = np.cross(along, up)
+        mid = o + 2 * st.cam.ray(st.cam.w / 2, st.cam.h / 2)
+        far = ((mid - o) @ n / (rays @ n))[..., None]
+        rng = np.random.default_rng(1)
+        p = np.where((far > 0) & (far < 6), o + far * rays * (1 + rng.normal(0, .003, far.shape)), np.nan)
+        st._grid = p, np.where(np.isfinite(p), n + rng.normal(0, .05, p.shape), np.nan)
+        q = [mid + u * .3 * along + v * .4 * up for u, v in ((-1, 1), (1, 1), (1, -1), (-1, -1))]
+        d = st.measure_quad(list(zip(*st.to_view(*st.cam.project(np.array(q))[:2]))))
+        yes(f"a surface turned by {turn} and leaning by {lean} degrees: {d.get('width', 0):.3f} x {d.get('height', 0):.3f}", abs(d.get("width", 0) - .6) < .02 and abs(d.get("height", 0) - .8) < .02 and "doubt" not in d)
+    st._grid, s.mesh_hit = tuple(np.full((2, 2, 3), np.nan) for _ in range(2)), lambda *_: None
+    yes("without depth it gives no size", "error" in st.measure_quad(corners))
+
+
 def said_by(*a):
     """What a command prints; a refusal comes back as its one line"""
     out = io.StringIO()
@@ -901,6 +935,16 @@ def in_feet(zip_, tmp, truth):
     want = [true(q) for q in ((a0, y1, 0), (a1, y1, 0), (a1, y0, 0), (a0, y0, 0))]
     yes("point --on: the corners of the window on its wall", len(rows) == 4 and np.abs(np.array(rows) - want).max() < .03)
     yes("and how far apart they are", [round(float(m), 1) for m in re.findall(r"(\d+\.\d\d) ft(?!.*NEARER.*\d ft)", said)][:3] == [3.9, 3.3, 3.9])
+    turned = places.Place(synth.YAW + np.radians(24), 0, world="w-a")     # the same house, drawn askew: that wall runs along neither axis
+    turned.move = np.array([10., 20, 0]) - turned.points(synth.ORIGIN)
+    askew = tmp / "askew.npz"
+    places.save(askew, turned, s, np.zeros((1, 3)), np.array([[0, 1., 0]]), np.zeros((1, 3), "u1"))
+    want, (ax, ay, _), (bx, by_, _) = turned.points([synth.world(q) for q in ((a0, y1, 0), (a1, y1, 0), (a1, y0, 0), (a0, y0, 0))]), *turned.points([synth.world((0, 0, 0)), synth.world((3, 0, 0))])
+    for on in (f"{ax},{ay},{bx},{by_}", "depth"):
+        said = said_by("point", zip_, window, *corners, "--on", on, "--place", askew)
+        rows = [[float(v) for v in l.split()[2:5]] for l in said.splitlines() if re.match(r" *\d+\.\d +\d+\.\d ", l)]
+        yes(f"point --on {on[:5]}: the same on a wall that runs askew", len(rows) == 4 and np.abs(np.array(rows) - want).max() < .06 and "THE DEPTH" not in "".join(said.splitlines()[-4:]).replace("FARTHER", ""))
+    yes("and it says which way that wall runs", re.search(r"its wall runs (23|24|25)\.\d degrees", said) is not None)
     frame = min(truth, key=lambda k: truth[k]["what"] != "bed")
     top = s.stills[frame].to_view(*s.stills[frame].cam.project(synth.world((1.1, .55, 2.2)))[:2])
     yes("a plane that is not there is said to be wrong", "THE DEPTH IS" in said_by("point", zip_, frame, *top, "--on", "z=0", *by) and "THE DEPTH IS" not in said_by("point", zip_, frame, *top, "--on", f"z={.55 * ft}", *by))
@@ -922,7 +966,7 @@ def in_feet(zip_, tmp, truth):
     walk2 = tmp / "own.npz"
     places.save(walk2, places.Place(0, np.zeros(3), "z", "w-a"), s, np.zeros((1, 3)), np.array([[0, 1., 0]]), np.zeros((1, 3), "u1"))
     yes("a walk that nothing holds in the house says so", "NOT those of the house" in said_by("point", zip_, frame, *top, "--place", walk2) and not places.record(places.load(walk2), ""))
-    for what, a, names in (("half a pixel", ("point", zip_, frame, 3, 4, 5), "without its Y"), ("no plane", ("point", zip_, frame, 3, 4, "--on", "w=3"), "z=4"), ("one photo to join", ("point", zip_, "--join", frame, 3, 4), "two photos"),
+    for what, a, names in (("half a pixel", ("point", zip_, frame, 3, 4, 5), "without its Y"), ("no plane", ("point", zip_, frame, 3, 4, "--on", "w=3"), "z=4"), ("a wall through one point", ("point", zip_, frame, 3, 4, "--on", "1,2,1,2"), "two points of the plan"), ("one photo to join", ("point", zip_, "--join", frame, 3, 4), "two photos"),
                            ("a record without a place", ("point", zip_, frame, 3, 4, "--place", pathlib.Path(__file__).with_name("none.json")), "none.json"), ("a file that is no place", ("point", zip_, frame, 3, 4, "--place", __file__), "is no place of a walk"),
                            ("a crop outside the photo", ("crop", zip_, tmp / "c.jpg", frame, 5000, 0, 6000, 9), "is no box"), ("half a crop", ("crop", zip_, tmp / "c.jpg", frame, 5), "ID X0 Y0 X1 Y1"), ("a picture that frames did not write", ("crop", zip_, tmp / "c.jpg", tmp / "t0001.000.jpg", 1, 2, 3, 4), "frames.json")):
         try:
@@ -974,7 +1018,7 @@ PARTS = {
     "hostile": ("captures that somebody has tampered with", lambda f, tmp, truth: hostile(f, tmp)),
     "photos": ("photos and depth only", lambda f, tmp, truth: photos_only(f, truth)),
     "slid": ("a walk that slides away", lambda f, tmp, truth: slid(f, tmp)),
-    "measure": ("in the feet of a house", lambda f, tmp, truth: in_feet(f"{f}.zip", tmp, truth)),
+    "measure": ("in the feet of a house", lambda f, tmp, truth: (surface_of(f"{f}.zip", truth), in_feet(f"{f}.zip", tmp, truth))),
     "mesh": ("photos' depth and the mesh", lambda f, tmp, truth: photos_and_mesh(f, tmp)),
 }
 
