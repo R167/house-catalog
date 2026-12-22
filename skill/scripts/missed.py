@@ -160,16 +160,15 @@ def walk_of(capture,cloud):
     if N is None or len(P)<1000: stop(f'{cloud} '+('does not say which way its points look' if N is None else f'has only {len(P)} points')+': make the cloud with roomcapture.py fuse')
     if capture:
         from scipy.spatial import cKDTree
-        sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),'capture')); import roomcapture as rc
+        sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),'capture')); import roomcapture as rc, depthview
         if not os.path.exists(capture): stop(f'there is no capture {capture}')
         try: s=rc.Session(capture)
         except (OSError,ValueError,KeyError,__import__('zipfile').BadZipFile): stop(f'{capture} is no capture: give the zip of the walk, or leave it out')
         w=s.main_world(); fl=s.floor(w); fl=None if fl is None else fl*F; of=dict(capture=str(s.info['id']),world=str(w))
         # the phone's own mesh comes from continuous depth, so it also covers what no photo shows
-        v,f,_=s.mesh().get(w,(np.zeros((0,3)),np.zeros((0,3),int),0)); up=lambda v:np.stack([v[:,0],-v[:,2],v[:,1]],1); v=up(v)*F; t=v[f]
-        nn=np.cross(t[:,1]-t[:,0],t[:,2]-t[:,0]); ar=np.linalg.norm(nn,axis=1); ok=ar>1e-9; t,nn,ar=t[ok],nn[ok]/ar[ok][:,None],ar[ok]/2
-        k=np.repeat(np.arange(len(t)),np.maximum(1,np.ceil(ar/.004)).astype(int)); r=np.random.default_rng(0).random((len(k),2)); q=r.sum(1)>1; r[q]=1-r[q]
-        MP=t[k,0]+r[:,:1]*(t[k,1]-t[k,0])+r[:,1:]*(t[k,2]-t[k,0]); MN=nn[k]
+        v,f,_=s.mesh().get(w,(np.zeros((0,3)),np.zeros((0,3),int),0)); up=lambda v:np.stack([v[:,0],-v[:,2],v[:,1]],1)
+        MP,MN=depthview.strewn(v,f,.004/F**2)
+        MP,MN=up(MP)*F,up(MN)
         # do the mesh's faces look toward the camera, as the cloud's do?
         d,i=cKDTree(P).query(MP[::50],distance_upper_bound=.15); j=np.isfinite(d)
         if j.any() and np.median(np.einsum('ij,ij->i',MN[::50][j],N[i[j]]))<0: MN=-MN

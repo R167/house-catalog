@@ -11,7 +11,7 @@ from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
 import solids as S
-from limits import Mistake, within
+from limits import Mistake, level_name, within
 
 PLACE = {"slug", "name", "level", "outline", "conf", "why", "material", "json"}
 KEYS = {  # what each table may hold; the second set is what it must
@@ -83,7 +83,7 @@ class Description:
                 raise Mistake(f"fitted.json has faces that house.toml does not: {', '.join(sorted(odd))}")
             self.raw.update(values)
         self.values, self.open = {}, []
-        self.levels = {v["name"]: v for v in self.rows("level")}
+        self.levels = {level_name(v["name"]): v for v in self.rows("level")}
         self.rooms = {r["slug"]: r for r in self.rows("room")}
         self.roofs = {r["slug"]: r for r in self.rows("roof")}
 

@@ -14,6 +14,7 @@ from PIL import Image
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE / "capture")]
+import depthview
 import fusion
 import missed
 import roomcapture
@@ -122,6 +123,19 @@ class Missed(unittest.TestCase):
         cls.made = cls.at / "other" / "walk.npz"
         cls.made.parent.mkdir()
         np.savez(cls.made, P=p.astype("f4"), N=n.astype("f4"), src=np.zeros(len(p), "u1"))
+
+    def test_mesh_too_large(self):
+        """a mesh with more surface than a house ends in a line, and one huge triangle is left out"""
+        big = np.array([[0, 0, 0], [1.3, 0, 0], [0, 1.3, 0]], "f4")
+        p, _ = depthview.strewn(np.r_[big, big * 1e5], np.array([[0, 1, 2], [3, 4, 5]]), .004 / F ** 2)
+        self.assertTrue(1000 < len(p) <= 5000 and p.max() < 1.31)
+        was = roomcapture.Session.mesh
+        roomcapture.Session.mesh = lambda s: {s.main_world(): (big, np.tile([0, 1, 2], (100_000, 1)), None)}
+        try:
+            self.assertIn("more surface than a house", run("align", self.zip, self.ply, self.at / "big.npz"))
+        finally:
+            roomcapture.Session.mesh = was
+        self.assertFalse((self.at / "big.npz").exists())
 
     def surfaces(self, box, *want, within=.03, sources=("photo", "mesh")):
         said = run("face", self.walk, box)

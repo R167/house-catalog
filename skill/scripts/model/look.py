@@ -26,6 +26,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import glb
 import solids as S
+from limits import level_name
 
 FLICKER = .012  # feet
 
@@ -42,7 +43,7 @@ def floors(parts):
     for p in parts:
         level = next((c for c in p["chain"] if c.startswith("level_")), None)
         if level and p["name"].startswith("floor_"):
-            z.setdefault(level[6:], []).append(p["tris"][:, :, 2].max())
+            z.setdefault(level_name(level[6:]), []).append(p["tris"][:, :, 2].max())
     return dict(sorted(((k, float(np.median(v))) for k, v in z.items()), key=lambda kv: kv[1]))
 
 

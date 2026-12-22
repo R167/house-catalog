@@ -4,7 +4,6 @@
 usage: walls.py CAPTURE OUTDIR [--house HOUSE (--level NAME | --room SLUG) [--turn 0|90|180|270]] [--world ID] [--scale 1.006]
 
 Writes to OUTDIR
-  cloud.npz       the fused cloud, kept so that a second run is quick
   walls.json      every wall face, opening, ceiling and floor, with how well it was seen
   walls.png       the same on a plan, with the names
   distances.toml  [[distance]] rows for HOUSE/fit.toml
@@ -34,19 +33,6 @@ import roomcapture
 FT = 1 / .3048
 DIRECTIONS = {"+x": (0, 1), "-x": (0, -1), "+y": (1, 1), "-y": (1, -1)}  # which way a face looks: axis, sign
 CELL = .05  # m, along a wall and up it
-
-
-def cloud_of(s, world, out):
-    """points and directions, +y up as in the capture"""
-    path = out / "cloud.npz"
-    if path.exists():
-        z = np.load(path)
-        if "of" in z and str(z["of"]) == f"{s.info['id']} {world}":
-            return checked.place(z["p"]), z["n"]
-    c = fusion.fuse(s, world)
-    p, n = c["p"].astype("f4"), c["n"].astype("f4")
-    np.savez_compressed(path, p=p, n=n, of=f"{s.info['id']} {world}")
-    return checked.place(p), n
 
 
 def heading(p, n):
@@ -395,7 +381,8 @@ def run(s, a):
         sys.exit(f"no house.toml in {a.house}")
     world = s.world(a.world)
     a.out.mkdir(parents=True, exist_ok=True)
-    p, n = cloud_of(s, world, a.out)
+    cloud = fusion.kept(s, world)
+    p, n = cloud["p"], cloud["n"]
     turn = heading(p, n)
     frame = Frame(turn, 0)
     q, w = frame.points(p), frame.ways(n)

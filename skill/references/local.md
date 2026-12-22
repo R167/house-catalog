@@ -87,12 +87,18 @@ Measured on an Apple M1 Max that was busy with other work:
 |---|---|---|
 | `start` | 40 s; speech and marks at once | 2 min 40 s |
 | `walls` | 35 s | 2 min 45 s |
-| `fuse` | 30 s | 2 min |
+| `fuse` | 30 s, and a second when it was made before | 2 min |
 | `depth` | 15 s | 1 min 5 s |
 | all others | | a second or few |
 
 Run these four in the background and go on. Several walks at once work, each in a process of its own.
-`start`, `walls` and `fuse` take about 2 GB of memory for each minute of the walk.
+`start`, `walls` and `fuse` take most of a GB of memory for each minute of the walk. When too
+many of them are at work for the memory, the next one says that it waits.
+
+`walls` and `fuse` make one cloud of the walk. It is kept in `CAPTURE.cache` beside the zip, for
+every later command; that folder may be deleted. A changed zip gets a new cloud. `depth` has a coarser cloud
+of its own, with what the phone was not sure of.
+
 `start` makes its slow parts at the same time where the computer has the memory, and else one after the other.
 
 `scripts/capture/synth.py OUT/2030-01-01_100000-walk` makes the walk of a house that does

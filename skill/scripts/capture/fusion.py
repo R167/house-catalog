@@ -5,13 +5,18 @@ How a cloud is made:
   2. Points are averaged in small cells, a near and square view counting for more than a far and slanted one.
   3. What later or earlier maps look straight through was not really there, or moved: it goes. So does what stands alone.
 """
-import os, re, subprocess, sys, zlib
+import contextlib, fcntl, hashlib, os, pathlib, re, subprocess, sys, tempfile, zipfile, zlib
 import numpy as np
 from PIL import Image
 
 import checked
 from checked import PIXELS, Broken
 from roomcapture import Camera
+
+try:
+    import house_capture                    # does what put_together does, compiled: four times faster, in a third of the memory. Not needed
+except ImportError:
+    house_capture = None
 
 FAR, NEAR = 5.0, 0.2                        # metres; the LiDAR is not made for more
 GRAZING = 0.26                              # cosine: 75 degrees off square
@@ -320,10 +325,23 @@ def keys(p, size, n=None):
 class Cells:
     """Weighted sums per cell. Maps are folded in by batches, so memory follows the size of the place and not the length of the walk."""
     W = 11                                     # weight, position 3, direction 3, colour 3, weight of colour
+    BATCH = 2_000_000
 
     def __init__(self, size):
-        self.size, self.k, self.v, self.n = size, np.zeros(0, np.int64), np.zeros((0, self.W)), np.zeros(0, np.int32)
-        self.todo, self.waiting = [], 0
+        self.size, self.done, self.used = size, 0, 0                    # rows that are one per cell, and those with the maps after them
+        self.rows, self.spare = self.room(self.BATCH), self.room(0)
+
+    def room(self, n):
+        return np.empty(n, np.int64), np.empty((n, self.W)), np.empty(n, np.int32)
+
+    @property
+    def k(self): return self.fold().rows[0][:self.done]
+
+    @property
+    def v(self): return self.fold().rows[1][:self.done]
+
+    @property
+    def n(self): return self.fold().rows[2][:self.done]
 
     def add(self, p, n, w, c=None, cw=None):
         v = np.zeros((len(p), self.W))
@@ -331,32 +349,50 @@ class Cells:
         if c is not None:
             v[:, 7:10], v[:, 10] = c * cw[:, None], cw
         k, v, _ = self.sums(keys(p, self.size, n), v, np.ones(len(p), np.int32))
-        self.todo.append((k, v, np.ones(len(k), np.int32)))             # counts maps, not pixels
-        self.waiting += len(k)
-        if self.waiting > 3_000_000:
-            self.fold()
+        if self.used + len(k) > len(self.rows[0]):
+            self.fold(len(k))
+        to = slice(self.used, self.used + len(k))
+        for a, x in zip(self.rows, (k, v, 1)):                          # 1: counts maps, not pixels
+            a[to] = x
+        self.used = to.stop
 
-    def fold(self):
-        if self.todo:
-            a = [(self.k, self.v, self.n)] + self.todo
-            self.k, self.v, self.n = self.sums(*(np.concatenate([x[i] for x in a]) for i in range(3)))
-            self.todo, self.waiting = [], 0
-            if len(self.k) > 60_000_000:
+    def fold(self, more=0):
+        """Makes one row per cell again. The rows go back and forth between two pieces of memory: new ones each time were seldom given back."""
+        if self.used > self.done or more:
+            if len(self.spare[0]) < self.used:
+                self.spare = self.room(len(self.rows[0]))
+            self.done = self.used = self.sums(*(a[:self.used] for a in self.rows), self.spare)
+            self.rows, self.spare = self.spare, self.rows
+            if self.done > 60_000_000:
                 raise Broken("the capture has more surface than a house")
+            if more and self.done + max(more, self.BATCH // 2) > len(self.rows[0]):
+                self.spare = None
+                new = self.room(self.done + self.done // 4 + more + self.BATCH)
+                for a, b in zip(new, self.rows):
+                    a[:self.done] = b[:self.done]
+                self.rows, self.spare = new, self.room(0)
         return self
 
     @staticmethod
-    def sums(k, v, n):
+    def sums(k, v, n, out=None):
+        """One row for each number in k, as new arrays; or in `out`, and then it returns how many."""
         o = np.argsort(k, kind="stable")
         k = k[o]
         at = np.flatnonzero(np.r_[True, k[1:] != k[:-1]]) if len(k) else np.zeros(0, int)
-        return k[at], np.add.reduceat(v[o], at, axis=0) if len(at) else v[:0], np.add.reduceat(n[o], at) if len(at) else n[:0]
+        m, some, ends = len(at), 1 << 17, np.r_[at, len(k)]
+        K, V, N = out or (np.empty(m, k.dtype), np.empty((m, v.shape[1])), np.empty(m, n.dtype))
+        K[:m] = k[at]
+        if m:
+            N[:m] = np.add.reduceat(n[o], at)
+        for i in range(0, m, some):                                     # by pieces, as a sorted copy of all of v would double the memory
+            j = min(i + some, m)
+            V[i:j] = np.add.reduceat(v[o[ends[i]:ends[j]]], at[i:j] - at[i], axis=0)
+        return m if out else (K, V, N)
 
     def means(self):
-        self.fold()
-        w = self.v[:, :1]
-        n = self.v[:, 4:7]
-        return self.v[:, 1:4] / w, n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9), self.v[:, 0]
+        v = self.v
+        n = v[:, 4:7]
+        return v[:, 1:4] / v[:, :1], n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9), v[:, 0].copy()
 
 
 class Surface:
@@ -371,8 +407,15 @@ class Surface:
         self.k = cell.fold().k
         self.v = cell.v[:, :7]
 
-    def near(self, p, n):
+    def near(self, p, n, some=1 << 18):
         """Centre and direction of what all the cells around say; weight 0 where there is nothing."""
+        out = np.empty((len(p), 3)), np.empty((len(p), 3)), np.empty(len(p))
+        for i in range(0, len(p), some):
+            for all_, part in zip(out, self._near(p[i:i + some], n[i:i + some])):
+                all_[i:i + some] = part
+        return out
+
+    def _near(self, p, n):
         total = np.zeros((len(p), 7))
         # Half a cell each way: eight cells that together reach at least half a cell in every direction.
         for a in (-0.5, 0.5):
@@ -389,23 +432,45 @@ class Surface:
 
 # ---- putting it together
 
+class Cubes:
+    """Points sorted into cubes of one metre, to leave out most of what a camera cannot see before looking at single points."""
+
+    def __init__(self, p, size=1.):
+        k = keys(p, size)
+        self.o = np.argsort(k, kind="stable")
+        self.at = np.flatnonzero(np.r_[True, np.diff(k[self.o]) != 0]) if len(k) else np.zeros(0, int)
+        self.end = np.r_[self.at[1:], len(k)]
+        self.mid, self.r = (np.floor(p[self.o[self.at]] / size) + .5) * size, size * .87
+
+    def seen(self, m):
+        """The numbers of the points in all cubes that the map's camera may see."""
+        q, (h, w), K = (self.mid - m.T[:3, 3]) @ m.T[:3, :3], m.mm.shape, m.cam.K
+        x, y, z = q[:, 0], q[:, 1], -q[:, 2]
+        ok = (z > -self.r) & (np.linalg.norm(q, axis=1) < 1.5 * FAR + self.r)     # FAR along the axis is farther in the corners of the picture
+        for a, b, c in ((K[0, 0], x, K[0, 2]), (-K[0, 0], x, w - 1 - K[0, 2]), (-K[1, 1], y, K[1, 2]), (K[1, 1], y, h - 1 - K[1, 2])):      # its four sides
+            ok &= a * b + c * z > -self.r * np.hypot(a, c)
+        return np.concatenate([self.o[a:b] for a, b in zip(self.at[ok], self.end[ok])]) if ok.any() else np.zeros(0, int)
+
+
 def recolour(P, N, C, views):
     """The mean of hundreds of pictures, each off by a few millimetres, is a blur. So every point takes its colour from the one that shows it best."""
-    top = np.zeros(len(P))
+    top, cubes = np.zeros(len(P)), Cubes(P)
     for sharp, m, picture in views:
-        eye = m.T[:3, 3] - P
+        i = cubes.seen(m)
+        eye = m.T[:3, 3] - P[i]
         far = np.linalg.norm(eye, axis=1)
-        cos = np.einsum("ij,ij->i", eye, N) / far
-        i = np.flatnonzero((far < FAR) & (cos > 0.2))
+        cos = np.einsum("ij,ij->i", eye, N[i]) / far
+        ok = (far < FAR) & (cos > 0.2)
+        i, cos = i[ok], cos[ok]
         h, w = m.mm.shape
         q = (P[i] - m.T[:3, 3]) @ m.T[:3, :3]
         x, y = m.cam.K[0, 0] * q[:, 0] / -q[:, 2] + m.cam.K[0, 2], -m.cam.K[1, 1] * q[:, 1] / -q[:, 2] + m.cam.K[1, 2]
         ok = (q[:, 2] < -NEAR) & (x >= 0) & (y >= 0) & (x < w - 1) & (y < h - 1)
-        i, x, y, z = i[ok], np.rint(x[ok]).astype(int), np.rint(y[ok]).astype(int), -q[ok, 2]
+        i, cos, x, y, z = i[ok], cos[ok], np.rint(x[ok]).astype(int), np.rint(y[ok]).astype(int), -q[ok, 2]
         seen = abs(m.mm[y, x] / 1000.0 - z) < 0.03 + 0.02 * z                           # not hidden behind something
         i = i[seen]
         c, v = paint(m, P[i], picture)
-        v = v * cos[i] * np.sqrt(sharp)
+        v = v * cos[seen] * np.sqrt(sharp)
         better = v > top[i]
         C[i[better]], top[i[better]] = c[better], v[better]
 
@@ -427,10 +492,11 @@ def paint(m, p, picture):
 
 def seen_through(p, maps, most=500):
     """For each point: how many maps show it, and how many show something well behind it."""
-    yes, no = np.zeros(len(p), np.int32), np.zeros(len(p), np.int32)
+    yes, no, cubes = np.zeros(len(p), np.int32), np.zeros(len(p), np.int32), Cubes(p)
     for m in maps[:: max(1, len(maps) // most)]:
         cam = Camera(m.cam.K, m.T, m.cam.w, m.cam.h)
-        c = (p - cam.origin) @ cam.T[:3, :3]
+        mine = cubes.seen(m)
+        c = (p[mine] - cam.origin) @ cam.T[:3, :3]
         z = -c[:, 2]
         i = np.flatnonzero((z > NEAR) & (z < FAR))
         x = np.rint(cam.K[0, 0] * c[i, 0] / z[i] + cam.K[0, 2]).astype(int)
@@ -442,8 +508,8 @@ def seen_through(p, maps, most=500):
         around = np.stack([d[y + a, x + b] for a, b in ((0, 0), (-2, 0), (2, 0), (0, -2), (0, 2))])
         band = 0.05 + 0.02 * z[i]
         with np.errstate(invalid="ignore"):
-            yes[i[abs(around[0] - z[i]) < band]] += 1
-            no[i[(around > z[i] + 1.6 * band).all(0)]] += 1
+            yes[mine[i[abs(around[0] - z[i]) < band]]] += 1
+            no[mine[i[(around > z[i] + 1.6 * band).all(0)]]] += 1
     return yes, no
 
 
@@ -457,6 +523,28 @@ def fuse(s, world=None, voxel=VOXEL, stills=False, rate=None, say=print):
     if not maps:
         raise SystemExit("no depth to put together in that world")
     say(f"{len(maps)} depth maps from {'the recording' if streamed else 'the photos'}")
+    c = (put_together if house_capture is None else compiled)(maps, voxel, streamed)
+    say(f"{c['cells']} cells, {c['drawn']} after drawing together; dropped {c['seen_through']} seen through or moving, {c['alone']} alone, {c['seen_once']} seen once")
+    say(f"{len(c['p'])} points")
+    return {"cameras": maps, **{k: c[k] for k in ("p", "n", "c", "maps")}}
+
+
+def compiled(maps, voxel, streamed):
+    """put_together by the module house_capture"""
+    f = house_capture.Fusion(len(maps), maps[0].t, maps[-1].t, voxel=voxel, streamed=streamed)
+    try:
+        for m in maps:
+            shown = m.picture()
+            f.add(m.t, m.mm, m.cam.K, m.T, m.strong, shown and (shown[0], shown[1].K, shown[1].T))
+        c = f.finish()
+    except ValueError as e:
+        raise Broken(f"the depth cannot be put together: {e}")
+    checked.place(c["p"])
+    return c
+
+
+def put_together(maps, voxel, streamed):
+    """The heavy part, by itself: maps in the order of time, to p, n, c and maps (how many saw each point), and how many points were left out."""
     cell = Cells(voxel)
     best, every = {}, max(0.5, (maps[-1].t - maps[0].t) / 600)     # the sharpest picture of each half second, for the colours
     for m in maps:
@@ -471,7 +559,8 @@ def fuse(s, world=None, voxel=VOXEL, stills=False, rate=None, say=print):
                 best[k] = sharp, m, (shown[0].copy(), shown[1])
     P, N, W = cell.means()
     checked.place(P)
-    count, C = cell.n, cell.v[:, 7:10] / np.maximum(cell.v[:, 10:], 1e-12)
+    count, C = cell.n.copy(), cell.v[:, 7:10] / np.maximum(cell.v[:, 10:], 1e-12)
+    del cell
     raw = len(P)
 
     # The sensor's noise and what is left of the drift: draw each point along its direction onto the surface around it.
@@ -483,9 +572,13 @@ def fuse(s, world=None, voxel=VOXEL, stills=False, rate=None, say=print):
         P = P + (np.where(ok, np.clip(step, -0.03, 0.03), 0))[:, None] * cn
     N = np.where(ok[:, None], cn, N)
     # Then once more one point per cell: layers that now lie on each other become one.
-    k, v, count = Cells.sums(keys(P, voxel, N), np.concatenate([W[:, None], P * W[:, None], N * W[:, None], C * W[:, None]], 1), count)
+    k, v = keys(P, voxel, N), np.empty((raw, 10))
+    v[:, 0], v[:, 1:4], v[:, 4:7], v[:, 7:10] = W, P * W[:, None], N * W[:, None], C * W[:, None]
+    del c, cn, cw, ok, step, P, N, W, C, around
+    k, v, count = Cells.sums(k, v, count)
     P, C = v[:, 1:4] / v[:, :1], v[:, 7:10] / v[:, :1]
     N = v[:, 4:7] / np.maximum(np.linalg.norm(v[:, 4:7], axis=1, keepdims=True), 1e-9)
+    del k, v
 
     # Cleaning is judged on 3 cm pieces: a single pixel is too noisy a witness.
     key = keys(P, 0.03, N)
@@ -496,11 +589,76 @@ def fuse(s, world=None, voxel=VOXEL, stills=False, rate=None, say=print):
     alone = crowd(mean, np.bincount(back)) < 12
     few = np.zeros(len(u), bool) if not streamed else np.bincount(back, count) / np.bincount(back) < 1.5
     keep = ~(gone | alone | few)[back]
-    say(f"{raw} cells, {len(P)} after drawing together; dropped {gone[back].sum()} seen through or moving, {(alone & ~gone)[back].sum()} alone, {(few & ~alone & ~gone)[back].sum()} seen once")
-    say(f"{keep.sum()} points")
+    said = dict(cells=raw, drawn=len(P), seen_through=gone[back].sum(), alone=(alone & ~gone)[back].sum(), seen_once=(few & ~alone & ~gone)[back].sum())
     P, N, C = P[keep], N[keep], C[keep]
     recolour(P, N, C, best.values())
-    return {"p": P, "n": N, "c": np.clip(np.rint(C), 0, 255).astype("u1"), "maps": np.minimum(count[keep], 65535), "cameras": maps}
+    return {**said, "p": P, "n": N, "c": np.clip(np.rint(C), 0, 255).astype("u1"), "maps": np.minimum(count[keep], 65535)}
+
+
+@contextlib.contextmanager
+def turn(say):
+    """Waits while as many walks are being put together as this computer has memory for: a long one takes some gigabytes."""
+    free, folder = max(1, os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // (6 * 10 ** 9)), tempfile.gettempdir()
+    locks = []
+    try:
+        for i in range(free):
+            locks.append(os.open(os.path.join(folder, f"house-capture-{os.getuid()}-{i}.lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
+            with contextlib.suppress(BlockingIOError):
+                fcntl.flock(locks[-1], fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+        else:
+            say(f"waiting: {free} at a time are put together on this computer, for its memory")
+            fcntl.flock(locks[os.getpid() % free], fcntl.LOCK_EX)
+    except OSError:
+        pass                                                                # no locks here: then nobody waits
+    try:
+        yield
+    finally:
+        for f in locks:
+            os.close(f)
+
+
+def kept(s, world=None, stills=False, rate=None, say=print):
+    """What fuse gives, without its cameras. It is made once and kept beside the capture, for every command and every process that asks for the same one."""
+    world = world or s.main_world()
+    folder = os.path.splitext(s.path)[0] + ".cache"
+    mine = hashlib.sha256(open(__file__, "rb").read())                 # another way to fuse makes another cloud
+    mine.update(repr((s.contents(), world, stills, rate, house_capture and house_capture.__version__)).encode())
+    path = os.path.join(folder, f"cloud-{mine.hexdigest()[:16]}.npz")
+
+    def read():
+        try:
+            with np.load(path) as z:
+                c = {k: z[k] for k in ("p", "n", "c", "maps")}
+        except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
+            return None
+        checked.place(c["p"])
+        say(f"{len(c['p'])} points, from {path}")
+        return c
+    try:
+        os.makedirs(folder, exist_ok=True)
+        lock = open(path + ".lock", "w")
+    except OSError as e:
+        say(f"the cloud is not kept: {e.strerror}: {folder}")
+        with turn(say):
+            return fuse(s, world, stills=stills, rate=rate, say=say)
+    with lock:                                                              # closing it, also by a crash, lets the next one in
+        if (c := read()) is None:
+            with contextlib.suppress(OSError):                             # a disk on the network may have no locks
+                fcntl.flock(lock, fcntl.LOCK_EX)                           # somebody else may be making it now
+            if (c := read()) is None:
+                with turn(say):
+                    c = fuse(s, world, stills=stills, rate=rate, say=say)
+                c = {"p": c["p"].astype("f4"), "n": c["n"].astype("f4"), "c": c["c"], "maps": c["maps"].astype("<u2")}
+                new = f"{path}.{os.getpid()}"
+                try:
+                    with open(new, "wb") as f:
+                        np.savez(f, **c)
+                    os.replace(new, path)                                  # never half a file under its name
+                except OSError as e:
+                    say(f"the cloud is not kept: {e.strerror}: {path}")
+                    pathlib.Path(new).unlink(missing_ok=True)
+    return c
 
 
 def crowd(p, count, size=0.05):

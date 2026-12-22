@@ -30,7 +30,8 @@ And:
 COMMAND --help says more. Lengths are metres, but feet in walls.
 
 Slow ones, for each minute of the walk: start about 40 s, walls 35 s, fuse 30 s, depth 15 s, and on a busy computer more. Run them in the background and go on
-with something else. walls, fuse and start take about 2 GB of memory for each minute. The rest takes a second or few.
+with something else. walls and fuse share one cloud, which is kept in
+CAPTURE.cache beside the zip: the second of them takes seconds. The rest takes a second or few.
 """
 import argparse, concurrent.futures, io, json, os, re, stat, subprocess, sys, zipfile, zlib
 
@@ -48,7 +49,7 @@ from checked import FILES, PIXELS, ROWS, TEXT, WHOLE, Broken
 VIEW_MAX = 1600
 SURFACES = [None, "wall", "floor", "ceiling", "table", "seat", "window", "door"]
 UP = np.array([0.0, 1.0, 0.0])
-Image.MAX_IMAGE_PIXELS = 60_000_000                                      # pillow refuses a picture of twice this
+Image.MAX_IMAGE_PIXELS = checked.PHOTO + 10_000_000                                      # pillow refuses a picture of twice this
 
 
 def unpack(z, member):
@@ -530,6 +531,12 @@ class Session:
         if link and not name.endswith(".DS_Store"):
             self.problems.append(f"left out, it is a link or has a name the app does not write: {name[:80]!r}")
         return not link
+
+    def contents(self):
+        """What tells this capture from another one, or from the same one exported again: its files, by size and checksum, or time in a folder."""
+        if os.path.isdir(self.path):
+            return sorted((n, self._size[n], os.stat(os.path.join(self.path, n)).st_mtime_ns) for n in self.names)
+        return sorted((n, i.file_size, i.CRC) for n, i in self._start.items())
 
     def json(self, name, shape):
         return checked.read(shape, checked.parse(self.read(name, TEXT), name), name)
@@ -1020,9 +1027,10 @@ def write_views(s, out, sheet):
     def one(t):
         im = t.view()
         im.save(os.path.join(out, f"{t.id}.jpg"), quality=88)
-        im.thumbnail((640, 640))
-        return im
-    with concurrent.futures.ThreadPoolExecutor() as pool:                # pillow works outside Python's lock
+        if sheet:
+            im.thumbnail((640, 640))
+            return im
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:               # pillow works outside Python's lock
         small = list(pool.map(one, s.stills.values()))
     if sheet:
         write_sheets(out, [(im, f"{t.id}  {t.t:.1f} s") for im, t in zip(small, s.stills.values())])
@@ -1085,13 +1093,13 @@ def start(s, out):
     parts = [("the photos: look at the sheet, then at single ones", ["views", at("views"), "--sheet"], at("views/sheet.jpg")),
              ("what the depth shows, in metres", ["depth", at("depth")], at("depth/overview.png")),
              ("the walls, in feet", ["walls", at("walls")], at("walls/walls.png"))]
-    long = (s.info.get("ended_t") or 0) / 60
-    together = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") > 3 * (.5 + 2.2 * long) * 1e9      # what both slow parts take, three times over: other walks may run too
+    long = min(60, s._size.get("depth.bin", 0) / 11e6)                    # minutes, by the depth there is and not by what the capture says of itself
+    together = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") > 2 * (1 + 1.1 * long) * 1e9      # what the slow parts take, twice over
     print(f"\n== being made now, {'at the same time' if together else 'one after the other, as this computer has little memory'}. Go on with what is above meanwhile")
     for title, _, file in parts:
         print(f"  {file}: {title}")
     sys.stdout.flush()
-    limit = 600 + 300 * long                                             # seconds: ten times what a walk takes, and more
+    limit = min(3600, 600 + 300 * long)                                  # seconds: several times what a walk takes
 
     def make(part):
         # What a part prints is kept until it is done, so that two do not mix.
@@ -1206,7 +1214,7 @@ def main(argv):
                 rate = float(w[5:]) if re.fullmatch(r"\d+(\.\d+)?", w[5:]) and float(w[5:]) else sys.exit(f"{w!r} is no rate: rate=5 takes five maps a second")
             elif w != "stills":
                 world = w
-        fusion.write_cloud(a.OUT, fusion.fuse(s, s.world(world), rate=rate, stills="stills" in a.more))
+        fusion.write_cloud(a.OUT, fusion.kept(s, s.world(world), rate=rate, stills="stills" in a.more))
         say_problems(s)
     elif cmd == "depth":
         import depthview

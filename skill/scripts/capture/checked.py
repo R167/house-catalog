@@ -11,6 +11,7 @@ import numpy as np
 WHOLE, TEXT = 1 << 28, 1 << 24                          # most bytes read at once, and of a JSON file that is one value
 ROWS, FILES = 1_000_000, 20_000                         # rows of a file, files of a capture
 SIDE, PIXELS = 20_000, 640 * 480                        # side of a picture, pixels of a depth map (the phone's has 256 x 192)
+PHOTO = 50_000_000                                      # pixels of a photo: the phone's largest have 48 million
 STRIP = 4                                               # how many times as long as wide a picture may be
 FAR_AWAY, EXTENT = 1000, 200                            # metres from where the phone began, and from one end of the place to the other
 
@@ -73,10 +74,12 @@ def many(shape, most, least=0):
 
 
 def frame(shape, *sides):
-    """The same, for a picture: no camera of a phone writes one that is a mere strip. `sides`: the fields that are its width and height, where it has names."""
+    """The same shape, for a picture that is not too large: no camera of a phone writes one that is a mere strip. `sides`: the fields that are its width and height, where it has names."""
     def f(v, where):
         v = read(shape, v, where)
         a, b = [v[k] for k in sides] if sides else v
+        if a * b > PHOTO:
+            refuse(where, v, f"is a picture of more than {PHOTO // 10 ** 6} million pixels")
         return v if max(a, b) <= STRIP * min(a, b) else refuse(where, v, f"is a picture more than {STRIP} times as long as wide")
     return f
 

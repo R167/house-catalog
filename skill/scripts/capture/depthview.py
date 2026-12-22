@@ -14,7 +14,7 @@ confidence 0 far more often than 1. So:
 """
 import json
 import os
-import textwrap
+import types
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -177,20 +177,25 @@ class Cloud:
         v, f, _ = self.s.mesh().get(self.world, (np.zeros((0, 3)), np.zeros((0, 3), int), None))
         if not len(f):
             return
-        a, b, c = v[f[:, 0]], v[f[:, 1]], v[f[:, 2]]
-        n = np.cross(b - a, c - a)
-        area = np.linalg.norm(n, axis=1)
-        ok = (area > 1e-9) & (area < 2)
-        a, b, c, n, area = a[ok], b[ok], c[ok], n[ok] / area[ok][:, None], area[ok] / 2
-        many = np.ceil(area / CELL ** 2 * 1.5).astype(int).clip(1, 5000)
-        if many.sum() > MESH_POINTS:
-            raise Broken(f"the phone's mesh has more surface than a house: {area.sum():.0f} m2 in {len(area)} triangles")
-        i = np.repeat(np.arange(len(a)), many)
-        u, w = np.random.default_rng(0).random((2, len(i)))
-        u, w = np.where(u + w > 1, 1 - u, u), np.where(u + w > 1, 1 - w, w)
-        p = a[i] + u[:, None] * (b - a)[i] + w[:, None] * (c - a)[i]
-        self.p, self.n = np.concatenate([self.p, p]), np.concatenate([self.n, n[i]])
+        p, n = strewn(v, f, CELL ** 2 / 1.5)
+        self.p, self.n = np.concatenate([self.p, p]), np.concatenate([self.n, n])
         self.kind = np.concatenate([self.kind, np.full(len(p), MESH, "u1")])
+
+
+def strewn(v, f, each):
+    """Points on the triangles of a mesh, about one on `each` square metres, and the way each looks. A triangle of a square metre or more is none of a phone's."""
+    a, b, c = v[f[:, 0]], v[f[:, 1]], v[f[:, 2]]
+    n = np.cross(b - a, c - a)
+    area = np.linalg.norm(n, axis=1)
+    ok = (area > 1e-9) & (area < 2)
+    a, b, c, n, area = a[ok], b[ok], c[ok], n[ok] / area[ok][:, None], area[ok] / 2
+    many = np.ceil(area / each).astype(int).clip(1, 5000)
+    if many.sum() > MESH_POINTS:
+        raise Broken(f"the phone's mesh has more surface than a house: {area.sum():.0f} m2 in {len(area)} triangles")
+    i = np.repeat(np.arange(len(a)), many)
+    u, w = np.random.default_rng(0).random((2, len(i)))
+    u, w = np.where(u + w > 1, 1 - u, u), np.where(u + w > 1, 1 - w, w)
+    return a[i] + u[:, None] * (b - a)[i] + w[:, None] * (c - a)[i], n[i]
 
 
 def around(p, size):
@@ -688,7 +693,7 @@ class Plan:
 
     def draw(self, ppm, text=15):
         g, c = self.g, self.g.c
-        w, h = np.maximum((self.size * ppm).astype(int), 40)
+        w, h = pixels(self, ppm)
         im = np.full((h, w, 3), 255, "u1")
         px = lambda q: (((q[:, 0] - self.lo[0]) * ppm).astype(int), h - 1 - ((q[:, 1] - self.lo[1]) * ppm).astype(int))
         mine = g.of(self.near, c.q, False)
@@ -843,7 +848,7 @@ class Section:
 
     def draw(self, ppm, text=15):
         c = self.p.g.c
-        w, h = np.maximum((self.size * ppm).astype(int), 40)
+        w, h = pixels(self, ppm)
         im = np.full((h, w, 3), 255, "u1")
         kind, n = c.kind[self.i], c.m[self.i]
         x = ((self.u - self.lo) * ppm).astype(int)
@@ -882,9 +887,19 @@ class Section:
         pass
 
 
+def pixels(view, ppm):
+    """Width and height of a view's own picture"""
+    return np.maximum((view.size * ppm).astype(int), 40)
+
+
+def margins(text):
+    """above and below a view's picture"""
+    return int(text * 1.7), int(text * 2.6)
+
+
 def framed(im, view, ppm, text):
     """Title above, a scale below, and a thin frame with metres along it."""
-    top, low = int(text * 1.7), int(text * 2.6)
+    top, low = margins(text)
     out = Image.new("RGB", (im.width + 2, im.height + top + low), "white")
     d = ImageDraw.Draw(out)
     out.paste(im, (1, top))
@@ -974,8 +989,8 @@ def draw_sheet(pairs, wide_, high, text):
     return flow(cells, wide_, 10)
 
 
-def flow(ims, width, gap):
-    """Pictures side by side, in as many rows as it takes."""
+def flow_rows(ims, width, gap):
+    """Which of the pictures stand side by side, as rows, how high each row is, and all of them. Goes by width and height alone."""
     rows, x = [[]], 0
     for im in ims:
         if x and x + im.width > width:
@@ -984,7 +999,13 @@ def flow(ims, width, gap):
         rows[-1].append(im)
         x += im.width + gap
     high = [max((i.height for i in r), default=0) for r in rows]
-    out = Image.new("RGB", (width, max(1, sum(high) + gap * (len(rows) - 1))), "white")
+    return rows, high, max(1, sum(high) + gap * (len(rows) - 1))
+
+
+def flow(ims, width, gap):
+    """Pictures side by side, in as many rows as it takes."""
+    rows, high, all_ = flow_rows(ims, width, gap)
+    out = Image.new("RGB", (width, all_), "white")
     y = 0
     for r, h in zip(rows, high):
         x = 0
@@ -1064,20 +1085,19 @@ def overview(c, maps, sections, pairs, words, side=2000):
     sizes = np.maximum([v.size for v in maps + sections], .1)
     high = max(room, 200)
     hi = min(220., (side - 30) / sizes[:, 0].max(), high / sizes[:, 1].max(), ((side - 30) * high / sizes.prod(1).sum()) ** .5)
-    lo = min(12., hi / 2)
-    best = None
-    for _ in range(9):
+    lo, best = min(12., hi / 2), None
+    views = maps + sections
+    for _ in range(9):                                                  # by their sizes: they are drawn once, when the scale is known
         ppm = (lo + hi) / 2
-        ims = [v.draw(ppm, text) for v in maps] + [v.draw(ppm, text) for v in sections] + [note]
-        fits = max(i.width for i in ims) <= side - 30
-        im = flow(ims, side - 30, 14) if fits else None
-        if fits and im.height <= room:
-            best, lo = im, ppm
+        boxes = [types.SimpleNamespace(width=int(w) + 2, height=int(h) + sum(margins(text))) for w, h in (pixels(v, ppm) for v in views)] + [note]
+        if max(b.width for b in boxes) <= side - 30 and flow_rows(boxes, side - 30, 14)[2] <= room:
+            best = lo = ppm
         else:
             hi = ppm
+    body_ = flow([v.draw(best or ppm, text) for v in views] + [note], side - 30, 14)
     if best is None:
-        best = flow(ims, side - 30, 14)
-        best.thumbnail((side - 30, max(room, 200)))
+        body_.thumbnail((side - 30, max(room, 200)))
+    best = body_
     out = Image.new("RGB", (side, 15 + head.height + best.height + 14 + body.height + 12), "white")
     out.paste(head, (15, 12))
     out.paste(best, (15, 12 + head.height))

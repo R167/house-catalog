@@ -7,7 +7,11 @@ import sys
 import tempfile
 import unittest
 
+import numpy as np
+
 HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import look
 EXAMPLE = HERE.parents[1] / "example"
 
 
@@ -34,6 +38,27 @@ class Try(unittest.TestCase):
     def edited(self, out, *edits, house=None):
         (self.tmp / "edits.json").write_text(json.dumps(edits))
         return run("build.py", house or self.house, "--edits", self.tmp / "edits.json", "--out", self.tmp / out)
+
+    def test_level_names(self):
+        """a level's name from somebody else's file does not lead out of the folder"""
+        there = self.tmp / "pictures"
+        for name in ("../../over", "/tmp/over", "a/b", "-x", "", "main\n"):
+            with self.subTest(name):
+                doc = json.loads((self.house / "house.json").read_text())
+                doc["places"][0]["level"] = name
+                (self.tmp / "other.json").write_text(json.dumps(doc))
+                r = run("../plan.py", self.tmp / "other.json", there)
+                self.assertIn("no name for a level", r.stderr)
+                parts = [dict(chain=[f"level_{name}", "floor_x"], name="floor_x", tris=np.zeros((1, 3, 3)))]
+                with self.assertRaisesRegex(SystemExit, "no name for a level"):
+                    look.floors(parts)
+                shutil.rmtree(self.tmp / "named", ignore_errors=True)
+                shutil.copytree(EXAMPLE, self.tmp / "named")
+                text = (self.tmp / "named" / "house.toml").read_text()
+                self.assertIn('name = "main"', text)
+                (self.tmp / "named" / "house.toml").write_text(text.replace('name = "main"', f"name = {json.dumps(name)}", 1))
+                self.assertIn("no name for a level", run("build.py", self.tmp / "named").stderr)
+        self.assertFalse(there.exists())
 
     def test_list(self):
         everything, _ = self.list()

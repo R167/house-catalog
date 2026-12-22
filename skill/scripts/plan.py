@@ -15,9 +15,13 @@ import json
 import math
 import pathlib
 import subprocess
+import sys
 
 from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "model"))
+from limits import level_name
 
 OUTSIDE, GAP = .5, .8  # feet: an outside wall's thickness, and half of the widest gap between rooms that counts as wall
 
@@ -98,7 +102,7 @@ def main():
     p.add_argument("--ppf", type=int, default=56, help="pixels per foot (default 56)")
     a = p.parse_args()
     house = json.loads(a.house.read_text())
-    levels = list(dict.fromkeys(q["level"] for q in house["places"]))
+    levels = list(dict.fromkeys(level_name(q["level"]) for q in house["places"]))
     if a.level and a.level not in levels:
         p.error(f"no level {a.level}; there are {', '.join(levels)}")
     ask = None

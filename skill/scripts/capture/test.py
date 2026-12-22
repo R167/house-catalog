@@ -175,8 +175,27 @@ def walls_of(zip_, tmp):
     folder, out = pathlib.Path(tmp) / "house", pathlib.Path(tmp) / "walls"
     folder.mkdir()
     (folder / "house.toml").write_text(HOUSE)
-    run = subprocess.run([sys.executable, "-B", "-I", str(pathlib.Path(__file__).with_name("walls.py")), zip_, str(out), "--house", str(folder), "--level", "main"], capture_output=True, text=True)
+    py, here = [sys.executable, "-B", "-I"], pathlib.Path(__file__).parent
+    others = [subprocess.Popen([*py, str(here / "roomcapture.py"), "fuse", zip_, f"{tmp}/{n}.ply"], stdout=subprocess.PIPE, text=True) for n in "ab"]
+    run = subprocess.run([*py, str(here / "walls.py"), zip_, str(out), "--house", str(folder), "--level", "main"], capture_output=True, text=True)
     yes("walls.py runs" + run.stderr[-300:], run.returncode == 0)
+    said = [run.stdout] + [p.communicate()[0] for p in others]
+    yes("of three processes at once one puts the cloud together, and the others take it", sum("cells, " in x for x in said) == 1 and sum("points, from " in x for x in said) == 2)
+    kept = pathlib.Path(zip_).with_suffix(".cache")
+    yes("both give the same file, and nothing half is left", pathlib.Path(f"{tmp}/a.ply").read_bytes() == pathlib.Path(f"{tmp}/b.ply").read_bytes() and sorted(p.suffix for p in kept.iterdir()) == [".lock", ".npz"])
+    was, fusion.fuse, made = fusion.fuse, lambda *_, **__: made.append(1) or {"p": np.zeros((1, 3)), "n": np.zeros((1, 3)), "c": np.zeros((1, 3), "u1"), "maps": np.ones(1)}, []
+    s = rc.Session(zip_)
+    for a in (dict(), dict(rate=5), dict(stills=True), dict(world="w-b"), dict(rate=5)):
+        fusion.kept(s, say=len, **a)
+    yes("another rate, world or the photos alone make a cloud of their own, once", len(made) == 3)
+    s._start = {n: i for n, i in s._start.items() if n != "events.jsonl"}
+    fusion.kept(s, say=len)
+    yes("so does a capture that was exported again", len(made) == 4)
+    for f in kept.glob("*.npz"):
+        f.write_bytes(b"half")
+    fusion.kept(s, say=len)
+    yes("a broken file is made again", len(made) == 5)
+    fusion.fuse = was
     if run.returncode:
         return
     yes("and is certain where the capture is in the house", "NOT CERTAIN" not in run.stdout)
@@ -512,9 +531,11 @@ def hostile(folder, tmp):
         refuses(f"photo {name!r}", lambda: changed("stills/0001.json", lambda r: r["photo"].update(file=name)))
         refuses(f"depth {name!r}", lambda: changed("stills/0001.json", lambda r: r["depth"].update(file=name)).stills["0001"].grid())
     refuses("depth of 40000 x 40000", lambda: changed("stills/0001.json", lambda r: r["depth"].update(shape=[40000, 40000])).stills["0001"].grid())
-    s = changed("stills/0001.json", lambda r: (r["depth"].update(shape=[300000, 300000]), r["depth"].pop("confidence")))
+    refuses("depth of 300000 x 300000 without confidence", lambda: changed("stills/0001.json", lambda r: (r["depth"].update(shape=[300000, 300000]), r["depth"].pop("confidence"))))
+    s = changed("stills/0001.json", lambda r: (r["depth"].update(shape=[6000, 6000]), r["depth"].pop("confidence")))
     s._read = lambda n: yes(f"{n} is not read before its size is checked", False)
-    refuses("depth of 300000 x 300000 without confidence", lambda: s.stills["0001"].depth())
+    refuses("depth of 6000 x 6000 without confidence", lambda: s.stills["0001"].depth())
+    refuses("a photo of 100 million pixels", lambda: changed("stills/0001.json", lambda r: r["photo"].update(width=10000, height=10000)))
     refuses("a photo that is a strip", lambda: changed("stills/0001.json", lambda r: r["photo"].update(width=20000, height=16)))
     refuses("depth that is a strip", lambda: changed("stills/0001.json", lambda r: r["depth"].update(shape=[8, 6000])))
     for size in ((20000, 16), (16, 20000), (1, 3000), (6000, 1)):
@@ -593,10 +614,13 @@ def hostile(folder, tmp):
     cloud = pathlib.Path(tmp) / "cloud"
     cloud.mkdir()
     for what, p in (("that reaches over 300 m", [[0, 0, 0], [300, 0, 0]]), ("with a point that is no number", [[0, 0, 0], [np.nan, 0, 0]]), ("with a point without end", [[0, 0, 0], [np.inf, 0, 0]])):
-        was, fusion.fuse = fusion.fuse, lambda *_: {"p": np.array(p, float), "n": np.array(p, float)}
-        refuses(f"a cloud {what}, fresh", lambda: walls.cloud_of(s, "w-a", cloud))
-        refuses(f"a cloud {what}, kept from before", lambda: walls.cloud_of(s, "w-a", cloud))
+        bad = {"p": np.array(p, "f4"), "n": np.array(p, "f4"), "c": np.zeros((2, 3), "u1"), "maps": np.ones(2, "<u2")}
+        was, fusion.fuse = fusion.fuse, lambda *_, **__: bad
+        fusion.kept(s, "w-a", say=len)                                 # fuse itself refuses it: this is somebody who writes to the folder
+        refuses(f"a cloud {what}, kept from before", lambda: fusion.kept(s, "w-a", say=len))
         fusion.fuse = was
+        refuses(f"a cloud {what}, fresh", lambda: checked.place(bad["p"]))
+        shutil.rmtree(os.path.splitext(s.path)[0] + ".cache")
     walls.picture([], [], np.array([[0, 0, 1.5], [190, 190, 1.5]]), cloud / "large.png", scale=1000)
     yes("a picture of a large place stays small", np.prod(Image.open(cloud / "large.png").size) < 45e6)
     s = changed("stills/0001.json", lambda r: None)

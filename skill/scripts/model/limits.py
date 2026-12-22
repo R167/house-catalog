@@ -2,6 +2,8 @@
 
 The numbers are far over what a house needs. They do not bound how long a build takes: a server that builds what others send stops it after a while, and gives it
 so much memory and no more."""
+import re
+
 MOST = {
     "bytes in one file": 4 << 20,
     "rows in all tables": 5_000,
@@ -19,6 +21,13 @@ MOST = {
 
 class Mistake(SystemExit):
     """something in the description, said so that it can be corrected"""
+
+
+def level_name(name):
+    """The name of a level, which becomes part of a file's name. The file that it is from may be somebody else's."""
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,79}", name):
+        raise Mistake(f"no name for a level: {str(name)[:80]!r}. It has letters, digits, - and _, and does not begin with -")
+    return name
 
 
 def within(what, count, where):
