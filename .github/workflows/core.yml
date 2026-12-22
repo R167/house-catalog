@@ -1,0 +1,72 @@
+# Tests, and a wheel for each platform as an artifact of the run. Nothing is published.
+# Only Linux runners: the macOS wheel is cross-built with zig, and nobody has loaded it when this is green.
+# README.md, "The macOS wheel", says how to try it.
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTUP_TOOLCHAIN: 1.95.0
+  BUILD_TOOLS: maturin==1.16.0 ziglang==0.17.1 cargo-zigbuild==0.25.1
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install $RUSTUP_TOOLCHAIN --no-self-update --profile minimal --component clippy,rustfmt
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --release --all-targets -- -D warnings
+      - run: cargo test --locked --release
+
+  wheel:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu, compatibility: manylinux_2_28 }
+          - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, compatibility: manylinux_2_28 }
+          - { runner: ubuntu-24.04, target: aarch64-apple-darwin, compatibility: "off" }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - run: rustup toolchain install $RUSTUP_TOOLCHAIN --no-self-update --profile minimal --target ${{ matrix.target }}
+      - run: pip install $BUILD_TOOLS
+      - run: >
+          maturin build --locked --release --zig -m python/Cargo.toml -i python3.11
+          --target ${{ matrix.target }} --compatibility ${{ matrix.compatibility }} --out dist
+      # One wheel serves every Python from 3.11 on, so the oldest and the newest are tried.
+      - if: ${{ !contains(matrix.target, 'apple') }}
+        run: pip install dist/*.whl pytest pillow && pytest python
+      - if: ${{ !contains(matrix.target, 'apple') }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - if: ${{ !contains(matrix.target, 'apple') }}
+        run: pip install dist/*.whl pytest pillow && pytest python
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheel-${{ matrix.target }}
+          path: dist/*.whl
+          if-no-files-found: error
