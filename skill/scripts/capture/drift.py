@@ -174,12 +174,12 @@ def find(maps, V, N):
         return float(np.nansum(share * saw) / max(saw[~np.isnan(share)].sum(), 1))
     few, best = points(THIN), None
     for far in STARTS:
-        y = laid(x, far, few, [far, *(r for r in REACH if r < far)])
-        lie = whole(y, few)
+        y = laid(x, far, few, [far, *(r for r in REACH[:-4] if r < far)])
+        lie = whole(laid(y, far, few, REACH[-4:]), few)
         if best is None or lie > best[0] + GAIN:
             best = lie, y, far
     every = points(POINTS)
-    y = laid(best[1], best[2], every, REACH[-4:])
+    y = laid(best[1], best[2], every, REACH[-4:])       # from before the last rounds: each one more lets the walk creep on along a wall
     held = asks(y, REACH[-1], every, held=True)[0]
     return np.c_[at, y], T, lies(x, every)[0], lies(y, every)[0], held * slides[:, None] * slides
 
