@@ -724,9 +724,9 @@ def commands(folder, tmp):
     yes("a mark without a distance says so", "no distance: " in said and "0.00 ft" not in said)
     code, said, wrong = call("start", zip_, tmp / "start")
     yes("start runs" + wrong[-300:], code == 0 and "NOT MADE" not in said)
-    order = [said.find(x) for x in ("7 stills", "s  and this is the window", "[HERE]", "being made now", "depth.txt has the same text")]
+    order = [said.find(x) for x in ("7 stills", "s  and this is the window", "[HERE]", "being made now", "== the walls, in feet")]
     yes("what takes no time comes first", -1 not in order and order == sorted(order))
-    yes("and all its pictures are there", all((tmp / "start" / x).exists() for x in ("views/0001.jpg", "views/sheet.jpg", "depth/overview.png", "walls/walls.png")))
+    yes("and all its pictures are there", all((tmp / "start" / x).exists() for x in ("views/0001.jpg", "views/sheet.jpg", "walls/walls.png")) and not (tmp / "start/depth").exists())
     if shutil.which("ffmpeg"):
         code, said, _ = call("frames", zip_, tmp / "f", "17", "18-19/0.5", "900", "--sheet")
         lines = said.splitlines()

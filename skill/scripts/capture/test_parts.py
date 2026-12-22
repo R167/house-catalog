@@ -137,12 +137,10 @@ class Aside(Case):
                 rows.get("x")
 
 
-class Order(Case):
-    def test_what_runs_at_the_same_time(self):
-        for free, minutes, want in ((3.5e9, 8, [3]), (3.1e9, 8, [2, 1]), (2e9, 8, [1, 1, 1]), (2.5e9, 1, [3]), (0, 0, [1, 1, 1])):
-            stages, _ = rc.order(free, minutes)
-            self.assertEqual([len(s) for s in stages], want, (free, minutes))
-            self.assertEqual(sum(stages, []), ["views", "walls", "depth"])
+class Together(Case):
+    def test_by_the_memory_and_the_length(self):
+        for free, minutes, want in ((3e9, 14, True), (2.5e9, 14, False), (2e9, 5, True), (1.5e9, 5, False), (0, 0, False)):
+            self.assertEqual(rc.together(free, minutes), want, (free, minutes))
 
 
 class Film(Case):

@@ -3,7 +3,7 @@
 
 Run this first. It says and draws what the other commands need you to know:
 
-  roomcapture.py start  S OUT                what is in it, all that was said, the marks; and in OUT the photos with a sheet, what the depth shows, and the walls
+  roomcapture.py start  S OUT                what is in it, all that was said, the marks; and in OUT the photos with a sheet, and the walls
 
 Look closer, and measure:
 
@@ -26,10 +26,10 @@ The parts of start, alone:
   roomcapture.py info   S                    what is in the session, and anything wrong with it
   roomcapture.py marks  S                    every press, with the speech around it
   roomcapture.py views  S [OUT]              upright JPEGs of the photos; --sheet: also all on one picture
-  roomcapture.py depth  S OUT [WORLD]        what the depth holds: OUT/overview.png, the same views larger, and in words what is covered and where the holes are
 
 And:
 
+  roomcapture.py depth  S OUT [WORLD]        what the depth holds: OUT/overview.png, the same views larger, and in words what is covered and where the holes are
   roomcapture.py floors S                    the floors that were seen, and over which of them each press is
   roomcapture.py cloud  S OUT.ply [WORLD]    coloured point cloud of the photos' depth
   roomcapture.py map    S OUT.png [WORLD]    top-down plan with the marks
@@ -38,7 +38,7 @@ COMMAND --help says more. Lengths are metres, but feet in marks, walls and depth
 walk.npz of missed.py align or of walls --house, or the capture's record from the catalog as JSON, if it has frame_x, frame_y, frame_z and frame_rotation.
 The parts of a model, by name, material and how far each reaches: model/look.py HOUSE.glb --list.
 
-Slow ones, for each minute of the walk: start about 20 s, depth 15 s, fuse color 7 s, walls and fuse 4 s, and on one processor or a busy computer more. Run them in the background
+Slow ones, for each minute of the walk: depth about 15 s, fuse color 7 s, start, walls and fuse 4 s, and on one processor or a busy computer more. Run them in the background
 and go on with something else. walls and fuse share one cloud, which is kept in
 CAPTURE.cache beside the zip: the second of them takes seconds. The rest takes a second or few.
 """
@@ -1379,14 +1379,10 @@ def limited(call, limit, told, stop=None):
             told(rest.decode(errors="replace") + "\n")
 
 
-def order(free, minutes):
-    """The slow parts of start, those together that may run at the same time, by the bytes of memory that are free (0 where there is one processor alone) and the minutes
-    of depth. All together were measured to take 1.8 GB for 5 minutes and 2.6 GB for 14. depth reads a cloud of its own first and only then asks for that of walls, which is made by then."""
-    if free > 2e9 + .15e9 * minutes:
-        return [["views", "walls", "depth"]], "all at the same time"
-    if free > 3e9:
-        return [["views", "walls"], ["depth"]], "the photos and the walls at the same time, then the depth"
-    return [["views"], ["walls"], ["depth"]], "one after the other, as this computer has little memory or one processor"
+def together(free, minutes):
+    """Whether start makes the photos and the walls at the same time, by the bytes of memory that are free (0 where there is one processor alone) and the minutes of depth.
+    Together they were measured to take 1.5 GB for 5 minutes and 2.2 GB for 14."""
+    return free > 1.3e9 + .1e9 * minutes
 
 
 def start(s, out):
@@ -1399,15 +1395,14 @@ def start(s, out):
     say_speech(s)
     print("\n== the marks, with what was said around each")
     say_marks(s)
-    views = ("views", "the photos: look at the sheet, then at single ones", ["views", at("views"), "--sheet"], at("views/sheet.jpg"))
-    depth = ("depth", "what the depth shows, in feet", ["depth", at("depth")], at("depth/overview.png"))
-    walls = ("walls", "the walls, in feet", ["walls", at("walls")], at("walls/walls.png"))
+    parts = [("views", "the photos: look at the sheet, then at single ones", ["views", at("views"), "--sheet"], at("views/sheet.jpg")),
+             ("walls", "the walls, in feet", ["walls", at("walls")], at("walls/walls.png"))]
     long = min(60, s._size.get("depth.bin", 0) / 11e6)                    # minutes, by the depth there is and not by what the capture says of itself
-    stages, how = order(needs.memory() if needs.cores() > 1 else 0, long)
-    stages = [[dict(views=views, walls=walls, depth=depth)[name] for name in stage] for stage in stages]
-    print(f"\n== being made now, {how}. Go on with what is above meanwhile")
-    for _, title, _, file in (views, walls, depth):
+    both = together(needs.memory() if needs.cores() > 1 else 0, long)
+    print(f"\n== being made now, {'at the same time' if both else 'one after the other, as this computer has little memory or one processor'}. Go on with what is above meanwhile")
+    for _, title, _, file in parts:
         print(f"  {file}: {title}")
+    print(f"What the depth shows is not made here. Where point, box, quad, crop and sees do not answer a question: roomcapture.py depth {s.path} {at('depth')}")
     sys.stdout.flush()
     limit = min(3600, 600 + 300 * long)                                  # seconds: several times what a walk takes
     say, stop, began = threading.Lock(), threading.Event(), time.monotonic()
@@ -1426,7 +1421,7 @@ def start(s, out):
         elif code == -signal.SIGKILL:
             kept.append("the computer stopped it, most likely as there was no memory left\n")
         return part, code, "".join(kept)
-    for stage in stages:
+    for stage in [parts] if both else [[p] for p in parts]:
         told(f"-- now: {' and '.join(part[0] for part in stage)}, {time.monotonic() - began:.0f} s after the start")
         with concurrent.futures.ThreadPoolExecutor(len(stage)) as pool:
             try:
@@ -1479,10 +1474,10 @@ def parser():
     out, world, sheet = ("OUT", dict(help="folder to write to")), ("WORLD", dict(nargs="?", help="id of a world, from info; else the one with the most photos")), ("--sheet", dict(action="store_true", help="also OUT/sheet.jpg: all of them on one picture"))
     photo = ("ID", dict(help="number of the photo, such as 0012"))
     pixels = lambda *names: [(n, dict(type=float, help="pixel of the upright photo, as views writes it")) for n in names]
-    command("start", "Everything to look at first, in one go. Takes about 20 s for each minute of the walk: run it in the background. The first\n"
+    command("start", "Everything to look at first, in one go. Takes about 4 s for each minute of the walk: run it in the background. The first\n"
             "part, what is in it and what was said, comes at once.\n"
-            "Prints what is in the capture, all speech with its seconds, and the marks. Writes OUT/views (the photos upright, and sheet.jpg),\n"
-            "OUT/depth (overview.png first) and OUT/walls (walls.png).", out)
+            "Prints what is in the capture, all speech with its seconds, and the marks. Writes OUT/views (the photos upright, and sheet.jpg)\n"
+            "and OUT/walls (walls.png).", out)
     command("info", "What is in the session, its worlds and photos, and anything wrong with it.")
     command("marks", "Every press with its second, photo, distance in feet, and the speech around it.")
     command("floors", "The floors that were seen (y in metres, in the capture's axes), and over which of them each press is.")
