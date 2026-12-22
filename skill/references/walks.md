@@ -169,6 +169,11 @@ $PY -I $R crop CAPTURE.zip crop.jpg 0012 500 700 800 1100 --grid                
   that the walk lies off by so much there.
 - `--join` says how far each photo misses the point. A miss of more than an inch is a wrong pixel or
   not the same corner. Photos less than 8 degrees apart say little about how far away it is.
+- **Give `over` and `point --model` every layer of the house**, not the building alone:
+  `over CAPTURE.zip over.jpg house.glb built_ins.glb furnishings.glb 0012 --place walk.npz`. Without the layer that holds them, railings
+  and furniture look missing. The layers are models of their own: `catalog_search` with `types` `["house_model"]` and `full` lists
+  them with `attrs.layer`; `house_download` the newest of each, into one folder with `house.glb`. `missed.py find --drawn` takes
+  one `.glb` with everything in it.
 - `over` is the quickest check of a changed model, and of the walk's place. Where all edges miss by the same, the
   place is off (or the walk slid, below); where one thing misses, the model is. It also lists the parts that
   the photo's depth has elsewhere: nearer means that something stands before the part, or that it is not there.

@@ -708,6 +708,18 @@ def commands(folder, tmp):
     yes("path: a line for each second, and which one has no pose", code == 0 and len(lines) == 5 and "metres" in lines[0] and "no pose" not in "".join(lines[1:4]) and "no pose" in lines[4])
     code, said, _ = call("path", zip_)
     yes("path: without times, every second of the walk, with all its photos", code == 0 and len(said.splitlines()) > 50 and all(f"photo {i}" in said for i in s.stills))
+    import over
+    layers = tmp / "layers"
+    layers.mkdir()
+    for name, parts in (("house.glb", "walls floor roof"), ("older.glb", "walls floor"), ("furnishings.glb", "table chair floor_x")):
+        (layers / name).write_text(parts)
+    real, over.glb.read = over.glb.read, lambda f: [dict(name=n, tris=[0]) for n in pathlib.Path(f).read_text().split()]      # the names of parts are all that counts
+    try:
+        got = over.left_out([str(layers / "house.glb")], over.parts([str(layers / "house.glb")]))
+        both = [str(layers / n) for n in ("house.glb", "furnishings.glb")]
+        yes("a layer left beside the model is named, another version of the house is not", got == [str(layers / "furnishings.glb")] and not over.left_out(both, over.parts(both)))
+    finally:
+        over.glb.read = real
     skill = tmp / "skill"
     shutil.copytree(pathlib.Path(__file__).parent, skill / "scripts" / "capture", ignore=shutil.ignore_patterns("__pycache__"))
     script = str(skill / "scripts" / "capture" / "roomcapture.py")

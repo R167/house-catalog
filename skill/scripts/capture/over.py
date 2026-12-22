@@ -32,6 +32,30 @@ def parts(files):
     return out
 
 
+def left_out(files, model):
+    """The models that lie beside the ones given and hold mostly other parts: the other layers of the house, as far as one can tell. A copy or another version of the same is none."""
+    have = {p["name"] for p in model}
+    given = {os.path.realpath(f) for f in files}
+    out = []
+    for folder in sorted({os.path.dirname(os.path.abspath(f)) for f in files}):
+        for n in sorted(os.listdir(folder)):
+            f = os.path.join(folder, n)
+            if n.endswith((".glb", ".gltf")) and os.path.realpath(f) not in given:
+                try:
+                    its = {p["name"] for p in glb.read(f) if len(p["tris"])}
+                except (OSError, ValueError, KeyError, IndexError, TypeError, __import__("struct").error):
+                    continue
+                if its and len(its & have) < len(its) / 2:
+                    out.append(f)
+    return out
+
+
+def say_left_out(files, model):
+    if other := left_out(files, model):
+        print(f"ONLY {', '.join(os.path.basename(f) for f in files)} GIVEN. Beside it lies {', '.join(other)}. If that is a layer of the same house, give it too: "
+              "what only it holds, such as railings or furniture, seems to be missing without it.")
+
+
 def named(part):
     """its name, and the level or group that it is in"""
     return part["name"] + "".join(f" in {c}" for c in part["chain"][1:-1][:1])
@@ -60,6 +84,7 @@ def say_behind(s, id, xy, place, files):
     """Each pixel: the parts of the model behind it, and by how much the depth differs from the first"""
     t, model = measure.picture(s, id), parts(files)
     measure.fits(t, place)
+    say_left_out(files, model)
     for x, y in xy:
         t.inside(x, y)
         seen, met = t.measure_point(x, y).get("position"), behind(model, place, t, x, y)
@@ -160,6 +185,7 @@ def over(s, out, words, place):
     except (OSError, __import__("subprocess").CalledProcessError):
         raise SystemExit("over needs a C compiler, cc")
     model, cells = parts(files), []
+    say_left_out(files, model)
     for id in ids:
         t = measure.picture(s, id)
         measure.fits(t, place)

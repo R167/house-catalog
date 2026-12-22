@@ -1261,7 +1261,9 @@ def parser():
             ("OUT", dict(metavar="OUT.jpg")), ("what", dict(nargs="+", metavar="ID X0 Y0 X1 Y1", help="photo, or picture that frames wrote, and the box in it. Several may follow")),
             ("--grid", dict(action="store_true", help="lines, numbered at the top and left edges with the pixels to give to point, box and quad")))
     command("over", "The model of the house over photos: each photo with the model's edges in green, and beside it the model as that camera sees it. Says which\n"
-            "parts the photo's depth has elsewhere. Needs cc, a C compiler.", ("OUT", dict(metavar="OUT.jpg")),
+            "parts the photo's depth has elsewhere. Needs cc, a C compiler.\n"
+            "Give every layer of the house, such as over S OUT.jpg house.glb built_ins.glb furnishings.glb 0012: a railing or a table that only\n"
+            "a layer holds is else missing from the picture and in the list. It says so when other models lie beside those given.", ("OUT", dict(metavar="OUT.jpg")),
             ("what", dict(nargs="+", metavar="HOUSE.glb | ID", help="the model, more than one file if it has layers, and the photos, or pictures that frames wrote")), place)
     command("sees", "The photos and seconds of the video that show a point, best first, with its pixel and whether something is in the way. Writes OUT/sheet.jpg:\n"
             "1.6 m around the point in each, with a ring where it is. Takes about 10 s for each minute of the walk.", out,
