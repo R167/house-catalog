@@ -34,4 +34,5 @@ jobs:
       - run: python -B skill/scripts/model/test_source.py
       - run: python -B skill/scripts/model/test_try.py
       - run: python -B skill/scripts/test_missed.py
+      - run: python -B skill/scripts/capture/test_parts.py
       - run: python -B skill/scripts/capture/test.py

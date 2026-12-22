@@ -245,7 +245,7 @@ def test_same_as_the_python_version():
         if i in (10, 11, 12):
             mm[30:60, 40:80] //= 2
         shown = (rgb, cam) if i % 2 else None
-        maps.append(fusion.Map(i / 10, cam, mm / 1000, np.full(mm.shape, 2), lambda shown=shown: shown, 1.0 if i % 3 else 0.4))
+        maps.append(fusion.Map(i / 10, cam, fusion.sure(mm / 1000, np.full(mm.shape, 2)), lambda shown=shown: shown, 1.0 if i % 3 else 0.4))
     f = hc.Fusion(len(maps), maps[0].t, maps[-1].t)
     for m, (_, T, rgb) in zip(maps, VIEWS):
         f.add(m.t, m.mm, K, T, m.strong, m.picture() and (rgb, K, T))

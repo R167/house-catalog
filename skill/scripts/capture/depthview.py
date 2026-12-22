@@ -173,7 +173,7 @@ class Cloud:
             seen.add(u, best, len(self.maps))
             if len(self.maps) % 200 == 199:
                 say(f".. depth maps read: {len(self.maps) + 1}")
-            self.maps.append(fusion.Map(t, cam, z, conf, None))
+            self.maps.append(fusion.Map(t, cam, fusion.sure(z, conf), None))
             self.eyes.append(cam.T[:3, 3]); self.t.append(t); self.rows.append(row)
         self.eyes, self.t = np.array(self.eyes).reshape(-1, 3), np.array(self.t)
         self.share = share / max(share.sum(), 1)

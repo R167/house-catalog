@@ -197,59 +197,59 @@ def merge(found):
 
 # ---- openings: where the camera looked through a wall
 REACH = 4                                    # m, along the camera's axis: how far off a wall may be for its holes to be looked for
-JOB = None                                   # what the processes that are forked work on
 
 
 def look_through(s, world, framed, most=700):
     """framed: frames, each with its faces. For each face a map of its cells, how often a depth map saw something behind it, and how often it gave no depth though it looked there"""
-    global JOB
     if "depth.bin" in s.names:
-        stream, maps = fusion.stream_rows(s, world, rate=5)
-        read = stream.map
+        stream, rows = fusion.stream_rows(s, world, rate=5)
+        maps = list(stream.maps(rows[::max(1, len(rows) // most)]))         # chosen before any is read: that is most of the work
     else:
-        maps, read = list(fusion.still_maps(s, world)), lambda m: m
-    maps = maps[::max(1, len(maps) // most)]                                # chosen before any is read: that is most of the work
-    n = min(fusion.processes(8), len(maps) // 50 + 1)
-    JOB = s, framed, [maps[i::n] for i in range(n)], read
+        maps = list(fusion.still_maps(s, world))
+        maps = maps[::max(1, len(maps) // most)]
+    for frame, found in framed:
+        for f, counts in zip(found, (looked if fusion.house_capture else looked_slowly)(maps, frame, found)):
+            f["through"], f["blind"], f["seen"] = counts
+
+
+def looked(maps, frame, found):
+    """look_through in one frame, by the compiled module: for each face its three counts"""
+    def pose(m):
+        T = np.eye(4)
+        T[:3, :3], T[:3, 3] = frame.R @ m.T[:3, :3], frame.points(m.T[:3, 3])
+        return T
     try:
-        parts = list(fusion.each(looked, range(n), n))
-    finally:
-        JOB = None
-    for _, wrong in parts:
-        s.problems += [p for p in wrong if p not in s.problems]
-    for i, f in enumerate(f for _, found in framed for f in found):
-        f["through"], f["blind"], f["seen"] = sum(counts[i] for counts, _ in parts)
+        return fusion.house_capture.look_through([(m.mm, m.cam.K, pose(m)) for m in maps], [(f["axis"], f["sign"], f["at"], f["low"], f["grid"].shape) for f in found], CELL)
+    except ValueError as e:
+        raise checked.Broken(f"nobody can say what was seen through the walls: {e}")
 
 
-def looked(part):
-    """look_through for some of the maps: for each face what it counts, and what was wrong with the maps"""
-    s, framed, maps, read = JOB
-    counts, before = [np.zeros((3, *f["grid"].shape), int) for _, found in framed for f in found], len(s.problems)
-    for m in filter(None, map(read, maps[part])):
+def looked_slowly(maps, frame, found):
+    """The same by numpy"""
+    counts = [np.zeros((3, *f["grid"].shape), int) for f in found]
+    for m in maps:
         K, (h, w) = m.cam.K, m.mm.shape
         xs, ys = np.meshgrid(np.arange(2, w - 2, 2), np.arange(2, h - 2, 2))
         ray = np.stack([(xs - K[0, 2]) / K[0, 0], -(ys - K[1, 2]) / K[1, 1], -np.ones_like(xs, float)], -1).reshape(-1, 3)
         depth, long = m.mm[ys, xs].ravel() / 1000, np.linalg.norm(ray, axis=1)
-        far, faces = REACH * long.max(), iter(counts)
-        for frame, found in framed:
-            eye, way = frame.points(m.T[:3, 3][None])[0], frame.ways(ray @ m.T[:3, :3].T)
-            for f, (through, blind, seen) in zip(found, faces):
-                k, front = f["axis"], (eye[f["axis"]] - f["at"]) * f["sign"]
-                along = eye[1 - k] - f["low"]
-                if not .25 <= front < far or not -far < along < len(f["grid"]) * CELL + far:
-                    continue
-                with np.errstate(divide="ignore", invalid="ignore"):
-                    t = (f["at"] - eye[k]) / way[:, k]
-                    hit = np.flatnonzero((t > .2) & (t < REACH) & (abs(way[:, k]) > .45 * long))
-                t, z = t[hit], depth[hit]
-                i, j = np.floor((along + t * way[hit, 1 - k]) / CELL).astype(int), np.floor((eye[2] + t * way[hit, 2]) / CELL).astype(int)
-                on = (i >= 0) & (j >= 0) & (i < seen.shape[0]) & (j < seen.shape[1])
-                i, j, z, t = i[on], j[on], z[on], t[on]
-                behind = z > t + .12 + .03 * t
-                np.add.at(through, (i[behind], j[behind]), 1)
-                np.add.at(blind, (i[z == 0], j[z == 0]), 1)
-                np.add.at(seen, (i, j), 1)
-    return counts, s.problems[before:]
+        far, eye, way = REACH * long.max(), frame.points(m.T[:3, 3][None])[0], frame.ways(ray @ m.T[:3, :3].T)
+        for f, (through, blind, seen) in zip(found, counts):
+            k, front = f["axis"], (eye[f["axis"]] - f["at"]) * f["sign"]
+            along = eye[1 - k] - f["low"]
+            if not .25 <= front < far or not -far < along < len(f["grid"]) * CELL + far:
+                continue
+            with np.errstate(divide="ignore", invalid="ignore"):
+                t = (f["at"] - eye[k]) / way[:, k]
+                hit = np.flatnonzero((t > .2) & (t < REACH) & (abs(way[:, k]) > .45 * long))
+            t, z = t[hit], depth[hit]
+            i, j = np.floor((along + t * way[hit, 1 - k]) / CELL).astype(int), np.floor((eye[2] + t * way[hit, 2]) / CELL).astype(int)
+            on = (i >= 0) & (j >= 0) & (i < seen.shape[0]) & (j < seen.shape[1])
+            i, j, z, t = i[on], j[on], z[on], t[on]
+            behind = z > t + .12 + .03 * t
+            np.add.at(through, (i[behind], j[behind]), 1)
+            np.add.at(blind, (i[z == 0], j[z == 0]), 1)
+            np.add.at(seen, (i, j), 1)
+    return counts
 
 
 def to_wall(full, a, b, most):

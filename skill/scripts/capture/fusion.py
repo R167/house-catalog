@@ -5,7 +5,7 @@ How a cloud is made:
   2. Points are averaged in small cells, a near and square view counting for more than a far and slanted one.
   3. What later or earlier maps look straight through was not really there, or moved: it goes. So does what stands alone.
 """
-import concurrent.futures, contextlib, fcntl, hashlib, multiprocessing, os, pathlib, re, subprocess, sys, tempfile, zipfile, zlib
+import contextlib, fcntl, hashlib, os, pathlib, re, select, subprocess, sys, tempfile, time, zipfile, zlib
 import numpy as np
 from PIL import Image
 
@@ -15,7 +15,7 @@ from checked import PIXELS, Broken
 from roomcapture import Camera
 
 try:
-    import house_capture                    # does the heavy parts, compiled: put_together four times faster, in a third of the memory. Not needed
+    import house_capture                    # does the heavy parts, compiled and on all processors. Without it the rest of this file does the same, on one
     house_capture.look_through              # what 0.1 did not have
 except (ImportError, AttributeError):
     house_capture = None
@@ -24,11 +24,11 @@ FAR, NEAR = 5.0, 0.2                        # metres; the LiDAR is not made for 
 GRAZING = 0.26                              # cosine: 75 degrees off square
 VOXEL = 0.01
 TILE = 3.6                                  # metres: the place is put together by squares of this, seen from above. A whole number of every cell's size
-COMPILED_MOST, COMPILED_PLAIN = 900, 3000    # maps that the compiled module may be given: with pictures it takes some 2.5 GB for 1600, without 1.8 GB for 2400
-PARENT, EACH = 0.9e9, 0.5e9                   # bytes: what fuse takes itself, and each process beside it
 SURFACE = 60_000_000                         # cells of one walk: more is more surface than a house has
 WRITTEN = 4 * SURFACE                        # rows that may go to disk, as a cell that is seen again later is written again
 HELD = 1_000_000                            # cells held before they are written out, so that memory does not grow with the walk
+WAIT = 1800                                 # seconds that a command waits for others to be done
+LIMIT = 60                                  # seconds without a sign of ffmpeg, after which it is given up
 MOV = ["-protocol_whitelist", "file,subfile", "-f", "mov"]    # whatever the file says it is, it is read as a video and opens nothing else
 TURNING = 1.5                               # rad/s: faster than this, map and pose no longer fit
 
@@ -124,19 +124,25 @@ class Stream:
             T = d.bent(T, r["t"]) @ T
         return Camera(K, T, w, h)
 
-    def depth(self, r):
+    def _read(self, r, unpack):
         d = r.get("depth")
         if not d or "depth.bin" not in self.s.names:
             return None
         try:
-            return unpack_depth(self.s.part("depth.bin", d["at"], d["bytes"]))
+            return unpack(self.s.part("depth.bin", d["at"], d["bytes"]))
         except (ValueError, zlib.error):
-            self.s.problems.append(f"the depth at t={r['t']:.2f} is cut off or broken")
-            return None
+            if (said := f"the depth at t={r['t']:.2f} is cut off or broken") not in self.s.problems:
+                self.s.problems.append(said)
 
-    def map(self, r, picture=None):
-        d = self.depth(r)
-        return d and Map(r["t"], self.camera(r, d[0].shape[1], d[0].shape[0]), *d, picture, 1.0 if r.get("turn", 0) < 0.7 else 0.4)
+    def depth(self, r):
+        return self._read(r, unpack_depth)
+
+    def maps(self, rows, picture=None):
+        """The maps of these rows, in order, without those that have no depth or a broken one"""
+        read = house_capture.sure_depth if house_capture else lambda block: sure(*unpack_depth(block))
+        for r in rows:
+            if (mm := self._read(r, read)) is not None:
+                yield Map(r["t"], self.camera(r, mm.shape[1], mm.shape[0]), mm, picture and (lambda r=r: picture(r)), 1.0 if r.get("turn", 0) < 0.7 else 0.4)
 
     # ---- video
     def video_file(self, n):
@@ -153,16 +159,21 @@ class Stream:
             if name not in self.s.names:
                 self.s.problems.append(f"missing {name}")
                 continue
-            yield from self._decode(self.s.url(name), rs, width)
+            yield from self._decode(name, rs, width)
 
-    def _decode(self, path, rs, width):
+    def _decode(self, name, rs, width):
         W, H = rs[0]["size"]
         w = W if width is None else min(W, width) // 2 * 2
         h = round(H * w / W / 2) * 2
         want = {r["pts"]: r for r in rs if "pts" in r}
         if not want:
             return
-        times = video_times(path)                                   # microseconds, of each picture in the file
+        path = self.s.url(name)
+        try:
+            times = video_times(path)                               # microseconds, of each picture in the file
+        except ValueError as e:
+            self.s.problems.append(f"no pictures from {name}: {e}")
+            return
         # Far apart: jump to each. Close together: read through once.
         span = [(min(want), max(want))] if len(want) * 4 > len(times) or max(want) - min(want) < 2_000_000 * len(want) else [(p, p) for p in sorted(want)]
         for a, b in span:
@@ -170,24 +181,61 @@ class Stream:
             if i == j:
                 continue
             start = (times[i - 1] + times[i]) / 2e6 if i else 0
-            p = subprocess.Popen(["ffmpeg", "-v", "error", "-ss", f"{start:.6f}", *MOV, "-i", path, "-map", "0:v:0", "-fps_mode", "passthrough", "-frames:v", str(j - i),
-                                  "-vf", f"scale={w}:{h}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            read = pieces(["ffmpeg", "-v", "error", "-ss", f"{start:.6f}", *MOV, "-i", path, "-map", "0:v:0", "-fps_mode", "passthrough", "-frames:v", str(j - i),
+                           "-vf", f"scale={w}:{h}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], w * h * 3, j - i)
             try:
-                for k in range(i, j):
-                    raw = p.stdout.read(w * h * 3)
-                    if len(raw) < w * h * 3:
-                        break
+                for k, raw in enumerate(read, i):
                     near = want.get(int(times[k])) or next((want[q] for q in (int(times[k]) - 1, int(times[k]) + 1) if q in want), None)
                     if near is not None:
                         yield near, np.frombuffer(raw, "u1").reshape(h, w, 3)
-            finally:                                                # also where nobody asks for the rest: else it waits with its 150 MB until this process ends
-                p.kill(); p.stdout.close(); p.wait()
+            except ValueError as e:
+                self.s.problems.append(f"not all pictures from {name}, after {start:.1f} s: {e}")
+            finally:
+                read.close()
+
+
+def pieces(call, size, n):
+    """What a program writes, in n pieces of `size` bytes. ValueError if it writes less, or nothing for LIMIT seconds. The program ends with this, also where
+    nobody asks for the rest."""
+    with tempfile.TemporaryFile() as wrong:
+        try:
+            p = subprocess.Popen(call, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=wrong)
+        except OSError as e:
+            raise ValueError(f"{call[0]}: {e.strerror}")
+        try:
+            for i in range(n):
+                piece = bytearray()
+                while len(piece) < size:
+                    if not select.select([p.stdout], [], [], LIMIT)[0]:
+                        raise ValueError(f"{call[0]} gave nothing for {LIMIT} s")
+                    if not (some := os.read(p.stdout.fileno(), size - len(piece))):
+                        code = p.wait(LIMIT)
+                        wrong.seek(0)
+                        raise ValueError(f"{call[0]} gave {i} of {n} and ended with {code}. {last(wrong.read())}")
+                    piece += some
+                yield piece
+        finally:
+            p.kill(); p.stdout.close(); p.wait(LIMIT)
+
+
+def last(words):
+    """The last line of what a program said, as text that is safe to print"""
+    return checked.text(300)(words.decode(errors="replace").strip().rpartition("\n")[2], "what a program said")
 
 
 def video_times(path):
-    """When each picture of a video is, in microseconds from its start. Also works for one that was cut off by a kill."""
-    out = subprocess.run(["ffprobe", "-v", "error", *MOV, "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0", "-i", path], capture_output=True, text=True).stdout
-    return np.array(sorted(round(float(x.strip(",")) * 1e6) for x in out.split() if re.fullmatch(r"\d{1,9}(\.\d{1,9})?", x.strip(","))), dtype=np.int64)
+    """When each picture of a video is, in microseconds from its start. Also works for one that was cut off by a kill. ValueError where there is none."""
+    try:
+        run = subprocess.run(["ffprobe", "-v", "error", *MOV, "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0", "-i", path],
+                             stdin=subprocess.DEVNULL, capture_output=True, timeout=LIMIT)
+    except OSError as e:
+        raise ValueError(f"ffprobe: {e.strerror}")
+    except subprocess.TimeoutExpired:
+        raise ValueError(f"ffprobe was not done after {LIMIT} s")
+    times = sorted(round(float(x.strip(",")) * 1e6) for x in run.stdout.decode(errors="replace").split() if re.fullmatch(r"\d{1,9}(\.\d{1,9})?", x.strip(",")))
+    if not times:
+        raise ValueError(f"ffprobe found none and ended with {run.returncode}. {last(run.stderr)}")
+    return np.array(times, dtype=np.int64)
 
 
 def sharpness(rgb):
@@ -230,14 +278,17 @@ def save_frames(s, out, times, window=0.25, upright=True):
 
 # ---- maps
 
+def sure(z, conf):
+    """Millimetres, 0 where the phone was not sure"""
+    with np.errstate(invalid="ignore"):
+        return np.where((conf >= 2) & (z > NEAR) & (z < 60), np.nan_to_num(z) * 1000 + 0.5, 0).astype("<u2")
+
+
 class Map:
     """One depth map with its camera. Kept small, there can be thousands: sure depth in millimetres, 0 for the rest."""
 
-    def __init__(self, t, cam, z, conf, picture, strong=1.0):
-        self.t, self.cam, self.picture, self.strong = t, cam, picture, strong
-        with np.errstate(invalid="ignore"):
-            self.mm = np.where((conf >= 2) & (z > NEAR) & (z < 60), np.nan_to_num(z) * 1000 + 0.5, 0).astype("<u2")
-        self.T = cam.T.copy()
+    def __init__(self, t, cam, mm, picture, strong=1.0):
+        self.t, self.cam, self.mm, self.picture, self.strong, self.T = t, cam, mm, picture, strong, cam.T.copy()
 
     @property
     def z(self):
@@ -293,7 +344,7 @@ def still_maps(s, world):
         if d:
             z, conf = st.depth()
             cam = Camera(d["K"], st.fix @ np.array(d["T"], float), z.shape[1], z.shape[0])
-            yield Map(st.t, cam, z, conf, lambda st=st: picture(st), 1.0 if st.row["turn_rps"] < TURNING else 0.1)
+            yield Map(st.t, cam, sure(z, conf), lambda st=st: picture(st), 1.0 if st.row["turn_rps"] < TURNING else 0.1)
 
 
 def stream_rows(s, world, most=4000, rate=None):
@@ -321,13 +372,13 @@ def stream_rows(s, world, most=4000, rate=None):
 
 def stream_maps(s, world, most=4000, rate=None):
     st, rows = stream_rows(s, world, most, rate)
-    number, at = {id(r): i for i, r in enumerate(rows)}, {"by": None, "last": 0, "pictures": None, "ahead": None}
+    number, at = {id(r): i for i, r in enumerate(rows)}, {"last": None, "pictures": None, "ahead": None}
 
     def picture(r):
-        """The maps are asked for theirs in order, so the video is read once, from start to end: by each process from where it begins."""
+        """The maps are asked for theirs in order, so the video is read once, from start to end."""
         i = number[id(r)]
-        if at["by"] != os.getpid() or not at["last"] <= i <= at["last"] + 100:
-            at.update(by=os.getpid(), pictures=st.pictures(rows[i:], 480), ahead=None)                 # 480x360 is finer than the depth
+        if at["last"] is None or not at["last"] <= i <= at["last"] + 100:
+            at.update(pictures=st.pictures(rows[i:], 480), ahead=None)                 # 480x360 is finer than the depth
         at["last"] = i
         while at["ahead"] is None or at["ahead"][0]["t"] < r["t"]:
             at["ahead"] = next(at["pictures"], None)
@@ -335,9 +386,7 @@ def stream_maps(s, world, most=4000, rate=None):
                 return None
         q, rgb = at["ahead"]
         return (rgb, st.camera(q, rgb.shape[1], rgb.shape[0])) if q is r else None
-    for r in rows:
-        if m := st.map(r, lambda r=r: picture(r)):
-            yield m
+    return st.maps(rows, picture)
 
 
 # ---- cells
@@ -557,12 +606,13 @@ def fuse(s, world=None, voxel=VOXEL, stills=False, rate=None, say=print, where=N
     if not maps:
         raise SystemExit("no depth to put together in that world")
     say(f"{len(maps)} depth maps from {'the recording' if streamed else 'the photos'}")
-    # The compiled module is faster, but holds the whole walk at once: a third of what numpy once took, which was 1.5 GB for 100 maps a minute.
-    fast = house_capture is not None and len(maps) <= (COMPILED_MOST if colours else COMPILED_PLAIN)
     if not colours:
         for m in maps:
             m.picture = lambda: None
-    c = compiled(maps, voxel, streamed) if fast else put_together(maps, voxel, streamed, where, say)
+    fits = needs.memory() > 1e6 * len(maps)                         # the compiled module holds the walk at once: 2.1 GB for 2400 maps with colours
+    if house_capture and not fits:
+        say("there is little memory: put together square by square, which takes several times as long")
+    c = compiled(maps, voxel, streamed) if house_capture and fits else put_together(maps, voxel, streamed, where, say)
     say(f"{c['cells']} cells, {c['drawn']} after drawing together; dropped {c['seen_through']} seen through or moving, {c['alone']} alone, {c['seen_once']} seen once")
     say(f"{len(c['p'])} points")
     return {"cameras": maps, **{k: c[k] for k in ("p", "n", "maps", *["c"] * colours)}}
@@ -573,12 +623,11 @@ class Stretches:
     ROW = np.dtype([("k", "<i8"), ("v", "<f8", Cells.W), ("n", "<i4")])                # whole precision: with less, thresholds fall otherwise
     MARGIN = 0.2                                                                 # metres round a square that its work needs to see
 
-    def __init__(self, folder, voxel, part=0, margin=MARGIN):
-        self.folder, self.voxel, self.across, self.squares, self.part, self.parts, self.margin = folder, voxel, round(TILE / voxel), set(), part, 1, margin
-        self.written, self.most = 0, WRITTEN
+    def __init__(self, folder, voxel, margin=MARGIN):
+        self.folder, self.voxel, self.across, self.squares, self.written, self.margin = folder, voxel, round(TILE / voxel), set(), 0, margin
 
-    def path(self, x, z, part=None):
-        return os.path.join(self.folder, f"{x}_{z}_{self.part if part is None else part}")
+    def path(self, x, z):
+        return os.path.join(self.folder, f"{x}_{z}")
 
     def cells(self, k):
         """The numbers along x and z of the cells with these keys, which hold a direction too"""
@@ -589,7 +638,7 @@ class Stretches:
         """Writes out what a Cells holds, and empties it."""
         cell.fold()
         self.written += cell.done
-        if self.written > self.most:
+        if self.written > WRITTEN:
             raise Broken("the capture has more surface than a house")
         k, v, n = (a[:cell.done] for a in cell.rows)
         x, z = self.cells(k)
@@ -614,13 +663,13 @@ class Stretches:
         """One row per cell of a square and its margin, over all stretches: keys, sums, counts"""
         reach, parts = self.margin / self.voxel, []
         around_ = lambda q: (q - 1, q, q + 1) if reach else (q,)
-        for i, j, part in ((i, j, part) for part in range(self.parts) for i in around_(x) for j in around_(z)):
-                if os.path.exists(self.path(i, j, part)):
-                    rows = np.fromfile(self.path(i, j, part), self.ROW)
-                    if (i, j) != (x, z):
-                        a, b = self.cells(rows["k"])
-                        rows = rows[(a >= x * self.across - reach) & (a < (x + 1) * self.across + reach) & (b >= z * self.across - reach) & (b < (z + 1) * self.across + reach)]
-                    parts.append(rows)
+        for i, j in ((i, j) for i in around_(x) for j in around_(z)):
+            if os.path.exists(self.path(i, j)):
+                rows = np.fromfile(self.path(i, j), self.ROW)
+                if (i, j) != (x, z):
+                    a, b = self.cells(rows["k"])
+                    rows = rows[(a >= x * self.across - reach) & (a < (x + 1) * self.across + reach) & (b >= z * self.across - reach) & (b < (z + 1) * self.across + reach)]
+                parts.append(rows)
         rows = np.concatenate(parts) if parts else np.empty(0, self.ROW)
         return (Cells.sums(rows["k"], rows["v"].astype(float), rows["n"]) if len(rows) else (None, None, None))
 
@@ -639,94 +688,40 @@ def compiled(maps, voxel, streamed):
     return c
 
 
-def processes(most):
-    """How many may work side by side: by the processors and by the memory, which may be those of a container. One where processes cannot be forked safely."""
-    if not sys.platform.startswith("linux"):
-        return 1
-    room = (min(needs.memory(), needs.BUDGET) - PARENT) // EACH
-    asked = os.environ.get("HOUSE_CAPTURE_PROCESSES", "")
-    return max(1, min(most, needs.cores(), int(room), int(asked) if asked.isdigit() else most))
-
-
-JOB = None                                                                          # what the processes that are forked work on
-
-
-def each(work, items, n):
-    """work(item) for each, in n processes that see all that this one has, or here; in the order of the items.
-    What one of them refuses is refused here. A multiprocessing.Pool would wait for ever, for that as for a process that is killed."""
-    if n < 2 or len(items) < 2:
-        yield from map(work, items)
-        return
-    with concurrent.futures.ProcessPoolExecutor(n, multiprocessing.get_context("fork")) as pool:
-        try:
-            yield from pool.map(work, items)
-        except concurrent.futures.process.BrokenProcessPool:
-            raise SystemExit("one of the processes was killed, maybe as the memory ran out: HOUSE_CAPTURE_PROCESSES=1 needs the least")
-
-
-def stretch(part):
-    """The maps of one stretch of the walk: their cells written out, and the sharpest picture of each half second in it"""
-    kept_, maps, voxel, streamed, ends, every = JOB
-    mine = Stretches(kept_.folder, voxel, part)
-    mine.most = WRITTEN // kept_.parts                                  # the stretches are of one size
-    cell, best = Cells(voxel), {}
-    for i in range(ends[part], ends[part + 1]):
-        m = maps[i]
-        p, n, w = m.points()
-        R = m.T[:3, :3]
-        q = p @ R.T + m.T[:3, 3]
-        shown = m.picture()
-        cell.add(q, n @ R.T, w, *paint(m, q, shown))
-        if cell.used > 1.5 * HELD:
-            cell.fold()
-            if cell.done > HELD:
-                mine.write(cell)
-        if shown is not None:
-            k, sharp = int(m.t / every) if streamed else m.t, sharpness(shown[0])
-            if k not in best or sharp > best[k][0]:
-                best[k] = sharp, i, (shown[0].copy(), shown[1])
-    mine.write(cell)
-    return mine.squares, best
-
-
-def one_square(at):
-    kept_, maps, voxel, streamed, views = JOB
-    said = dict(cells=0, drawn=0, seen_through=0, alone=0, seen_once=0)
-    return square(kept_, *at, maps, voxel, streamed, views, said), said
-
-
 def put_together(maps, voxel, streamed, where=None, say=lambda *_: None):
-    """The heavy part, by itself: maps in the order of time, to p, n, c and maps (how many saw each point), and how many points were left out.
-    The cells are written out in stretches, to a folder in `where`, and then worked on square by square, so that the memory does not grow
-    with the walk. Stretches and squares are worked on side by side where there are processors and memory for that."""
-    global JOB
+    """What the compiled module does, by numpy on one processor: maps in the order of time, to p, n, c and maps (how many saw each point), and how
+    many points were left out. The cells are written out, to a folder in `where`, and then worked on square by square, so that the memory does
+    not grow with the walk."""
     with tempfile.TemporaryDirectory(prefix="stretches-", dir=where) as folder:
-        kept_ = Stretches(folder, voxel)
+        written, cell, best = Stretches(folder, voxel), Cells(voxel), {}
         every = max(0.5, (maps[-1].t - maps[0].t) / 600)                # the sharpest picture of each half second, for the colours
-        n = processes(8)
-        kept_.parts = max(1, min(4 * n, len(maps) // 50)) if n > 1 else 1
-        ends = [len(maps) * i // kept_.parts for i in range(kept_.parts + 1)]
-        JOB, best, squares = (kept_, maps, voxel, streamed, ends, every), {}, set()
-        for i, (seen, sharpest) in enumerate(each(stretch, range(kept_.parts), n), 1):
-            squares |= seen
-            for k, v in sharpest.items():
-                if k not in best or v[0] > best[k][0]:
-                    best[k] = v
-            if kept_.parts > 1:
-                say(f".. depth maps: {ends[i]} of {len(maps)}")
-        views = [(sharp, maps[i], picture) for sharp, i, picture in (best[k] for k in sorted(best))]
-        JOB = kept_, maps, voxel, streamed, views
-        said, parts, squares = dict(cells=0, drawn=0, seen_through=0, alone=0, seen_once=0), [], sorted(squares)
-        for i, (part, its) in enumerate(each(one_square, squares, n), 1):
-            for k in said:
-                said[k] += its[k]
+        for i, m in enumerate(maps, 1):
+            p, n, w = m.points()
+            R = m.T[:3, :3]
+            q = p @ R.T + m.T[:3, 3]
+            shown = m.picture()
+            cell.add(q, n @ R.T, w, *paint(m, q, shown))
+            if cell.used > 1.5 * HELD:
+                cell.fold()
+                if cell.done > HELD:
+                    written.write(cell)
+            if shown is not None:
+                k, sharp = int(m.t / every) if streamed else m.t, sharpness(shown[0])
+                if k not in best or sharp > best[k][0]:
+                    best[k] = sharp, m, (shown[0].copy(), shown[1])
+            if i % 200 == 0:
+                say(f".. depth maps: {i} of {len(maps)}")
+        written.write(cell)
+        views = [best[k] for k in sorted(best)]
+        said, parts, squares = dict(cells=0, drawn=0, seen_through=0, alone=0, seen_once=0), [], sorted(written.squares)
+        for i, at in enumerate(squares, 1):
+            part = square(written, *at, maps, voxel, streamed, views, said)
             if said["cells"] > SURFACE:
                 raise Broken("the capture has more surface than a house")
             if part is not None:
                 parts.append(part)
             if i % max(1, len(squares) // 5) == 0:
                 say(f".. squares of the place: {i} of {len(squares)}")
-        JOB = None
     if not parts:
         return {**said, "p": np.zeros((0, 3)), "n": np.zeros((0, 3)), "c": np.zeros((0, 3), "u1"), "maps": np.zeros(0, int)}
     order = np.argsort(np.concatenate([a[0] for a in parts]), kind="stable")          # by cell, whatever square it was in
@@ -794,20 +789,31 @@ def square(kept_, x, z, maps, voxel, streamed, views, said):
     return k, P, N, np.clip(np.rint(C), 0, 255).astype("u1"), np.minimum(count, 65535)
 
 
+def taken(locks, say, what):
+    """Waits until this process has one of these locks. The system gives a lock back when the process that has it ends, however it ends."""
+    until, told = time.monotonic() + WAIT, False
+    while True:
+        for f in locks:
+            with contextlib.suppress(BlockingIOError):
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return
+        if time.monotonic() > until:
+            raise SystemExit(f"waited {WAIT // 60} minutes for {what}, and it is not done")
+        if not told:
+            say(f".. waiting for {what}")
+        told = True
+        time.sleep(.2)                                                      # the system has no wait for one of several locks, nor one with a limit
+
+
 @contextlib.contextmanager
 def turn(say):
-    """Waits while as many walks are being put together as this computer has memory for: a long one takes some gigabytes."""
-    free, folder = max(1, int(needs.memory() // 3e9)), tempfile.gettempdir()
-    locks = []
+    """Waits while as many walks are being put together as this computer has memory for: a long one takes some gigabytes. Nothing under it takes a lock."""
+    free, locks = max(1, int(needs.memory() // 3e9)), []
     try:
         for i in range(free):
-            locks.append(os.open(os.path.join(folder, f"house-capture-{os.getuid()}-{i}.lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
-            with contextlib.suppress(BlockingIOError):
-                fcntl.flock(locks[-1], fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-        else:
-            say(f"waiting: {free} at a time are put together on this computer, for its memory")
-            fcntl.flock(locks[os.getpid() % free], fcntl.LOCK_EX)
+            name = os.path.join(tempfile.gettempdir(), f"house-capture-{os.getuid()}-{i}.lock")
+            locks.append(os.open(name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
+        taken(locks, say, f"another walk: {free} at a time are put together on this computer, for its memory")
     except OSError:
         pass                                                                # no locks here: then nobody waits
     try:
@@ -849,7 +855,7 @@ def kept(s, world=None, stills=False, rate=None, say=print, colours=False):
     with lock:                                                              # closing it, also by a crash, lets the next one in
         if (c := read()) is None:
             with contextlib.suppress(OSError):                             # a disk on the network may have no locks
-                fcntl.flock(lock, fcntl.LOCK_EX)                           # somebody else may be making it now
+                taken([lock], say, "another command that puts the same walk together")
             if (c := read()) is None:
                 with turn(say):
                     c = fuse(s, world, stills=stills, rate=rate, say=say, where=folder, colours=colours)
