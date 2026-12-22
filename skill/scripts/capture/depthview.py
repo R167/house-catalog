@@ -14,6 +14,7 @@ confidence 0 far more often than 1. So:
 """
 import json
 import os
+import tempfile
 import types
 
 import numpy as np
@@ -36,6 +37,57 @@ PATCH = .1                                  # metres: cells in which covered and
 KNEE, HEAD = .5, 1.8
 INK = {SURE: (28, 62, 120), UNSURE: (235, 120, 20), MESH: (140, 90, 170)}
 NAMES = {SURE: "sure", UNSURE: "unsure", MESH: "mesh only"}
+
+
+BUCKETS = 16
+
+
+class Seen:
+    """Which places each map with unsure depth showed, written out as it comes: held all at once they are a gigabyte for some minutes of walk."""
+    ROW = np.dtype([("k", "<i8"), ("n", "<f4"), ("i", "<i4")])
+
+    def __init__(self, folder):
+        self.folder = folder
+
+    def add(self, k, n, i):
+        rows = np.empty(len(k), self.ROW)
+        rows["k"], rows["n"], rows["i"] = k, n, i
+        for b in range(BUCKETS):
+            with open(os.path.join(self.folder, f"seen-{b}"), "ab") as f:
+                f.write(rows[k % BUCKETS == b].tobytes())
+
+    def sums(self):
+        """For each place: its key, how often it was seen, and the first, middle and last map that saw it. In the order of the keys."""
+        out = []
+        for b in range(BUCKETS):
+            path = os.path.join(self.folder, f"seen-{b}")
+            if not os.path.exists(path):
+                continue
+            rows = np.fromfile(path, self.ROW)
+            rows = rows[np.argsort(rows["k"], kind="stable")]                     # of one place, by time
+            if not len(rows):
+                continue
+            u, first, back = np.unique(rows["k"], return_index=True, return_inverse=True)
+            last = np.r_[first[1:], len(rows)] - 1
+            out.append((u, np.bincount(back, rows["n"]), np.stack([rows["i"][j] for j in (first, (first + last) // 2, last)], 1)))
+        if not out:
+            return np.zeros(0, np.int64), np.zeros(0), np.zeros((0, 3), np.int32)
+        u, times, maps = (np.concatenate([a[i] for a in out]) for i in range(3))
+        o = np.argsort(u)
+        return u[o], times[o], maps[o]
+
+
+def means(stretches):
+    """Position and direction of each cell that was written out, square by square"""
+    out = [(np.zeros((0, 3)), np.zeros((0, 3)))]
+    for x, z in sorted(stretches.squares):
+        k, v, _ = stretches.read(x, z)
+        if k is None:
+            continue
+        a, b = stretches.cells(k)
+        v = v[(a // stretches.across == x) & (b // stretches.across == z)]
+        out.append((v[:, 1:4] / v[:, :1], v[:, 4:7] / np.maximum(np.linalg.norm(v[:, 4:7], axis=1, keepdims=True), 1e-9)))
+    return [np.concatenate(a) for a in zip(*out)]
 
 
 # ---- the points
@@ -93,10 +145,14 @@ def maps_of(s, world):
 class Cloud:
     """Everything the depth shows of one world. Axes of the capture: metres, y up. After `turn`: of the plan, z up."""
 
-    def __init__(self, s, world, say=print):
+    def read(self, s, world, folder):
+        """The points of all maps, one per cell, those of the unsure depth only where it came back"""
         self.s, self.world = s, world
-        cells = {kind: (fusion.house_capture or fusion).Cells(CELL) for kind in (SURE, UNSURE)}
-        seen, seen_n, seen_in, self.maps, self.eyes, self.t, self.rows, share = [], [], [], [], [], [], [], np.zeros(3)
+        cells = {kind: fusion.Cells(CELL) for kind in (SURE, UNSURE)}
+        written = {kind: fusion.Stretches(os.path.join(folder, str(kind)), CELL, margin=0) for kind in cells}
+        for x in written.values():
+            os.mkdir(x.folder)
+        seen, self.maps, self.eyes, self.t, self.rows, share = Seen(folder), [], [], [], [], np.zeros(3)
         read, self.stream = maps_of(s, world)
         for t, cam, z, conf, row in read:
             p, n, c, w = look(z, conf, cam.K)
@@ -104,29 +160,37 @@ class Cloud:
             p, n = p @ cam.T[:3, :3].T + cam.T[:3, 3], n @ cam.T[:3, :3].T
             for kind, mine in ((SURE, c >= 2), (UNSURE, c < 2)):
                 cells[kind].add(p[mine], n[mine], w[mine])
+                if cells[kind].used > 1.5 * fusion.HELD:
+                    cells[kind].fold()
+                    if cells[kind].done > fusion.HELD:
+                        written[kind].write(cells[kind])
             u, back = np.unique(fusion.keys(p[c < 2], JUDGE), return_inverse=True)      # once per map, by the best that it has there
             best = np.zeros(len(u))
             np.maximum.at(best, back, np.where(c[c < 2] == 1, 1, .5))
-            seen.append(u); seen_n.append(best.astype("f4")); seen_in.append(np.full(len(u), len(self.maps), "i4"))
+            seen.add(u, best, len(self.maps))
             self.maps.append(fusion.Map(t, cam, z, conf, None))
             self.eyes.append(cam.T[:3, 3]); self.t.append(t); self.rows.append(row)
         self.eyes, self.t = np.array(self.eyes).reshape(-1, 3), np.array(self.t)
         self.share = share / max(share.sum(), 1)
+        for kind in list(cells):
+            written[kind].write(cells.pop(kind))
         P, N, kinds = [], [], []
-        for kind, cell in cells.items():
-            p, n, *_ = cell.means()
+        for kind, cell in written.items():
+            p, n = means(cell)
             if kind == UNSURE and len(p):
-                by = np.argsort(np.concatenate(seen), kind="stable")                # of one place, by time
-                seen, seen_n, seen_in = (np.concatenate(x)[by] for x in (seen, seen_n, seen_in))
-                u, first, back = np.unique(seen, return_index=True, return_inverse=True)
-                times, last = np.bincount(back, seen_n), np.r_[first[1:], len(seen)] - 1
+                u, times, from_ = seen.sums()
                 i = np.minimum(np.searchsorted(u, k := fusion.keys(p, JUDGE)), len(u) - 1)
                 often = np.where(u[i] == k, times[i], 0) >= (TIMES if self.stream else .5)
-                self.from_ = np.stack([seen_in[j] for j in (first, (first + last) // 2, last)], 1), u
+                self.from_ = from_, u
                 p, n = p[often], n[often]
                 crowd = fusion.crowd(p, np.ones(len(p))) if len(p) else np.zeros(0)
                 p, n = p[crowd >= 10], n[crowd >= 10]
             P.append(p); N.append(n); kinds.append(np.full(len(p), kind, "u1"))
+        return P, N, kinds
+
+    def __init__(self, s, world, say=print):
+        with tempfile.TemporaryDirectory(prefix="depth-") as folder:
+            P, N, kinds = self.read(s, world, folder)
         self.p, self.n, self.kind = np.concatenate(P), np.concatenate(N), np.concatenate(kinds)
         if len(self.p):
             k, back = np.unique(fusion.keys(self.p, JUDGE, self.n), return_inverse=True)

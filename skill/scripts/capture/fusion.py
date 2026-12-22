@@ -5,11 +5,12 @@ How a cloud is made:
   2. Points are averaged in small cells, a near and square view counting for more than a far and slanted one.
   3. What later or earlier maps look straight through was not really there, or moved: it goes. So does what stands alone.
 """
-import contextlib, fcntl, hashlib, os, pathlib, re, subprocess, sys, tempfile, zipfile, zlib
+import contextlib, fcntl, hashlib, multiprocessing, os, pathlib, re, subprocess, sys, tempfile, zipfile, zlib
 import numpy as np
 from PIL import Image
 
 import checked
+import needs
 from checked import PIXELS, Broken
 from roomcapture import Camera
 
@@ -22,6 +23,10 @@ except (ImportError, AttributeError):
 FAR, NEAR = 5.0, 0.2                        # metres; the LiDAR is not made for more
 GRAZING = 0.26                              # cosine: 75 degrees off square
 VOXEL = 0.01
+TILE = 3.6                                  # metres: the place is put together by squares of this, seen from above. A whole number of every cell's size
+COMPILED_MOST = 900                         # maps that the compiled module may be given: it takes some 2.5 GB for 1600
+PARENT, EACH = 0.9e9, 0.5e9                   # bytes: what fuse takes itself, and each process beside it
+HELD = 1_000_000                            # cells held before they are written out, so that memory does not grow with the walk
 MOV = ["-protocol_whitelist", "file,subfile", "-f", "mov"]    # whatever the file says it is, it is read as a video and opens nothing else
 TURNING = 1.5                               # rad/s: faster than this, map and pose no longer fit
 
@@ -303,15 +308,19 @@ def stream_maps(s, world, most=4000, rate=None):
                 due = max(due + 1 / rate, r["t"] + 0.5 / rate)
         rows = kept
     rows = rows[:: -(-len(rows) // most) or 1]
-    pictures, ahead = st.pictures(rows, 480), [None]                                    # 480x360 is finer than the depth
+    number, at = {id(r): i for i, r in enumerate(rows)}, {"by": None, "last": 0, "pictures": None, "ahead": None}
 
     def picture(r):
-        """The maps are asked for theirs in order, so the video is read once, from start to end."""
-        while ahead[0] is None or ahead[0][0]["t"] < r["t"]:
-            ahead[0] = next(pictures, None)
-            if ahead[0] is None:
+        """The maps are asked for theirs in order, so the video is read once, from start to end: by each process from where it begins."""
+        i = number[id(r)]
+        if at["by"] != os.getpid() or not at["last"] <= i <= at["last"] + 100:
+            at.update(by=os.getpid(), pictures=st.pictures(rows[i:], 480), ahead=None)                 # 480x360 is finer than the depth
+        at["last"] = i
+        while at["ahead"] is None or at["ahead"][0]["t"] < r["t"]:
+            at["ahead"] = next(at["pictures"], None)
+            if at["ahead"] is None:
                 return None
-        q, rgb = ahead[0]
+        q, rgb = at["ahead"]
         return (rgb, st.camera(q, rgb.shape[1], rgb.shape[0])) if q is r else None
     for r in rows:
         d = st.depth(r)
@@ -525,7 +534,7 @@ def seen_through(p, maps, most=500):
     return yes, no
 
 
-def fuse(s, world=None, voxel=VOXEL, stills=False, rate=None, say=print):
+def fuse(s, world=None, voxel=VOXEL, stills=False, rate=None, say=print, where=None):
     """The cloud as a dict of arrays: p, n, c (RGB), maps (how many saw it)."""
     world = world or s.main_world()
     streamed = not stills and "depth.bin" in s.names
@@ -535,10 +544,65 @@ def fuse(s, world=None, voxel=VOXEL, stills=False, rate=None, say=print):
     if not maps:
         raise SystemExit("no depth to put together in that world")
     say(f"{len(maps)} depth maps from {'the recording' if streamed else 'the photos'}")
-    c = (put_together if house_capture is None else compiled)(maps, voxel, streamed)
+    # The compiled module is faster, but holds the whole walk at once: a third of what numpy once took, which was 1.5 GB for 100 maps a minute.
+    fast = house_capture is not None and len(maps) <= COMPILED_MOST
+    c = compiled(maps, voxel, streamed) if fast else put_together(maps, voxel, streamed, where, say)
     say(f"{c['cells']} cells, {c['drawn']} after drawing together; dropped {c['seen_through']} seen through or moving, {c['alone']} alone, {c['seen_once']} seen once")
     say(f"{len(c['p'])} points")
     return {"cameras": maps, **{k: c[k] for k in ("p", "n", "c", "maps")}}
+
+
+class Stretches:
+    """The cells of one stretch of the walk after another, written out by the square of the place that they are in, and read back square by square."""
+    ROW = np.dtype([("k", "<i8"), ("v", "<f4", Cells.W), ("n", "<i4")])                # float32 is a thousandth of a millimetre here
+    MARGIN = 0.2                                                                 # metres round a square that its work needs to see
+
+    def __init__(self, folder, voxel, part=0, margin=MARGIN):
+        self.folder, self.voxel, self.across, self.squares, self.part, self.parts, self.margin = folder, voxel, round(TILE / voxel), set(), part, 1, margin
+
+    def path(self, x, z, part=None):
+        return os.path.join(self.folder, f"{x}_{z}_{self.part if part is None else part}")
+
+    def cells(self, k):
+        """The numbers along x and z of the cells with these keys, which hold a direction too"""
+        at = k // 6
+        return (at >> 38) - (1 << 18), (at & ((1 << 19) - 1)) - (1 << 18)
+
+    def write(self, cell):
+        """Writes out what a Cells holds, and empties it."""
+        cell.fold()
+        k, v, n = (a[:cell.done] for a in cell.rows)
+        x, z = self.cells(k)
+        a, b = x // self.across, z // self.across
+        o = np.lexsort((b, a))
+        at = np.flatnonzero(np.r_[True, (np.diff(a[o]) != 0) | (np.diff(b[o]) != 0)]) if len(o) else []
+        for i, j in zip(at, [*at[1:], len(o)]):
+            mine = o[i:j]
+            rows = np.empty(len(mine), self.ROW)
+            rows["k"], rows["v"], rows["n"] = k[mine], v[mine], n[mine]
+            x0, z0 = int(a[mine[0]]), int(b[mine[0]])
+            with open(self.path(x0, z0), "ab") as f:
+                f.write(rows.tobytes())
+            # A point near a side may be drawn over it, into a square that nothing was seen in yet.
+            def near(c, q):
+                at = c - q * self.across                                        # the cell within the square
+                return [int(q), *([int(q) - 1] if at.min() < 10 else []), *([int(q) + 1] if at.max() >= self.across - 10 else [])]
+            self.squares |= {(i, j) for i in near(x[mine], x0) for j in near(z[mine], z0)}
+        cell.done = cell.used = 0
+
+    def read(self, x, z):
+        """One row per cell of a square and its margin, over all stretches: keys, sums, counts"""
+        reach, parts = self.margin / self.voxel, []
+        around_ = lambda q: (q - 1, q, q + 1) if reach else (q,)
+        for i, j, part in ((i, j, part) for part in range(self.parts) for i in around_(x) for j in around_(z)):
+                if os.path.exists(self.path(i, j, part)):
+                    rows = np.fromfile(self.path(i, j, part), self.ROW)
+                    if (i, j) != (x, z):
+                        a, b = self.cells(rows["k"])
+                        rows = rows[(a >= x * self.across - reach) & (a < (x + 1) * self.across + reach) & (b >= z * self.across - reach) & (b < (z + 1) * self.across + reach)]
+                    parts.append(rows)
+        rows = np.concatenate(parts) if parts else np.empty(0, self.ROW)
+        return (Cells.sums(rows["k"], rows["v"].astype(float), rows["n"]) if len(rows) else (None, None, None))
 
 
 def compiled(maps, voxel, streamed):
@@ -555,25 +619,110 @@ def compiled(maps, voxel, streamed):
     return c
 
 
-def put_together(maps, voxel, streamed):
-    """The heavy part, by itself: maps in the order of time, to p, n, c and maps (how many saw each point), and how many points were left out."""
-    cell = Cells(voxel)
-    best, every = {}, max(0.5, (maps[-1].t - maps[0].t) / 600)     # the sharpest picture of each half second, for the colours
-    for m in maps:
+def processes(most):
+    """How many may work side by side: by the processors and by the memory, which may be those of a container. One where processes cannot be forked safely."""
+    if not sys.platform.startswith("linux"):
+        return 1
+    room = (min(needs.memory(), needs.BUDGET) - PARENT) // EACH
+    asked = os.environ.get("HOUSE_CAPTURE_PROCESSES", "")
+    return max(1, min(most, needs.cores(), int(room), int(asked) if asked.isdigit() else most))
+
+
+JOB = None                                                                          # what the processes that are forked work on
+
+
+def each(work, items, n):
+    """work(item) for each, in n processes that see all that this one has, or here; in the order of the items"""
+    if n < 2 or len(items) < 2:
+        yield from map(work, items)
+        return
+    with multiprocessing.get_context("fork").Pool(n) as pool:
+        yield from pool.imap(work, items)
+
+
+def stretch(part):
+    """The maps of one stretch of the walk: their cells written out, and the sharpest picture of each half second in it"""
+    kept_, maps, voxel, streamed, ends, every = JOB
+    mine = Stretches(kept_.folder, voxel, part)
+    cell, best = Cells(voxel), {}
+    for i in range(ends[part], ends[part + 1]):
+        m = maps[i]
         p, n, w = m.points()
         R = m.T[:3, :3]
         q = p @ R.T + m.T[:3, 3]
         shown = m.picture()
         cell.add(q, n @ R.T, w, *paint(m, q, shown))
+        if cell.used > 1.5 * HELD:
+            cell.fold()
+            if cell.done > HELD:
+                mine.write(cell)
         if shown is not None:
             k, sharp = int(m.t / every) if streamed else m.t, sharpness(shown[0])
             if k not in best or sharp > best[k][0]:
-                best[k] = sharp, m, (shown[0].copy(), shown[1])
-    P, N, W = cell.means()
+                best[k] = sharp, i, (shown[0].copy(), shown[1])
+    mine.write(cell)
+    return mine.squares, best
+
+
+def one_square(at):
+    kept_, maps, voxel, streamed, views = JOB
+    said = dict(cells=0, drawn=0, seen_through=0, alone=0, seen_once=0)
+    return square(kept_, *at, maps, voxel, streamed, views, said), said
+
+
+def put_together(maps, voxel, streamed, where=None, say=lambda *_: None):
+    """The heavy part, by itself: maps in the order of time, to p, n, c and maps (how many saw each point), and how many points were left out.
+    The cells are written out in stretches, to a folder in `where`, and then worked on square by square, so that the memory does not grow
+    with the walk. Stretches and squares are worked on side by side where there are processors and memory for that."""
+    global JOB
+    with tempfile.TemporaryDirectory(prefix="stretches-", dir=where) as folder:
+        kept_ = Stretches(folder, voxel)
+        every = max(0.5, (maps[-1].t - maps[0].t) / 600)                # the sharpest picture of each half second, for the colours
+        n = processes(8)
+        kept_.parts = max(1, min(4 * n, len(maps) // 50)) if n > 1 else 1
+        ends = [len(maps) * i // kept_.parts for i in range(kept_.parts + 1)]
+        JOB, best, squares = (kept_, maps, voxel, streamed, ends, every), {}, set()
+        for i, (seen, sharpest) in enumerate(each(stretch, range(kept_.parts), n), 1):
+            squares |= seen
+            for k, v in sharpest.items():
+                if k not in best or v[0] > best[k][0]:
+                    best[k] = v
+            if kept_.parts > 1:
+                say(f".. depth maps: {ends[i]} of {len(maps)}")
+        views = [(sharp, maps[i], picture) for sharp, i, picture in (best[k] for k in sorted(best))]
+        JOB = kept_, maps, voxel, streamed, views
+        said, parts, squares = dict(cells=0, drawn=0, seen_through=0, alone=0, seen_once=0), [], sorted(squares)
+        for i, (part, its) in enumerate(each(one_square, squares, n), 1):
+            for k in said:
+                said[k] += its[k]
+            if part is not None:
+                parts.append(part)
+            if i % max(1, len(squares) // 5) == 0:
+                say(f".. squares of the place: {i} of {len(squares)}")
+        JOB = None
+    if not parts:
+        return {**said, "p": np.zeros((0, 3)), "n": np.zeros((0, 3)), "c": np.zeros((0, 3), "u1"), "maps": np.zeros(0, int)}
+    order = np.argsort(np.concatenate([a[0] for a in parts]), kind="stable")          # by cell, whatever square it was in
+    p, n, c, count = (np.concatenate([a[i] for a in parts])[order] for i in (1, 2, 3, 4))
+    return {**said, "p": p, "n": n, "c": c, "maps": count}
+
+
+def square(kept_, x, z, maps, voxel, streamed, views, said):
+    """The points of one square: (keys, p, n, c, maps), or None. Adds to `said`."""
+    k, v, count = kept_.read(x, z)
+    if k is None:
+        return None
+
+    def own(p, more=0.):
+        return (np.abs(p[:, 0] - (x + .5) * TILE) <= TILE / 2 + more) & (np.abs(p[:, 2] - (z + .5) * TILE) <= TILE / 2 + more) if more else \
+            (np.floor(p[:, 0] / TILE) == x) & (np.floor(p[:, 2] / TILE) == z)
+    a, b = kept_.cells(k)
+    said["cells"] += int(((a // kept_.across == x) & (b // kept_.across == z)).sum())
+    W = v[:, 0].copy()
+    P, N = v[:, 1:4] / v[:, :1], v[:, 4:7] / np.maximum(np.linalg.norm(v[:, 4:7], axis=1, keepdims=True), 1e-9)
     checked.place(P)
-    count, C = cell.n.copy(), cell.v[:, 7:10] / np.maximum(cell.v[:, 10:], 1e-12)
-    del cell
-    raw = len(P)
+    C = v[:, 7:10] / np.maximum(v[:, 10:], 1e-12)
+    del k, v
 
     # The sensor's noise and what is left of the drift: draw each point along its direction onto the surface around it.
     around = Surface(P, N, W, 0.04)
@@ -584,13 +733,19 @@ def put_together(maps, voxel, streamed):
         P = P + (np.where(ok, np.clip(step, -0.03, 0.03), 0))[:, None] * cn
     N = np.where(ok[:, None], cn, N)
     # Then once more one point per cell: layers that now lie on each other become one.
-    k, v = keys(P, voxel, N), np.empty((raw, 10))
+    k, v = keys(P, voxel, N), np.empty((len(P), 10))
     v[:, 0], v[:, 1:4], v[:, 4:7], v[:, 7:10] = W, P * W[:, None], N * W[:, None], C * W[:, None]
     del c, cn, cw, ok, step, P, N, W, C, around
     k, v, count = Cells.sums(k, v, count)
     P, C = v[:, 1:4] / v[:, :1], v[:, 7:10] / v[:, :1]
     N = v[:, 4:7] / np.maximum(np.linalg.norm(v[:, 4:7], axis=1, keepdims=True), 1e-9)
-    del k, v
+    del v
+    near = own(P, 0.12)                                                  # what the cleaning of this square has to see
+    k, P, C, N, count = k[near], P[near], C[near], N[near], count[near]
+    if not len(P):
+        return None
+    mine = own(P)
+    said["drawn"] += int(mine.sum())
 
     # Cleaning is judged on 3 cm pieces: a single pixel is too noisy a witness.
     key = keys(P, 0.03, N)
@@ -600,17 +755,21 @@ def put_together(maps, voxel, streamed):
     gone = no > np.maximum(1, 0.5 * yes)
     alone = crowd(mean, np.bincount(back)) < 12
     few = np.zeros(len(u), bool) if not streamed else np.bincount(back, count) / np.bincount(back) < 1.5
-    keep = ~(gone | alone | few)[back]
-    said = dict(cells=raw, drawn=len(P), seen_through=gone[back].sum(), alone=(alone & ~gone)[back].sum(), seen_once=(few & ~alone & ~gone)[back].sum())
-    P, N, C = P[keep], N[keep], C[keep]
-    recolour(P, N, C, best.values())
-    return {**said, "p": P, "n": N, "c": np.clip(np.rint(C), 0, 255).astype("u1"), "maps": np.minimum(count[keep], 65535)}
+    said["seen_through"] += int((gone[back] & mine).sum())
+    said["alone"] += int(((alone & ~gone)[back] & mine).sum())
+    said["seen_once"] += int(((few & ~alone & ~gone)[back] & mine).sum())
+    keep = ~(gone | alone | few)[back] & mine
+    if not keep.any():
+        return None
+    k, P, N, C, count = k[keep], P[keep], N[keep], C[keep], count[keep]
+    recolour(P, N, C, views)
+    return k, P, N, np.clip(np.rint(C), 0, 255).astype("u1"), np.minimum(count, 65535)
 
 
 @contextlib.contextmanager
 def turn(say):
     """Waits while as many walks are being put together as this computer has memory for: a long one takes some gigabytes."""
-    free, folder = max(1, os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // (6 * 10 ** 9)), tempfile.gettempdir()
+    free, folder = max(1, int(needs.memory() // 3e9)), tempfile.gettempdir()
     locks = []
     try:
         for i in range(free):
@@ -664,7 +823,7 @@ def kept(s, world=None, stills=False, rate=None, say=print):
                 fcntl.flock(lock, fcntl.LOCK_EX)                           # somebody else may be making it now
             if (c := read()) is None:
                 with turn(say):
-                    c = fuse(s, world, stills=stills, rate=rate, say=say)
+                    c = fuse(s, world, stills=stills, rate=rate, say=say, where=folder)
                 c = {"p": c["p"].astype("f4"), "n": c["n"].astype("f4"), "c": c["c"], "maps": c["maps"].astype("<u2")}
                 new = None
                 try:

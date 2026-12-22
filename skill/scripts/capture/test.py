@@ -741,6 +741,13 @@ def commands(folder, tmp):
         yes("a layer left beside the model is named, another version of the house is not", got == [str(layers / "furnishings.glb")] and not over.left_out(both, over.parts(both)))
     finally:
         over.glb.read = real
+    import needs
+    box = tmp / "box"                                                    # a computer of 16 GB, of which a container may use 6 and 4 processors
+    for name, words in (("proc/self/cgroup", "0::/pod\n"), ("proc/meminfo", "MemAvailable:   12000000 kB\n"), ("sys/fs/cgroup/pod/memory.max", "6000000000\n"),
+                        ("sys/fs/cgroup/pod/memory.current", "2000000000\n"), ("sys/fs/cgroup/pod/memory.stat", "anon 1\ninactive_file 500000000\n"), ("sys/fs/cgroup/pod/cpu.max", "400000 100000\n")):
+        (box / name).parent.mkdir(parents=True, exist_ok=True)
+        (box / name).write_text(words)
+    yes("in a container its limits count, not the computer's", needs.memory(box) == min(4500000000, os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")) and needs.cores(box) == min(4, needs.cores(tmp / "none")))
     skill = tmp / "skill"
     shutil.copytree(pathlib.Path(__file__).parent, skill / "scripts" / "capture", ignore=shutil.ignore_patterns("__pycache__"))
     script = str(skill / "scripts" / "capture" / "roomcapture.py")
