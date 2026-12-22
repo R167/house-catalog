@@ -1,4 +1,4 @@
-# house-capture, the library
+# house-capture
 
 Turns the LiDAR recording of a walk through a house into one clean point cloud. It is a Rust library with a Python module on
 top. A recording is a few thousand depth maps with the phone's position for each, and optionally the video.
@@ -6,11 +6,8 @@ top. A recording is a few thousand depth maps with the phone's position for each
 Each point of the cloud has a position, the direction its surface faces, a color, and the number of depth maps that saw it.
 Sensor noise is averaged out. People who walked by, and stray points in the air, are removed.
 
-- `crates/house-capture`: the library
+- `crates/house-capture`: the library (this folder is its Cargo workspace)
 - `python`: the Python module `house_capture`
-
-The skill in [`../skill`](../skill/SKILL.md) uses the module where it is installed, and does the same in Python where it is not.
-All commands here run in this folder, `core/`.
 
 ## Use from Python
 
@@ -45,9 +42,11 @@ These functions do single steps of the work. `help(house_capture)` describes the
 
 The number of threads never changes the result, down to the last bit.
 
-The library replaces a slower numpy version, which remains the reference. On a generated walk of 34 seconds both give the same
-number of points, within 1 µm, with the same map counts and colors within one step of 255. On other recordings, expect about
-one point in 10,000 to differ by up to a cell (1 cm): rounding can put a point on the other side of a cell's border.
+The library replaces a slower numpy version, which remains the reference. Both give the same points, colors and map counts, with
+positions within 0.01 µm. This was checked on a generated walk of 34 seconds, which a test repeats, and on one recording of
+4 minutes. Another recording may differ at single points. Both versions add in 64 bits but not in the same order, so the last
+digit of a sum can differ. Where a point lies exactly on the border of a cell, that digit decides which cell it goes to, and
+the points within a few centimeters then move by some micrometers.
 
 ## Limits
 
@@ -62,17 +61,17 @@ Memory use depends on the size of the house, not on the length of the walk.
 ## Build and test
 
 ```bash
-cargo test --release
+(cd crates && cargo test --release)
 pip install maturin pytest pillow
 maturin develop --release -m python/Cargo.toml        # in a virtual environment
 pytest python
 ```
 
-To compare with the numpy version as well, set `HOUSE_CAPTURE_SCRIPTS=$PWD/../skill/scripts/capture`. It needs ffmpeg.
+To compare with the numpy version as well, set `HOUSE_CAPTURE_SCRIPTS` to the folder that holds its `fusion.py`.
 
 ## Wheels
 
-One wheel per platform works for every Python from 3.11 on. The `Core` workflow builds and keeps them as artifacts of the run. It
+One wheel per platform works for every Python from 3.11 on. The `core` workflow builds and keeps them as artifacts of the run. It
 publishes nothing.
 
 | Platform | Built on | Tested in the workflow |
@@ -90,8 +89,17 @@ python3 -m venv try && try/bin/pip install house_capture-*-macosx_11_0_arm64.whl
 try/bin/pytest python
 ```
 
-To build it on a Mac instead: `maturin build --release -m python/Cargo.toml`.
+To build it on a Mac instead, keep your home folder's name out of the file:
+
+```bash
+RUSTFLAGS="--remap-path-prefix=$HOME=/build" maturin build --locked --release -m python/Cargo.toml
+```
+
+### Versions
+
+The version is in `crates/Cargo.toml`. Raise it with every change that changes a cloud: programs that keep clouds use it to tell
+when to make them again. Tags are named `core-X.Y.Z`.
 
 ## License
 
-[Apache 2.0](../LICENSE)
+[Apache 2.0](LICENSE)

@@ -55,10 +55,6 @@ pub(crate) fn norm(a: V3) -> f64 {
     dot(a, a).sqrt()
 }
 
-pub(crate) fn wide(a: [f32; 3]) -> V3 {
-    a.map(f64::from)
-}
-
 pub(crate) fn narrow(a: V3) -> [f32; 3] {
     a.map(|v| v as f32)
 }

@@ -196,4 +196,30 @@ mod tests {
         assert!(unpack_depth(&pack(2, 2, &zip(&vec![0; 50_000_000]))).is_err());
         assert!(unpack_depth(&pack(2, 2, &zip(&[0; 11]))).is_err());
     }
+
+    /// Whatever a damaged block says, it is refused or gives a map of the size that it names, and that map can be worked on.
+    #[test]
+    fn a_damaged_block_does_no_harm() {
+        let raw: Vec<u8> = (0..3 * 64 * 48).map(|i| (i * 7 % 5) as u8).collect();
+        let good = pack(64, 48, &zip(&raw));
+        // Not packed at all: then the damage reaches the depth and not only the unpacking.
+        let plain = pack(64, 48, &miniz_oxide::deflate::compress_to_vec_zlib(&raw, 0));
+        let pose = Pose::new(&[[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]).unwrap();
+        let (mut random, mut read) = (1_u32, 0);
+        for turn in 0..20_000 {
+            let mut block = if turn % 2 == 0 { good.clone() } else { plain.clone() };
+            for _ in 0..=turn % 4 {
+                random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let at = (random >> 8) as usize % if turn % 3 == 0 { 24 } else { block.len() };
+                block[at] ^= 1 << (random >> 5 & 7);
+            }
+            if let Ok((w, h, mm, confidence)) = unpack_depth(&block) {
+                assert!(mm.len() == w * h && confidence.len() == w * h && w * h <= MAX_PIXELS);
+                let map = DepthMap::new(w, h, mm, Lens::new(0.01, 1e6, -1e6, 1e6).unwrap(), pose, 1.0).unwrap();
+                map.points(|a| assert!(a.weight > 0.0 && a.p.iter().chain(&a.n).all(|v| v.is_finite())));
+                read += 1;
+            }
+        }
+        assert!(read > 0);
+    }
 }
