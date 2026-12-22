@@ -81,6 +81,17 @@ def test_a_long_wall_does_not_move_a_walk_along_itself(askew, stray):
     assert all("along 30 degrees" in drift.loose(h) for h in held)
 
 
+def test_a_post_over_a_wide_floor_holds_a_walk():
+    """its two faces are 2 in 100 points of each map, but nearly all that stands upright"""
+    def seen(floor, face):
+        flat = lambda n, low, high, way: (RNG.uniform(low, high, (n, 3)), np.tile(way, (n, 1)))
+        return [np.concatenate(v) for v in zip(flat(floor, (-6, -6, 0), (6, 6, 0), [0., 0, 1]), flat(face, (0, 0, 0), (0, 1, 4), [1., 0, 0]), flat(face, (-1, 0, 0), (0, 0, 4), [0., -1, 0]))]
+    slid, eye = np.array([.3, -.2, 0]), np.array([4., -4, 5])
+    maps = [(t, eye, p - slid, n) for t in np.arange(0, 30, .75) for p, n in [seen(384, 8)]]
+    moves = drift.find(maps, *seen(6000, 600))[0]
+    assert np.allclose(moves[:, 1:4], slid, atol=.05)
+
+
 def test_ways_that_are_nearly_the_same_are_one():
     turned = lambda *degrees: np.array([[np.cos(a), np.sin(a), 0] for a in np.radians(degrees)])
     ways, of = drift.main_ways(np.concatenate([turned(*[0] * 9, *[90] * 5), turned(8, 188, 180, 30, 97)]))

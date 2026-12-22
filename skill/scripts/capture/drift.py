@@ -7,7 +7,8 @@ seconds that see nothing known go with those beside them.
 
 A long wall says how far away it is, and nothing about where along it one stands. Drawn a few degrees askew here and there, or with a tank's
 door before it, it would seem to: hundreds of maps make much of such a small slant, and pull the walk along by half a foot. So surfaces that
-face nearly the same way count as one way, and a way holds a map only where enough of what the map saw faces it."""
+face nearly the same way count as one way, and a way holds a map only where enough of what the map saw faces it. For walls
+that is enough of what stands upright: seen over a wide floor, a small post holds the walk well."""
 import numpy as np
 
 import fusion
@@ -17,7 +18,7 @@ SLIDES = .25, .25, .08, np.radians(.7)      # what x, y, z (feet) and the turn u
 MAPS, POINTS = 1.5, 400                     # maps a second, and points of each, that are laid on what is known
 STARTS, GAIN = (.7, 1.5, 3.), .04           # feet: how far to look for what is known, and how much more has to lie on it before looking farther counts
 REACH = 2., 1.5, 1., .7, .5, .4, .3, .3, .3, .3
-ALIKE, LEAST = np.radians(15), .03          # ways that differ by less are one, and the share of a map's points that has to face a way before it holds the map
+ALIKE, LEAST = np.radians(15), .03          # ways that differ by less are one, and the share of a map's upright points that has to face a way before it holds the map; for floors and ceilings, of all its points
 THIN = 100                                  # points of each map are enough to find how far to look
 WORTH, OFF = 25, .12                        # a map counts for as many free readings, each good to as many feet
 MOST = 4800                                 # moves at most: four hours. A walk may come from anybody, and its seconds say anything
@@ -109,13 +110,15 @@ def find(maps, V, N):
         return x, held
 
     def step(x, r, far, seen):
-        of, eye, _, _, many = seen
+        of, eye, _, W, many = seen
+        stand = np.bincount(of, abs(W[:, 2]) < .7, len(maps)) / many
         D, E, g = np.zeros((n, 4, 4)), np.zeros((n - 1, 4, 4)), np.zeros((n, 4))      # blocks on the diagonal, and beside it
         k, j, e, p = near(x, r, seen)
         u, v, m = p[k] - eye[k], N[j], of[k]
         w = 1 / (1 + (e / max(r / 3, OFF)) ** 2) / many[m]
         faced = m * len(ways) + way[j]
-        w = w * (np.bincount(faced, w)[faced] > LEAST) * WORTH / max(OFF, r / 4) ** 2
+        upright = abs(ways[way[j], 2]) < .7
+        w = w * (np.bincount(faced, w)[faced] > np.where(upright, LEAST * stand[m], LEAST)) * WORTH / max(OFF, r / 4) ** 2
         J = np.c_[faces[j], u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]]
         JJ = np.zeros((len(maps), 4, 4))
         np.add.at(JJ, m, J[:, :, None] * J[:, None, :] * w[:, None, None])
