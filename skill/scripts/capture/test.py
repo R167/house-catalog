@@ -231,6 +231,27 @@ def walls_of(zip_, tmp):
         check(f"{o['kind']}: width", o["width"] * .3048, .8 if door else 1.2, .01 if all(o["jambs_seen"]) else .06)
         check(f"{o['kind']}: head", o["head"] * .3048, 2.03 if door else 1.9, .05)
         check(f"{o['kind']}: sill", o["sill"] * .3048, 0 if door else .9, .05)
+    turned = places.Place(synth.YAW + np.radians(24), [10., 20, 0])           # the same house drawn askew: no wall of it runs along an axis
+    turned.move = turned.move - turned.points(synth.ORIGIN) + turned.move
+    (folder / "askew.json").write_text(json.dumps(turned.fields()))
+    run = subprocess.run([*py, str(here / "walls.py"), zip_, str(out / "askew"), "--place", str(folder / "askew.json")], capture_output=True, text=True)
+    yes("walls.py runs on it askew" + run.stderr[-300:], run.returncode == 0)
+    a = json.loads((out / "askew" / "walls.json").read_text())
+    yes(f"and finds the same six walls, each as one line ({len(a['faces'])} along an axis, {len(a['slanted'])} askew)", not a["faces"] and len(a["slanted"]) == 6)
+    true = lambda q: turned.points(synth.world(q))[:2]
+    for name, line, looks in (("b = 0", [(0, 0, 0), (7.12, 0, 0)], (0, 0, 1)), ("a = 0", [(0, 0, 5), (0, 0, 0)], (1, 0, 0))):      # from the left, seen from inside
+        way = turned.ways(synth.M @ looks)
+        w = max((w for w in a["slanted"] if abs((w["looks_deg"] - np.degrees(np.arctan2(way[1], way[0])) + 180) % 360 - 180) < 2), key=lambda w: -abs((np.mean(w["line"], 0) - true(line[0])) @ way[:2]))
+        off = [abs((np.array(e) - true(line[0])) @ way[:2]) for e in w["line"]]
+        ahead = (true(line[1]) - true(line[0])) @ np.subtract(*w["line"][::-1])
+        yes(f"wall {name} lies where it is, to {max(off):.3f} ft, from its left end", max(off) < .06 and ahead > 0)
+    glass = [(w, o) for w in a["slanted"] for o in a["openings"] if o["face"] == w["name"] and "window" in o["kind"]]
+    yes("and the doorway and the window in them", len(a["openings"]) == 3 and len(glass) == 1)
+    if glass:
+        w, o = glass[0]
+        p, q = np.array(w["line"])
+        at = [p + (q - p) * v / w["length"] for v in o["along"]]
+        yes("the window is where it is, counted from the left", max(min(np.linalg.norm(v - true((x, 0, 0))) for x in synth.WINDOW[:2]) for v in at) < .25 and abs(o["width"] - 1.2 / .3048) < .2)
     rows = tomllib.loads((out / "distances.toml").read_text())["distance"]
     (folder / "fit.toml").write_text((out / "distances.toml").read_text())
     run = subprocess.run([sys.executable, "-B", "-I", str(pathlib.Path(__file__).resolve().parents[1] / "model" / "fit.py"), str(folder)], capture_output=True, text=True)

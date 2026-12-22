@@ -63,6 +63,9 @@ the photos before you use a number: a cupboard front or an open door is a flat
 upright face too. One that stands close before a wall and ends lower is marked `STANDS CLOSE BEFORE`.
 Others get a line like a wall.
 
+A wall that runs along neither axis is listed as `s1`, `s2` with `askew:`, and stands under `slanted` in `walls.json`: its line on the
+plan from its left end as the walk saw it, the way it looks, its length. The openings in it count along that line, from the left end.
+
 - **First run, no house yet.** The frame is the capture's own, and x and y can be
   swapped or turned against the house. Take lengths from it, not places.
 - **Second run.** Give it the description and the room where most of the photos
