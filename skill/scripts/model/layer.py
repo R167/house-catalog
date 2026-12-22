@@ -39,7 +39,7 @@ class Layer:
         self.path = path
         self.doc, data = glb.opened(path)
         if odd := [k for k in ("skins", "animations", "extensionsRequired") if self.doc.get(k)]:
-            raise Mistake(f"{path}: it has {', '.join(odd)}, which layer.py would lose")
+            raise Mistake(f"{path}: it has {glb.clean(', '.join(odd))}, which layer.py would lose")
         self.nodes, self.meshes = self.doc["nodes"], []
         for m in self.doc.get("meshes", []):
             rows = []
@@ -168,7 +168,7 @@ class Layer:
         if name in names:
             raise Mistake(f"{self.path}: there is a {name} already; drop it first")
         if parent not in names:
-            raise Mistake(f"{name}: {self.path} has no {parent} to put it in; there are {', '.join(n for n in names if n and n.startswith(('level_', 'room_', 'site')))}")
+            raise Mistake(f"{name}: {self.path} has no {parent} to put it in; there are {', '.join(glb.clean(n) for n in names if n and n.startswith(('level_', 'room_', 'site')))}")
         if solid.is_empty():
             raise Mistake(f"{name}: nothing is left of its solid")
         over = names.index(parent)
@@ -294,7 +294,7 @@ def few(names, over):
     """names in one line, without those that are under another of them; over: name -> the names over it"""
     top = [n for n in sorted(names) if not set(over[n]) & set(names)]
     under = {t: sum(t in over[n] for n in names) for t in top}
-    return ", ".join(t + f" (with {under[t]} under it)" * bool(under[t]) for t in top) or "none"
+    return ", ".join(glb.clean(t) + f" (with {under[t]} under it)" * bool(under[t]) for t in top) or "none"
 
 
 def tell(before, after):

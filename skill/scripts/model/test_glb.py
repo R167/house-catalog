@@ -11,9 +11,12 @@ import zlib
 import numpy as np
 from PIL import Image
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent / "capture")]
 import glb
+import layer
 import look
+import over
 
 
 def saved(size, format, color=(200, 100, 50)):
@@ -143,6 +146,15 @@ class Glb(unittest.TestCase):
         path.write_bytes(b"<html>")
         with self.assertRaisesRegex(SystemExit, "is no .glb"):
             look.read(path)
+
+    def test_names_with_control_signs(self):
+        """a name or a material of anybody's file cannot drive the terminal: it is cleaned once, where the file is read"""
+        bad, clean = "a\x1b[2J\n\u202eb", "a [2J  b"
+        path = file(self.tmp, [dict(name=bad)], [dict(name=bad, mesh=0)])
+        part, = over.parts([str(path)])
+        self.assertEqual((part["name"], part["chain"], part["material"]), (clean, [clean], clean))
+        self.assertIn(clean, glb.by_name([part]))
+        self.assertEqual(layer.few([bad], {bad: []}), clean)
 
 
 if __name__ == "__main__":

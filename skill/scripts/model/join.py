@@ -26,6 +26,7 @@ import tomllib
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import build
 import check
+import glb
 import layer
 import source
 from describe import KEYS, Description
@@ -180,7 +181,7 @@ def clashes(before, after):
     was = twice(before)
     for n, files in twice(after).items():
         if n not in was:
-            raise Mistake(f"{n} is both in {' and in '.join("the house" if f == "house" else f for f in files)}: drop it from one of them")
+            raise Mistake(f"{glb.clean(n)} is both in {' and in '.join("the house" if f == "house" else f for f in files)}: drop it from one of them")
 
 
 def names_of(h):

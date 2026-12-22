@@ -151,6 +151,11 @@ def texels(image, uv, tint):
     return LINEAR[image[(uv[..., 1] % 1 * high).astype(int) % high, (uv[..., 0] % 1 * wide).astype(int) % wide]] * tint
 
 
+def clean(name):
+    """a name from a file that may come from anybody, fit to print: control signs and those that turn the writing around become spaces"""
+    return "".join(c if c.isprintable() else " " for c in str(name))
+
+
 def read(path):
     """every mesh of a file, in feet, z up: name, chain (the names of the nodes over it, the house first), tris, normals, rgb, alpha, material, and double: its faces are
     seen from both sides. One with a picture also has image (RGB bytes, one array for all that show it), tint (the color of its material, linear) and uv, a place in it for each corner; its rgb is then the middle of what one sees of it."""
@@ -186,11 +191,11 @@ def read(path):
                 uv = values(path, doc, data, p["attributes"][corner])[faces].astype(float)
                 more = dict(image=pictures[i], tint=rgb, uv=uv)
                 rgb = middle(tris, **more)
-        return dict(tris=tris, normals=normals, rgb=rgb ** (1 / 2.2), alpha=color[3] if m.get("alphaMode") == "BLEND" else 1., material=m.get("name", ""), double=m.get("doubleSided", False), **more)
+        return dict(tris=tris, normals=normals, rgb=rgb ** (1 / 2.2), alpha=color[3] if m.get("alphaMode") == "BLEND" else 1., material=clean(m.get("name", "")), double=m.get("doubleSided", False), **more)
 
     def walk(i, chain, place):
         n = doc["nodes"][i]
-        chain, place = [*chain, n.get("name", f"node {i}")], place @ placed(n)
+        chain, place = [*chain, clean(n.get("name", f"node {i}"))], place @ placed(n)
         for p in doc["meshes"][n["mesh"]]["primitives"] if "mesh" in n else []:
             if p.get("mode", 4) == 4:  # lines and points have no faces
                 out.append(dict(name=chain[-1], chain=chain) | mesh(p, place))

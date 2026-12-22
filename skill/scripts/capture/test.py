@@ -856,6 +856,8 @@ def slid(folder, tmp):
     refuses("a drift that runs backwards", lambda: places.load(str(pathlib.Path(tmp) / "bad.npz")))
 
 
+    for name, far in (("a huge span", 1e6), ("a second that is no number", np.nan)):
+        refuses(f"drift over {name}", lambda: drift.find([maps[0], maps[1], (far, *maps[2][1:])], c["p"], c["n"]))
     looks = drift.level_looks(good, "w-a")
     later = [(t, p + [0, .12 * (t > 30), 0]) for t, p in looks]
     j = drift.jumped(later)

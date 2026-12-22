@@ -14,6 +14,7 @@ MAPS, POINTS = 1.5, 400                     # maps a second, and points of each,
 STARTS, GAIN = (.7, 1.5, 3.), .04           # feet: how far to look for what is known, and how much more has to lie on it before looking farther counts
 REACH = 2., 1.5, 1., .7, .5, .4, .3, .3, .3, .3
 WORTH, OFF = 25, .12                        # a map counts for as many free readings, each good to as many feet
+MOST = 4800                                 # moves at most: four hours. A walk may come from anybody, and its seconds say anything
 
 
 def looks(s, world, place):
@@ -38,8 +39,11 @@ def find(maps, V, N):
 
     Looking far for the known surfaces finds a slide of feet, but also the wrong wall, and where the walk saw rooms that nobody knows, any wall. So it
     looks near by first, and farther only as long as clearly more of the walk comes to lie on what is known."""
+    from scipy.linalg import solveh_banded
     from scipy.spatial import cKDTree
     T = np.array([m[0] for m in maps])
+    if not (np.isfinite(T).all() and np.ptp(T) <= (MOST - 1) * EVERY):
+        raise SystemExit(f"the seconds of the depth maps are no numbers, or lie more than {(MOST - 1) * EVERY / 3600:.0f} hours apart: no drift can be followed through that")
     many = [len(m[2]) for m in maps]
     of = np.repeat(np.arange(len(maps)), many)
     eye, P, W = np.array([m[1] for m in maps])[of], np.concatenate([m[2] for m in maps]), np.concatenate([m[3] for m in maps])
@@ -72,7 +76,7 @@ def find(maps, V, N):
         return x, held
 
     def step(x, r, far):
-        A, g = np.zeros((n, n, 4, 4)), np.zeros((n, 4))
+        D, E, g = np.zeros((n, 4, 4)), np.zeros((n - 1, 4, 4)), np.zeros((n, 4))      # blocks on the diagonal, and beside it
         k, j, e, p = near(x, r)
         u, v, m = p[k] - eye[k], N[j], of[k]
         J = np.c_[v, u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]]
@@ -82,15 +86,21 @@ def find(maps, V, N):
         Je = np.stack([np.bincount(m, J[:, c] * w * e, len(maps)) for c in range(4)], 1)
         for a, wa in ((i, 1 - b), (i + 1, b)):
             np.add.at(g, a, Je * wa[:, None])
-            for c, wc in ((i, 1 - b), (i + 1, b)):
-                np.add.at(A, (a, c), JJ * (wa * wc)[:, None, None])
-        held = A[np.arange(n), np.arange(n)].copy()
+            np.add.at(D, a, JJ * (wa * wa)[:, None, None])
+        np.add.at(E, i, JJ * ((1 - b) * b)[:, None, None])
+        held = D.copy()
         stiff, zero = np.diag(1 / slides ** 2), .1 / np.array([far, far, far, np.radians(5)]) ** 2      # weakly: no move where nothing asks for one
+        D[:-1] += stiff; D[1:] += stiff; E -= stiff
+        D += np.diag(zero)
         for q in range(n - 1):
-            A[q, q] += stiff; A[q + 1, q + 1] += stiff; A[q, q + 1] -= stiff; A[q + 1, q] -= stiff
             g[q] -= stiff @ (x[q] - x[q + 1]); g[q + 1] -= stiff @ (x[q + 1] - x[q])
-        M = A.transpose(0, 2, 1, 3).reshape(4 * n, 4 * n) + np.diag(np.tile(zero, n))
-        return x + np.linalg.solve(M, (g - zero * x).ravel()).reshape(n, 4), held
+        band = np.zeros((8, 4 * n))         # a move is tied to its two neighbours only: the upper diagonals, as solveh_banded takes them
+        for r in range(4):
+            for c in range(4):
+                band[3 + r - c, 4 + c::4] = E[:, r, c]
+                if c >= r:
+                    band[7 + r - c, c::4] = D[:, r, c]
+        return x + solveh_banded(band, (g - zero * x).ravel()).reshape(n, 4), held
 
     walls = abs(W[:, 2]) < .7
     seen = np.bincount(of, walls, len(maps))
