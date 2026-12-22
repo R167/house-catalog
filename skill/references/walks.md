@@ -161,6 +161,9 @@ $PY -I $R point CAPTURE.zip 0012 400 900 --model house.glb --place walk.npz     
 $PY -I $R crop CAPTURE.zip crop.jpg 0012 500 700 800 1100 --grid                  # lines with the pixels to give to the others
 ```
 
+- `path S --place walk.npz` lists, for each second, where the camera was, its heading and tilt, and the photo
+  taken then. It answers "what was in view when this was said" and "who looked at that wall" without opening
+  pictures. The parts of the model by name, with how far each reaches: `model/look.py house.glb --list`.
 - `--on` is better than the depth for a small thing on a wall: a plate, a switch, a trim. It also says
   what the depth finds there. `THE DEPTH IS 5 in NEARER` means that the thing is not on that plane, or
   that the walk lies off by so much there.

@@ -703,6 +703,11 @@ def commands(folder, tmp):
         code, said, _ = call("frames", zip_, tmp / "f", "17", "18-19/0.5", "900", "--sheet")
         lines = said.splitlines()
         yes("frames says which file is which time, and which is not near", code == 0 and lines[0].startswith("asked 17.00 s, got 1") and "NOT NEAR" in lines[4] and "NOT NEAR" not in "".join(lines[:4]) and (tmp / "f" / "sheet.jpg").exists())
+    code, said, _ = call("path", zip_, "17-19", "900")
+    lines = said.splitlines()
+    yes("path: a line for each second, and which one has no pose", code == 0 and len(lines) == 5 and "metres" in lines[0] and "no pose" not in "".join(lines[1:4]) and "no pose" in lines[4])
+    code, said, _ = call("path", zip_)
+    yes("path: without times, every second of the walk, with all its photos", code == 0 and len(said.splitlines()) > 50 and all(f"photo {i}" in said for i in s.stills))
     skill = tmp / "skill"
     shutil.copytree(pathlib.Path(__file__).parent, skill / "scripts" / "capture", ignore=shutil.ignore_patterns("__pycache__"))
     script = str(skill / "scripts" / "capture" / "roomcapture.py")
