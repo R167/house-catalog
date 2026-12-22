@@ -189,7 +189,7 @@ def walls_of(zip_, tmp):
     yes("of three processes at once one puts the cloud together, and the others take it", sum("cells, " in x for x in said) == 1 and sum("points, from " in x for x in said) == 2)
     kept = pathlib.Path(zip_).with_suffix(".cache")
     yes("both give the same file, and nothing half is left", pathlib.Path(f"{tmp}/a.ply").read_bytes() == pathlib.Path(f"{tmp}/b.ply").read_bytes() and sorted(p.suffix for p in kept.iterdir()) == [".lock", ".npz"])
-    was, fusion.fuse, made = fusion.fuse, lambda *_, **__: made.append(1) or {"p": np.zeros((1, 3)), "n": np.zeros((1, 3)), "c": np.zeros((1, 3), "u1"), "maps": np.ones(1)}, []
+    was, fusion.fuse, made = fusion.fuse, lambda *_, colours, **__: made.append(1) or {"p": np.zeros((1, 3)), "n": np.zeros((1, 3)), "maps": np.ones(1), **({"c": np.zeros((1, 3), "u1")} if colours else {})}, []
     s = rc.Session(zip_)
     for a in (dict(), dict(rate=5), dict(stills=True), dict(world="w-b"), dict(rate=5)):
         fusion.kept(s, say=len, **a)
@@ -201,19 +201,21 @@ def walls_of(zip_, tmp):
         f.write_bytes(b"half")
     fusion.kept(s, say=len)
     yes("a broken file is made again", len(made) == 5)
+    had = ["c" in fusion.kept(s, say=len, colours=k) for k in (False, True, False)]
+    yes("the colours are made when somebody asks for them, and stay", had == [False, True, True] and len(made) == 6)
     mine = pathlib.Path(tmp) / "mine"
     mine.write_text("mine")
     for f in kept.glob("*.lock"):
         f.unlink()
         f.symlink_to(mine)
     fusion.kept(s, say=len)
-    yes("a lock that is a link is not opened", len(made) == 6 and mine.read_text() == "mine")
+    yes("a lock that is a link is not opened", len(made) == 7 and mine.read_text() == "mine")
     there = kept.rename(pathlib.Path(tmp) / "elsewhere")
     shutil.rmtree(there)
     there.mkdir()
     kept.symlink_to(there)
     fusion.kept(s, say=len)
-    yes("and nothing is kept in a folder that is a link", len(made) == 7 and not list(there.iterdir()))
+    yes("and nothing is kept in a folder that is a link", len(made) == 8 and not list(there.iterdir()))
     kept.unlink()
     fusion.fuse = was
     if run.returncode:
@@ -703,7 +705,8 @@ def commands(folder, tmp):
     code, said, _ = call("point", zip_, "2", 600, 700)
     got = json.loads(said)
     yes("a photo by its bare number, and the units", code == 0 and got["units"].startswith("metres") and np.allclose(got["position"], s.stills["0002"].measure_point(600, 700)["position"], atol=.001))
-    yes("fuse with its words in any order", call("fuse", zip_, tmp / "new" / "c.ply", "stills", "w-a")[0] == 0 and (tmp / "new" / "c.ply").stat().st_size > 1e6)
+    heads = [call("fuse", zip_, tmp / "new" / "c.ply", *words)[0] or (tmp / "new" / "c.ply").read_bytes()[:400] for words in (("stills", "w-a"), ("w-a", "color", "stills"))]
+    yes("fuse with its words in any order, and colours only when asked", [h and b"uchar red" in h for h in heads] == [False, True] and (tmp / "new" / "c.ply").stat().st_size > 1e6)
     yes("views with a sheet", call("views", zip_, tmp / "v", "--sheet")[0] == 0 and len(list((tmp / "v").glob("000?.jpg"))) == 7 and max(Image.open(tmp / "v" / "sheet.jpg").size) <= 2000)
     rc.write_sheets(str(tmp), [(Image.new("RGB", (300, 400)), str(i)) for i in range(150)])
     yes("many photos get a second sheet, none too large", (tmp / "sheet-2.jpg").exists() and all(max(Image.open(p).size) <= 2000 for p in tmp.glob("sheet*.jpg")))

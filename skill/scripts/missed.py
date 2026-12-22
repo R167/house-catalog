@@ -156,7 +156,7 @@ def known_of(text):
 
 def walk_of(capture,cloud):
     "cloud and phone mesh of a capture in feet, z up, 0 where the phone began: points, the way each looks, colours, source, height of the floor, the capture's id and world"
-    P,N,C=ply(cloud); C=np.full(P.shape,150,'u1') if C is None else C; src=np.zeros(len(P),'u1'); fl=None; of={}
+    P,N,C=ply(cloud); src=np.zeros(len(P),'u1'); fl=None; of={}
     if N is None or len(P)<1000: stop(f'{cloud} '+('does not say which way its points look' if N is None else f'has only {len(P)} points')+': make the cloud with roomcapture.py fuse')
     if capture:
         from scipy.spatial import cKDTree
@@ -172,7 +172,7 @@ def walk_of(capture,cloud):
         # do the mesh's faces look toward the camera, as the cloud's do?
         d,i=cKDTree(P).query(MP[::50],distance_upper_bound=.15); j=np.isfinite(d)
         if j.any() and np.median(np.einsum('ij,ij->i',MN[::50][j],N[i[j]]))<0: MN=-MN
-        src=np.r_[src,np.ones(len(MP),'u1')]; P=np.r_[P,MP]; N=np.r_[N,MN]; C=np.r_[C,np.full((len(MP),3),150,'u1')]
+        src=np.r_[src,np.ones(len(MP),'u1')]; P=np.r_[P,MP]; N=np.r_[N,MN]; C=None if C is None else np.r_[C,np.full((len(MP),3),150,'u1')]
     if fl is None:                             # the lowest large level surface
         z=P[N[:,2]>.95,2]; found=peaks(z,z.min()-.1,z.max()+.1)[0] if len(z) else []
         fl=min((p[0] for p in found if p[1]>.2*max(q[1] for q in found)),default=None)
@@ -350,7 +350,7 @@ def align(opt):
     if session: import drift,fusion
     def straight(moves):
         "the cloud again, with each camera moved back to where it was"
-        pl.drift=moves; session.bend(pl); c=fusion.kept(session,of['world']); return pl.points(c['p']),pl.ways(c['n']),c['c'],np.zeros(len(c['p']),'u1')
+        pl.drift=moves; session.bend(pl); c=fusion.kept(session,of['world'],colours=C is not None); return pl.points(c['p']),pl.ways(c['n']),c.get('c'),np.zeros(len(c['p']),'u1')
     if session: drift.say_heights(session,of['world'],[f.y for f in session.floors(of['world'])])
     if there and there.drift is not None and not opt.drift:
         if not session: stop(f'{opt.place} says how the walk drifted: give the capture too, as each second of it has to be moved')
@@ -364,7 +364,7 @@ def align(opt):
             H,HN,C,src=straight(moves); worst=np.linalg.norm(moves[:,1:4],axis=1).max(); slid=[f'the phone drifted by up to {worst:.1f} ft, which frame_moves puts right: {100*np.nanmean(before):.0f}% of the walls seen lay on the model without, {100*np.nanmean(after):.0f}% do with it']
             print("The walk is put right by these moves, without the phone's own mesh, which cannot be. Every command that takes this file as --place uses them.\nWHERE THE MODEL IS WRONG THE WALK IS NOW WRONG WITH IT: it was laid on the model. What it shows beside the model still counts, and photos of the place decide.")
     if (not there or slid) and not lost: print('\n'.join(places.record(pl,', '.join(([f'{100*fit[1]:.0f}% of the cloud lies on the model, typically {12*fit[0]:.1f} in off'] if fit else [])+([f'known faces at most {max(off):.1f} in off'] if off else [])+['NOT CERTAIN, so do not record it yet: settle the second placement']*bool(second)+slid),others)))
-    np.savez(out,th=th,t=t,P=H.astype('f4'),N=HN.astype('f4'),C=C.astype('u1'),src=src,held=''.join(sorted(held)),**({} if pl.drift is None else dict(drift=pl.drift)),**of)
+    np.savez(out,th=th,t=t,P=H.astype('f4'),N=HN.astype('f4'),src=src,**({} if C is None else dict(C=C.astype('u1'))),held=''.join(sorted(held)),**({} if pl.drift is None else dict(drift=pl.drift)),**of)
 
 def sides(room,openings):
     "the faces of a room of house.json: (name, where, a point on it, the way it looks, axis or None, square feet, function that says which points of a cloud belong to it, two directions along it with their names)"
@@ -538,15 +538,15 @@ def find(opt):
                         if abs(r-m)>.15: parts.append((cp,s_,round(float(r-m)*12,1),P[b].mean(0).round(1).tolist(),np.percentile(P[b],[3,97],axis=0).round(1).tolist(),N[b].mean(0).round(1).tolist()))
         x=np.isfinite(e)&(abs(e-drift)<opt.off); return x,e-drift,info
     def run(cp):
-        h=np.load(cp); P,N,C,src=h['P'].astype(float),h['N'].astype(float),h['C'],h['src']
-        v=firsts(np.c_[np.floor(P/.05),np.round(N)]); P,N,C,src=P[v],N[v],C[v],src[v]
+        h=np.load(cp); P,N,src=h['P'].astype(float),h['N'].astype(float),h['src']
+        v=firsts(np.c_[np.floor(P/.05),np.round(N)]); P,N,src=P[v],N[v],src[v]
         x,e,info=explained(P,N,src,cp)
         de,ie=et.query(P,distance_upper_bound=.3,workers=-1); x|=np.isfinite(de)
         for k,b in EB.items():
             if its.get(k,{}).get('type')=='opening': b=b+[[-.35]*3,[.35]*3]
             x|=((P>b[0]-.15)&(P<b[1]+.15)).all(1)
         # only what is near the house: within 3 ft of a surface of the model
-        dm,_=cKDTree(MS[::4]).query(P,distance_upper_bound=3,workers=-1); near=np.isfinite(dm); here=(~inside(P,.7)) if opt.outside and rooms else inside(P); keep=~x&near&here; Q,M,K,sr=P[keep],N[keep],C[keep],src[keep]
+        dm,_=cKDTree(MS[::4]).query(P,distance_upper_bound=3,workers=-1); near=np.isfinite(dm); here=(~inside(P,.7)) if opt.outside and rooms else inside(P); keep=~x&near&here; Q,M,sr=P[keep],N[keep],src[keep]
         tally.append((len(Q),(~x&~keep).sum())); print(f"{os.path.basename(cp)}: {len(P)} points; {100*x.mean():.0f}% explained; not looked at: {(~x&~near).sum()} over 3 ft from the model, {(~x&near&~here).sum()} {'inside the rooms' if opt.outside else 'outside of the rooms'}; {len(Q)} left to look through")
         T=cKDTree(np.c_[Q/.17,M/.3]); pr=T.query_pairs(1.,output_type='ndarray'); n,lab=connected_components(coo_matrix((np.ones(len(pr)),(pr[:,0],pr[:,1])),(len(Q),len(Q))),False)
         cnt=np.bincount(lab); out=[]
@@ -626,7 +626,7 @@ def cut(opt):
     MM=[m for n,m in geoms(model[0]) if not n.startswith('site')] if model else []
     all_=list(dict.fromkeys(f for c in cuts for f in c[1])); H=dict(zip(all_,clouds(all_))); ims=[]
     for w in H.values():
-        if opt.color=='photo' and w.C is None: stop(f'{w.name} has no colours: leave --color out')
+        if opt.color=='photo' and w.C is None: stop(f'{w.name} has no colours: leave --color out, or begin with a cloud that has them: roomcapture.py fuse CAPTURE.zip cloud.ply color')
     for a,caps,ax,at,th,A,B in cuts:
         o=[i for i in range(3) if i!=ax]; q=min(700/(A[1]-A[0]),620/(B[1]-B[0])); w,h=int((A[1]-A[0])*q)+1,int((B[1]-B[0])*q)+1; paint=np.zeros((h,w,3)); n=0
         for col,src in (((1,.6,.2),1),((.2,.5,1),0)):                    # the mesh first: a colour of a photo goes over it

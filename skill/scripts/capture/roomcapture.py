@@ -19,7 +19,7 @@ Look closer, and measure:
   roomcapture.py path   S [T ...]            second by second where the camera was and which way it looked, with the photos
   roomcapture.py sees   S OUT X Y Z          the photos and seconds of the video that show a point, best first, with a ring where it is
   roomcapture.py walls  S OUT [--house ...]  walls, openings and heights, also with the names and in the frame of a described house
-  roomcapture.py fuse   S OUT.ply [WORLD]    every depth map put together: cleaned, with normals and colour (stills: only the photos' depth; rate=5: only so many of the recorded maps a second)
+  roomcapture.py fuse   S OUT.ply [WORLD]    every depth map put together: cleaned, with normals (color: the photos' colours too, in twice the time; stills: only the photos' depth; rate=5: only so many of the recorded maps a second)
 
 The parts of start, alone:
 
@@ -1454,8 +1454,8 @@ def parser():
             ("T", dict(nargs="*", type=times, help="second of the walk, or FROM-TO/STEP, such as 5-9/0.5; else every second")), place)
     command("cloud", "Coloured point cloud of the photos' depth, as PLY. Metres, y up. fuse makes a better one.", ("OUT", dict(metavar="OUT.ply")), world)
     command("map", "Plan from above with the walls and the marks: x to the right, z down.", ("OUT", dict(metavar="OUT.png")), world)
-    command("fuse", "Every depth map put together, as PLY with normals and colours. Metres, y up. Takes about 30 s for each minute of the walk.", ("OUT", dict(metavar="OUT.ply")),
-            ("more", dict(nargs="*", metavar="WORLD | stills | rate=N", help="id of a world; stills: only the photos' depth; rate=5: only so many of the recorded maps a second")))
+    command("fuse", "Every depth map put together, as PLY with normals. Metres, y up. Takes about 20 s for each minute of the walk, with colours 30.", ("OUT", dict(metavar="OUT.ply")),
+            ("more", dict(nargs="*", metavar="WORLD | color | stills | rate=N", help="id of a world; color: with the colours of the video, which only missed.py cut --color photo needs; stills: only the photos' depth; rate=5: only so many of the recorded maps a second")))
     command("depth", "What the depth holds, as pictures and in words. Feet, in the axes of walls. Takes about 15 s for each minute of the walk.", out, world)
     command("frames", "The sharpest picture of the video within a quarter of a second of each time, upright, with its camera in OUT/frames.json.", out,
             ("T", dict(nargs="+", type=times, help="second of the walk, or FROM-TO/STEP, such as 5-9/0.5")), sheet)
@@ -1560,9 +1560,9 @@ def main(argv):
         for w in a.more:
             if w.startswith("rate="):
                 rate = float(w[5:]) if re.fullmatch(r"\d+(\.\d+)?", w[5:]) and float(w[5:]) else sys.exit(f"{w!r} is no rate: rate=5 takes five maps a second")
-            elif w != "stills":
+            elif w not in ("stills", "color"):
                 world = w
-        fusion.write_cloud(a.OUT, fusion.kept(s, s.world(world), rate=rate, stills="stills" in a.more))
+        fusion.write_cloud(a.OUT, fusion.kept(s, s.world(world), rate=rate, stills="stills" in a.more, colours="color" in a.more))
         say_problems(s)
     elif cmd == "depth":
         import depthview

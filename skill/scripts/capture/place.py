@@ -145,4 +145,4 @@ def load(path, s=None, world=None):
 
 def save(path, place, s, p, n, c):
     """walk.npz, as missed.py reads it: the place, and the cloud in it"""
-    np.savez(path, th=place.turn, t=place.move, P=place.points(p).astype("f4"), N=place.ways(n).astype("f4"), C=c, src=np.zeros(len(p), "u1"), held=place.held, capture=s.info["id"], world=place.world, **({} if place.drift is None else {"drift": place.drift}))
+    np.savez(path, th=place.turn, t=place.move, P=place.points(p).astype("f4"), N=place.ways(n).astype("f4"), src=np.zeros(len(p), "u1"), held=place.held, capture=s.info["id"], world=place.world, **({} if place.drift is None else {"drift": place.drift}), **({} if c is None else {"C": c}))

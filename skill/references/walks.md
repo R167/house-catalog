@@ -285,7 +285,8 @@ $PY -I $M cut plan.png 'cloud.ply;z;0;3;-9,9;-9,9' --color height
 ```
 
 `photo` tells a shelf from the box on it, `height` steps and slopes in a plan. Without
-`--color`, photo depth is blue and the mesh orange.
+`--color`, photo depth is blue and the mesh orange. `photo` needs a cloud with colors, which takes
+twice as long: `roomcapture.py fuse CAPTURE.zip cloud.ply color`, and then `align` with that cloud.
 
 ## Find what the wall fit misses
 

@@ -617,7 +617,7 @@ def run(s, a):
         for c in many:
             print(f"{name} at {c['z']:.2f}, {c['square_feet']:.0f} sq ft, x {c['x'][0]:.1f} to {c['x'][1]:.1f}, y {c['y'][0]:.1f} to {c['y'][1]:.1f}")
     if known:
-        places.save(a.out / "walk.npz", known, s, p, n, cloud["c"])
+        places.save(a.out / "walk.npz", known, s, p, n, cloud.get("c"))
     if known and not a.place:
         off = sorted(abs(r["off_in"]) for r in rows if "face" in r)
         print("\n" + "\n".join(places.record(known, f"{len(off)} walls, typically {np.median(off):.1f} in off, the worst {off[-1]:.1f} in" + ", NOT CERTAIN, so do not record it yet: settle the lines in capitals above" * (not certain) if off else "no wall", places.elsewhere(s, world))))

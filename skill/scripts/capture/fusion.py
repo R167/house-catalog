@@ -546,8 +546,8 @@ def seen_through(p, maps, most=500):
     return yes, no
 
 
-def fuse(s, world=None, voxel=VOXEL, stills=False, rate=None, say=print, where=None):
-    """The cloud as a dict of arrays: p, n, c (RGB), maps (how many saw it)."""
+def fuse(s, world=None, voxel=VOXEL, stills=False, rate=None, say=print, where=None, colours=True):
+    """The cloud as a dict of arrays: p, n, c (RGB), maps (how many saw it). Without colours the rest is the same, and no video is read for it."""
     world = world or s.main_world()
     streamed = not stills and "depth.bin" in s.names
     maps = list(stream_maps(s, world, rate=rate) if streamed else still_maps(s, world))
@@ -558,10 +558,13 @@ def fuse(s, world=None, voxel=VOXEL, stills=False, rate=None, say=print, where=N
     say(f"{len(maps)} depth maps from {'the recording' if streamed else 'the photos'}")
     # The compiled module is faster, but holds the whole walk at once: a third of what numpy once took, which was 1.5 GB for 100 maps a minute.
     fast = house_capture is not None and len(maps) <= COMPILED_MOST
+    if not colours:
+        for m in maps:
+            m.picture = lambda: None
     c = compiled(maps, voxel, streamed) if fast else put_together(maps, voxel, streamed, where, say)
     say(f"{c['cells']} cells, {c['drawn']} after drawing together; dropped {c['seen_through']} seen through or moving, {c['alone']} alone, {c['seen_once']} seen once")
     say(f"{len(c['p'])} points")
-    return {"cameras": maps, **{k: c[k] for k in ("p", "n", "c", "maps")}}
+    return {"cameras": maps, **{k: c[k] for k in ("p", "n", "maps", *["c"] * colours)}}
 
 
 class Stretches:
@@ -813,8 +816,9 @@ def turn(say):
             os.close(f)
 
 
-def kept(s, world=None, stills=False, rate=None, say=print):
-    """What fuse gives, without its cameras. It is made once and kept beside the capture, for every command and every process that asks for the same one."""
+def kept(s, world=None, stills=False, rate=None, say=print, colours=False):
+    """What fuse gives, without its cameras. It is made once and kept beside the capture, for every command and every process that asks for the same one.
+    Its colours, c, are half of the work, and next to nobody looks at them: they are there only when somebody has asked for them."""
     world = world or s.main_world()
     folder = os.path.splitext(s.path)[0] + ".cache"
     mine = hashlib.sha256(open(__file__, "rb").read())                 # another way to fuse makes another cloud
@@ -826,7 +830,7 @@ def kept(s, world=None, stills=False, rate=None, say=print):
     def read():
         try:
             with np.load(path, allow_pickle=False) as z:
-                c = {k: z[k] for k in ("p", "n", "c", "maps")}
+                c = {k: z[k] for k in ("p", "n", "maps", *["c"] * ("c" in z or colours))}       # one without the colours that are asked for is made again
         except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
             return None
         checked.place(c["p"])
@@ -840,15 +844,15 @@ def kept(s, world=None, stills=False, rate=None, say=print):
     except OSError as e:
         say(f"the cloud is not kept: {e.strerror}: {folder}")
         with turn(say):
-            return fuse(s, world, stills=stills, rate=rate, say=say)
+            return fuse(s, world, stills=stills, rate=rate, say=say, colours=colours)
     with lock:                                                              # closing it, also by a crash, lets the next one in
         if (c := read()) is None:
             with contextlib.suppress(OSError):                             # a disk on the network may have no locks
                 fcntl.flock(lock, fcntl.LOCK_EX)                           # somebody else may be making it now
             if (c := read()) is None:
                 with turn(say):
-                    c = fuse(s, world, stills=stills, rate=rate, say=say, where=folder)
-                c = {"p": c["p"].astype("f4"), "n": c["n"].astype("f4"), "c": c["c"], "maps": c["maps"].astype("<u2")}
+                    c = fuse(s, world, stills=stills, rate=rate, say=say, where=folder, colours=colours)
+                c = {"p": c["p"].astype("f4"), "n": c["n"].astype("f4"), "maps": c["maps"].astype("<u2"), **{k: c[k] for k in c if k == "c"}}
                 new = None
                 try:
                     f, new = tempfile.mkstemp(prefix="cloud-", dir=folder)
@@ -881,9 +885,12 @@ def crowd(p, count, size=0.05):
 
 
 def write_cloud(path, cloud):
+    rgb = "c" in cloud
     with open(path, "wb") as f:
         f.write((f"ply\nformat binary_little_endian 1.0\ncomment metres, +y up\nelement vertex {len(cloud['p'])}\n" + "".join(f"property float {a}\n" for a in ("x", "y", "z", "nx", "ny", "nz"))
-                 + "property uchar red\nproperty uchar green\nproperty uchar blue\nproperty ushort maps\nend_header\n").encode())
-        a = np.zeros(len(cloud["p"]), [("p", "<f4", 3), ("n", "<f4", 3), ("c", "u1", 3), ("m", "<u2")])
-        a["p"], a["n"], a["c"], a["m"] = cloud["p"], cloud["n"], cloud["c"], cloud["maps"]
+                 + "property uchar red\nproperty uchar green\nproperty uchar blue\n" * rgb + "property ushort maps\nend_header\n").encode())
+        a = np.zeros(len(cloud["p"]), [("p", "<f4", 3), ("n", "<f4", 3), *[("c", "u1", 3)] * rgb, ("m", "<u2")])
+        a["p"], a["n"], a["m"] = cloud["p"], cloud["n"], cloud["maps"]
+        if rgb:
+            a["c"] = cloud["c"]
         f.write(a.tobytes())
