@@ -465,7 +465,7 @@ class DepthOfAPlace(unittest.TestCase):
         for module, name, stand_in in ((depthview, "maps_of", lambda *_: (iter(maps), True)), (fusion, "kept", lambda *_, **__: cloud)):
             self.addCleanup(setattr, module, name, getattr(module, name))
             setattr(module, name, stand_in)
-        s = types.SimpleNamespace(info={"id": "walk"})
+        s = types.SimpleNamespace(info={"id": "walk"}, planes=lambda world: [])
         place, own = depthview.place_in(s, "a", near=(5., 8., 5.))
         near, whole = depthview.Cloud(s, "a", lambda _: None, place, own), depthview.Cloud(s, "a", lambda _: None)
         self.assertLess(near.many(), whole.many())

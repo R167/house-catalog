@@ -636,6 +636,16 @@ def test_a_floor_that_only_seems_to_fall_stays_as_the_phone_has_it(falling, more
     assert all(f.slope is None for f in falling(**more).floors("w-a"))
 
 
+def test_the_phones_floors_stay_where_the_cloud_shows_none(falling, monkeypatch):
+    import walls
+
+    def none(*_, **__):
+        raise walls.NoFloor("no floor was seen")
+    s = falling()
+    monkeypatch.setattr(walls, "own", none)
+    assert [len(f.planes) for f in s.floors("w-a")] and all(f.slope is None for f in s.floors("w-a"))
+
+
 def test_a_walk_with_one_height_does_not_look_for_a_slope(monkeypatch):
     import walls
     monkeypatch.setattr(walls, "own", lambda *_, **__: pytest.fail("the cloud was made"))
@@ -1025,7 +1035,7 @@ def test_frames_says_which_time_is_not_near(monkeypatch, capsys, tmp_path):
     assert [m["asked"] for m in json.loads((tmp_path / "frames.json").read_text())] == [17, 900]
 
 
-@pytest.mark.parametrize("code, says", [(None, "NOT MADE\nno floor was seen\nstopped, as it was not done after 10 minutes"), (-9, "NOT MADE\nno floor was seen\nthe computer stopped it, most likely as there was no memory left"), (1, "NOT MADE\nno floor was seen\n"), (0, "walls.png\nno floor was seen\n")])
+@pytest.mark.parametrize("code, says", [(None, "NOT MADE\nno floor was seen\nstopped, as it was not done after 10 minutes"), (-9, "NOT MADE\nno floor was seen\nthe computer stopped it, most likely as there was no memory left"), (1, "NOT MADE\nno floor was seen\n"), (0, "walls.png\nno floor was seen\n"), ("no floor", "NOT MADE\nno floor was seen\n")])
 @pytest.mark.parametrize("cores", [1, 2])
 def test_start_says_what_was_not_made(typed, monkeypatch, tmp_path, code, says, cores):
     """The photos are made, and the walls as the case has it; the programs are stand-ins. How far one is comes at once, and what it says when it is done"""
@@ -1036,7 +1046,11 @@ def test_start_says_what_was_not_made(typed, monkeypatch, tmp_path, code, says, 
         asked.append((part, call[call.index("walk.zip") + 1:], limit, stop.is_set()))
         for line in ("2 stills\n",) if part == "views" else (".. depth maps: 200 of 400\n", "no floor was seen\n"):
             told(line)
-        return code if part == "walls" else 0
+        if code != "no floor" or part == "views":
+            file = out / dict(views="views/sheet.jpg", walls="walls/walls.png")[part]
+            file.parent.mkdir(parents=True)
+            file.touch()
+        return code if part == "walls" and code != "no floor" else 0
     monkeypatch.setattr(rc, "limited", limited)
     monkeypatch.setattr(rc.needs, "cores", lambda: cores)
     monkeypatch.setattr(rc.needs, "memory", lambda: 4e9)
