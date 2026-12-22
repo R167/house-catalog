@@ -6,6 +6,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zlib
 
 import numpy as np
@@ -122,8 +123,8 @@ class Glb(unittest.TestCase):
             with self.subTest(size=size):
                 self.assertNotIn("image", self.shown(declared(*size)))
         for format in ("PNG", "JPEG"):
-            with self.subTest(format):
-                image = self.shown(saved((6000, 4000), format))["image"]
+            with self.subTest(format), mock.patch.object(glb, "PICTURE", 400 * 400):      # a small one, against a smaller limit
+                image = self.shown(saved((600, 400), format))["image"]
                 self.assertLessEqual(image.shape[0] * image.shape[1], glb.PICTURE)
                 self.assertGreater(image.shape[0] * image.shape[1], glb.PICTURE * .99)
                 np.testing.assert_allclose(image[0, 0].astype(int), [200, 100, 50], atol=3)

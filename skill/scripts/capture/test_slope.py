@@ -121,7 +121,7 @@ def test_a_map_with_both_in_view_says_whether_a_part_sags(slides, share):
     maps = []
     for x0 in (0, 1, 4.5, 5):
         p, n = floor(lambda x, x0=x0: 0 * x if slides else high(x + x0), 4.)
-        maps.append((p + [x0, 0, 0], n))
+        maps.append((p[::8] + [x0, 0, 0], n[::8]))
     s.on = lambda p: np.ones(len(p), bool)
     assert slope.alone(maps, s) == pytest.approx(share, abs=.03) and slope.alone(maps[:2], s) is None
 

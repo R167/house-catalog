@@ -65,7 +65,7 @@ def by_a_wall(askew, stray=0):
     end = lambda n, at: (RNG.uniform(0, 3, (n, 1)) * across + RNG.uniform(1, 7, (n, 1)) * [0, 0, 1] + at * along, np.tile(along, (n, 1)))
     model = [flat(6000, 0, 0 * along, 30), flat(2000, askew, .6 * across, 3), floor(4000), end(600, 4)]
     maps = []
-    for t in np.arange(0, 30, .75):
+    for t in np.arange(0, 30, 1.5):
         eye = 5 * across + [0, 0, 4]
         seen = [flat(80, 0, 0 * along, 6), flat(60, 0, .65 * across, 3), floor(40), end(stray, 3.7)]
         maps.append((t, eye, np.concatenate([p for p, _ in seen]) + .3 * across, np.concatenate([n for _, n in seen])))
@@ -87,12 +87,12 @@ def test_a_post_over_a_wide_floor_holds_a_walk():
         flat = lambda n, low, high, way: (RNG.uniform(low, high, (n, 3)), np.tile(way, (n, 1)))
         return [np.concatenate(v) for v in zip(flat(floor, (-6, -6, 0), (6, 6, 0), [0., 0, 1]), flat(face, (0, 0, 0), (0, 1, 4), [1., 0, 0]), flat(face, (-1, 0, 0), (0, 0, 4), [0., -1, 0]))]
     slid, eye = np.array([.3, -.2, 0]), np.array([4., -4, 5])
-    maps = [(t, eye, p - slid, n) for t in np.arange(0, 30, .75) for p, n in [seen(384, 8)]]
+    maps = [(t, eye, p - slid, n) for t in np.arange(0, 30, 1.5) for p, n in [seen(384, 8)]]
     moves, *_, held = drift.find(maps, *seen(6000, 600))
     assert np.allclose(moves[:, 1:4], slid, atol=.05) and not any({"x", "y"} & {*drift.loose(h)} for h in held)
 
 
-def along_a_wall(segments, seen_as, slid):
+def along_a_wall(segments, seen_as, slid, every=1.5):
     """60 s along what stands between the points of `segments` on the plan, 22 ft of it at a time, with a floor. What is known has `seen_as` in its place. Gives the maps, which are off by `slid`, and what is known"""
     def surface(line, n):
         line = np.array(line, float)
@@ -103,7 +103,7 @@ def along_a_wall(segments, seen_as, slid):
     floor = np.c_[RNG.uniform(-34, 34, 9000), RNG.uniform(-12, 2, 9000), np.zeros(9000)], np.tile([0., 0, 1], (9000, 1))
     P, N = (np.concatenate(v) for v in zip(surface(segments, 9000), floor))
     maps = []
-    for t in np.arange(0, 60, .5):
+    for t in np.arange(0, 60, every):
         eye = np.array([-20 + 40 * t / 60, -6, 5])
         k = RNG.choice(np.flatnonzero(np.linalg.norm(P - eye, axis=1) < 11), 300, False)
         maps.append((t, eye - slid, P[k] - slid, N[k]))
@@ -122,7 +122,7 @@ def test_the_last_rounds_run_once(monkeypatch):
     """each round lets a walk creep on along an uneven wall: here .66 ft with them once, and about .9 ft with them twice. The bound lies between, as nothing says where it should stop"""
     monkeypatch.setitem(globals(), "RNG", np.random.default_rng(4))
     x = np.arange(-32, 33, 2)
-    moves = drift.find(*along_a_wall([[-32, 0], [32, 0]], np.c_[x, np.random.default_rng(5).uniform(-.25, .25, len(x))], np.array([0, .3, 0])))[0]
+    moves = drift.find(*along_a_wall([[-32, 0], [32, 0]], np.c_[x, np.random.default_rng(5).uniform(-.25, .25, len(x))], np.array([0, .3, 0]), .5))[0]
     assert abs(moves[:, 1]).max() < .77
 
 
@@ -155,6 +155,7 @@ def test_surfaces_that_look_nowhere(bad):
     _, of = drift.main_ways(np.concatenate([[[1., 0, 0]] * 3, bad]))
     assert (of[:3] == of[0]).all() and (of[3:] != of[0]).all()
     maps, V, N, *_ = by_a_wall(0)
+    maps, V, N = maps[::4], V[::4], N[::4]                                 # that both are the same is all that counts here
     want = drift.find(maps, V, N)[0]
     assert np.array_equal(drift.find(maps, np.concatenate([V, [[0., 0, 4]] * len(bad)]), np.concatenate([N, bad]))[0], want)
     with pytest.raises(SystemExit, match="has a surface"):

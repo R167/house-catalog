@@ -670,6 +670,7 @@ def test_until_walls_has_looked_the_maps_around_the_photo_say_how_high_it_is(fal
     thing = lambda x: (np.array([[x, 1., 2.5]]), 1., np.array([x, 1.4, 4]))
     y, said = s.floor_under("w-a", *thing(7.5), t=5.)
     assert y == pytest.approx(-.13) and "depth maps around the photo" in said["floor_doubt"] and asked == [((2., 8.), "w-a", 5.)]      # only the rows near the photo are read
+    assert said["floor"]["others"] == pytest.approx([.08])      # from the phone's height of this one, as theirs are the phone's too
     y, said = s.floor_under("w-a", *thing(1.), t=5.)
     assert y == s.floors("w-a")[-1].y and "the phone gave a whole piece" in said["floor_doubt"] and len(asked) == 1
     s.floor_under("w-a", *thing(1.), t=9.)

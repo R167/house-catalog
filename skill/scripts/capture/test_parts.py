@@ -454,9 +454,9 @@ class Edge(unittest.TestCase):
 
 class DepthOfAPlace(unittest.TestCase):
     def test_says_what_the_whole_walk_says_there(self):
-        """on a walk through the two rooms of synth.py's house: 60 small maps, most of the second of this test"""
+        """on a walk through the two rooms of synth.py's house: 40 small maps"""
         K, maps = np.array([[40., 0, 32], [0, 40, 24], [0, 0, 1]]), []
-        for i, f in enumerate(np.linspace(0, 1, 60)):
+        for i, f in enumerate(np.linspace(0, 1, 40)):
             eye = np.array([1 + 5.2 * f, 1.4, 2.4 - 1.4 * abs(2 * f - 1.1)])
             cam = rc.Camera(K, synth.pose(eye, eye + [np.cos(2.4 * i), (-.7, 0, .5)[i % 3], np.sin(2.4 * i)], 0), 64, 48)
             z = synth.render(K, cam.T, 64, 48)[0]

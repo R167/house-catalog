@@ -32,13 +32,21 @@ LENS = np.array([[50., 0, 47.5], [0, 50., 35.5], [0, 0, 1]])               # 96 
 BEGAN = places.Place(np.radians(33), [3, 5, 4.5])                          # where the second walk began
 
 
+@pytest.fixture(autouse=True, scope="module")
+def coarse():
+    """one point in .35 ft and not in .2: a third of them, which is most of the time that a fit takes"""
+    was, together.FINE = together.FINE, .35
+    yield
+    together.FINE = was
+
+
 def walk(name, *eyes, at=places.Place(0, [0, 0, 0]), house=HOUSE, world=None):
-    """Looks to eight sides from each eye, a little down, as seen by a phone that began at `at`"""
+    """Looks to seven sides from each eye, a little down, as seen by a phone that began at `at`"""
     level = lambda p: np.array([p[0], p[2], -p[1]]) * FT                   # the house in metres, y up, as the slabs are seen in
     boxes = [tuple(np.sort([level(a), level(b)], axis=0)) for a, b in house]
     maps = []
     for x, y in eyes:
-        for turn in np.arange(8) * np.pi / 4 + .2:
+        for turn in np.arange(7) * 2 * np.pi / 7 + .2:
             eye, to = np.array([x, y, 5.]), np.array([x + np.cos(turn), y + np.sin(turn), 4.7])
             z = made.seen(LENS, made.look(level(eye), level(to)), 96, 72, boxes)
             maps.append(fusion.Map(len(maps), rc.Camera(LENS, made.look(at.back(eye), at.back(to)), 96, 72), fusion.sure(z, np.full(z.shape, 2)), None))
@@ -73,6 +81,17 @@ def test_two_walks_that_overlap(first, second):
     at, rest, units = ran([first, second], first=KNOWN)
     assert not rest and off(at["second"], BEGAN) < .1 and off(at["first"], KNOWN) < 1e-9
     assert units[1].fit.share < .01 and units[1].fit.held > together.HELD
+
+
+def test_what_was_seen_to_be_empty_only_takes_away(first, second):
+    """from the places that the plan alone offers: with nothing seen to be empty by one of the two, the best of them can only look better"""
+    def top(*blind):
+        a, b = together.alone(first), together.alone(second)
+        for body, k in ((a, 0), (b, 1)):
+            if k in blind:
+                body.air = body.air[:0]
+        return together.tries(a, b, 1)[0][0]
+    assert top() < min(top(0), top(1))
 
 
 def test_without_a_known_place_the_largest_lies_along_the_axes(first):

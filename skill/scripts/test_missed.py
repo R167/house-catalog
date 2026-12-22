@@ -16,7 +16,7 @@ LOW, HIGH = np.array([10., 4, 0]), np.array([23., 20, 8])
 RNG = np.random.default_rng(5)
 
 
-def surface(axis, sign, at, low=LOW, high=HIGH, dense=40, noise=.01):
+def surface(axis, sign, at, low=LOW, high=HIGH, dense=28, noise=.01):
     """points of a flat piece that looks along an axis, `dense` for each square foot, and the way each looks"""
     o = [i for i in range(3) if i != axis]
     p = RNG.uniform(low, high, (int(dense * np.prod(np.subtract(high, low)[o])), 3))

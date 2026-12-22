@@ -1,5 +1,7 @@
 """Builds small invented things into the example house and measures them: python -I test_shapes.py"""
+import functools
 import pathlib
+import re
 import sys
 import tempfile
 import unittest
@@ -9,10 +11,13 @@ sys.path.insert(0, str(HERE))
 import build
 
 EXAMPLE = (HERE.parents[1] / "example" / "house.toml").read_text()
+# without its ground, fence and deck, which are more than half of the work, and which nothing here looks at
+EXAMPLE = re.sub(r"(?ms)^\[\[(ground|fence|deck)\]\].*?(?=^\[)", "", EXAMPLE)
 
 
+@functools.cache
 def house(more="", *changes):
-    """the example with more at its end, built; changes are (old, new) in its text"""
+    """the example with more at its end, built; changes are (old, new) in its text. One that was asked for before is not built again: nothing here changes it"""
     text = EXAMPLE
     for old, new in changes:
         assert text.count(old) == 1, old
