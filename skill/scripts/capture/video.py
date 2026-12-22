@@ -2,7 +2,7 @@
 
 An ffmpeg goes to the key picture before the first one it is asked for, there is one each second, and stops after the last. It writes to a file, so
 that it never waits for its reader. The video is a file from a stranger: ffmpeg opens nothing else, and its pictures and its time have limits."""
-import collections, contextlib, os, re, subprocess, tempfile, time
+import collections, contextlib, re, subprocess, tempfile, time
 
 import numpy as np
 
@@ -73,54 +73,51 @@ def pictures(path, at, wanted, w, h, problems, rated=False):
     Those that cannot be read are left out, and a line about it is added to `problems`."""
     todo = collections.deque(pieces(at, wanted, max(1, PIECE // (3 * w * h))))
     side = max(1, min(8, len(todo), needs.cores(), int(needs.memory() // 500e6)))
-    threads, running, number = str(max(1, needs.cores() // side)), collections.deque(), 0
-    with tempfile.TemporaryDirectory(prefix="pictures-") as folder:
-        try:
-            while todo or running:
-                while todo and len(running) < side:
-                    piece, file, number = todo.popleft(), os.path.join(folder, str(number)), number + 1
-                    i = piece[0]
-                    start = (at[i - 1] + at[i]) / 2e6 if i else 0        # between two pictures, so that no rounding takes the wrong one
-                    call = ["ffmpeg", "-nostdin", "-v", "error", "-threads", threads, "-max_pixels", str(LARGEST), "-ss", f"{start:.6f}", *INPUT, "-i", path, *_output(piece, w, h, file, rated)]
-                    with open(file + ".said", "wb") as f:
-                        running.append((piece, file, time.monotonic(), subprocess.Popen(call, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=f)))
-                piece, file, began, p = running[0]
-                limit = patience(at, piece)
-                try:
-                    p.wait(max(0, began + limit - time.monotonic()))
-                except subprocess.TimeoutExpired:
-                    raise Broken(f"ffmpeg was stopped: the pictures from {at[piece[0]] / 1e6:.1f} s to {at[piece[-1]] / 1e6:.1f} s of the video did not come in {limit:.0f} s")
-                running.popleft()
-                yield from _read(piece, file, at, w, h, p.returncode, problems, rated)
-        finally:                                                        # also where nobody asks for the rest
-            for *_, p in running:
-                p.kill()
-            for *_, p in running:
-                p.wait(10)
+    threads, running = str(max(1, needs.cores() // side)), collections.deque()
+    try:
+        while todo or running:
+            while todo and len(running) < side:
+                piece, files = todo.popleft(), [tempfile.TemporaryFile() for _ in range(3 if rated else 2)]      # what it says, then what it draws. They have no names, so the system takes them away however this ends
+                i, into = piece[0], [f.fileno() for f in files[1:]]
+                start = (at[i - 1] + at[i]) / 2e6 if i else 0            # between two pictures, so that no rounding takes the wrong one
+                call = ["ffmpeg", "-nostdin", "-v", "error", "-threads", threads, "-max_pixels", str(LARGEST), "-ss", f"{start:.6f}", *INPUT, "-i", path, *_output(piece, w, h, *(f"pipe:{n}" for n in into))]
+                running.append((piece, files, time.monotonic(), subprocess.Popen(call, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=files[0], pass_fds=into)))
+            piece, files, began, p = running[0]
+            limit = patience(at, piece)
+            try:
+                p.wait(max(0, began + limit - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                raise Broken(f"ffmpeg was stopped: the pictures from {at[piece[0]] / 1e6:.1f} s to {at[piece[-1]] / 1e6:.1f} s of the video did not come in {limit:.0f} s")
+            running.popleft()
+            yield from _read(piece, files, at, w, h, p.returncode, problems)
+    finally:                                                            # also where nobody asks for the rest
+        for *_, p in running:
+            p.kill()
+        for _, files, _, p in running:
+            p.wait(10)
+            for f in files:
+                f.close()
 
 
-def _output(piece, w, h, file, rated):
+def _output(piece, w, h, large, small=None):
     """What ffmpeg writes: the pictures, and beside them small ones without colours to rate them by, which it makes in a fraction of the time that we need"""
     raw = ["-fps_mode", "passthrough", "-frames:v", str(len(piece)), "-f", "rawvideo", "-pix_fmt"]
-    if not rated:
-        return ["-map", "0:v:0", "-vf", f"{chosen(piece)},scale={w}:{h}", *raw, "rgb24", file]
+    if not small:
+        return ["-map", "0:v:0", "-vf", f"{chosen(piece)},scale={w}:{h}", *raw, "rgb24", large]
     both = f"[0:v:0]{chosen(piece)},split[a][b];[a]scale={w}:{h}[large];[b]extractplanes=y,scale={SMALL[0]}:{SMALL[1]}[small]"
-    return ["-filter_complex", both, "-map", "[large]", *raw, "rgb24", file, "-map", "[small]", *raw, "gray", file + ".small"]
+    return ["-filter_complex", both, "-map", "[large]", *raw, "rgb24", large, "-map", "[small]", *raw, "gray", small]
 
 
-def _read(piece, file, at, w, h, code, problems, rated):
-    """What one ffmpeg wrote, and takes the files away"""
-    sizes = {file: 3 * w * h, **({file + ".small": SMALL[0] * SMALL[1]} if rated else {})}
+def _read(piece, files, at, w, h, code, problems):
+    """What one ffmpeg wrote"""
     with contextlib.ExitStack() as opened:
-        files = [(opened.enter_context(open(name, "rb")), size) for name, size in sizes.items() if os.path.exists(name)]
+        words, *drawn = (opened.enter_context(f) for f in files)
+        sizes = [3 * w * h, SMALL[0] * SMALL[1]][:len(drawn)]
+        for f in files:
+            f.seek(0)
         for k, i in enumerate(piece):
-            raw = [np.fromfile(f, "u1", size) for f, size in files]
-            if [len(r) for r in raw] != list(sizes.values()):
-                with open(file + ".said", "rb") as f:
-                    why = said(f.read(200))
-                problems.append(f"{len(piece) - k} pictures of the video from {at[i] / 1e6:.1f} s on cannot be read: ffmpeg ended with {code}, {why}")
+            raw = [np.fromfile(f, "u1", size) for f, size in zip(drawn, sizes)]
+            if [len(r) for r in raw] != sizes:
+                problems.append(f"{len(piece) - k} pictures of the video from {at[i] / 1e6:.1f} s on cannot be read: ffmpeg ended with {code}, {said(words.read(200))}")
                 break
-            yield (i, raw[0].reshape(h, w, 3), *([detail(raw[1].reshape(SMALL[::-1]))] if rated else []))
-    for name in (*sizes, file + ".said"):
-        with contextlib.suppress(FileNotFoundError):
-            os.remove(name)
+            yield (i, raw[0].reshape(h, w, 3), *(detail(r.reshape(SMALL[::-1])) for r in raw[1:]))

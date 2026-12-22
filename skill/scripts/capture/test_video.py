@@ -106,7 +106,7 @@ def test_one_that_dies_is_noticed_at_once(started):
 
 def test_nothing_goes_on_when_nobody_asks_for_the_rest(started, monkeypatch):
     # The first piece is there at once, the second never comes.
-    processes = started('for file; do :; done; case "$file" in */0) head -c 9216 /dev/zero > "$file";; *) exec tail -f /dev/null;; esac')
+    processes = started('for file; do :; done; case "$*" in *"-ss 0.0"*) head -c 9216 /dev/zero > /dev/fd/${file#pipe:};; *) exec tail -f /dev/null;; esac')
     monkeypatch.setattr(video.needs, "cores", lambda: 2)
     reader = video.pictures("x", FILM, [0, 25], 64, 48, [])
     assert next(reader)[0] == 0
