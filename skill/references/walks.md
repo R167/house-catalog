@@ -533,4 +533,5 @@ Before you report, go through each room's doors, windows, floor and ceiling,
 tapped or not, and see whether the video settles how they look. Name the video
 and the second in the source, and attach a good frame as the thing's photo if
 it has none. At 1440 x 1080 the video shows panels, knobs, switches and hinges
-across a room, but not small print.
+across a room, but not small print. At 960 x 720 a quarter as much lettering can
+be read, and at 1920 x 1440 almost half as much again. A photo has twice what 1440 x 1080 has, or more.

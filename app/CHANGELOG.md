@@ -6,6 +6,10 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- In Help, Settings has a choice of photo size (8 or 12 MP) and of video size (small, standard or large), with the space that each takes. Without a choice both stay as they were.
+
 ## [1.0 (2026.1223.1)] - 2026-12-23
 
 ### Added

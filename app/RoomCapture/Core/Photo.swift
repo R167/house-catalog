@@ -9,16 +9,16 @@ enum Photo {
     private static let space = CGColorSpace(name: CGColorSpace.sRGB)!
     private static let quality = kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption
 
-    /// How large a photo of this size is saved. Everything in its row that is in pixels goes by it.
-    static func size(_ w: Int, _ h: Int) -> (width: Int, height: Int) {
-        let most = CaptureSettings.Photo.longestPixels, long = max(w, h)
+    /// How large a photo of this size is saved, at most `most` pixels long. Everything in its row that is in pixels goes by it.
+    static func size(_ w: Int, _ h: Int, most: Int) -> (width: Int, height: Int) {
+        let long = max(w, h)
         func even(_ v: Int) -> Int { Int((Double(v * most) / Double(long) / 2).rounded()) * 2 }
         return long <= most ? (w, h) : (even(w), even(h))
     }
 
     /// At the size it is saved in. Lanczos keeps lettering sharp.
-    static func picture(_ pixels: CVPixelBuffer) -> CIImage {
-        let whole = CIImage(cvPixelBuffer: pixels), (w, h) = (CVPixelBufferGetWidth(pixels), CVPixelBufferGetHeight(pixels)), to = size(w, h)
+    static func picture(_ pixels: CVPixelBuffer, most: Int) -> CIImage {
+        let whole = CIImage(cvPixelBuffer: pixels), (w, h) = (CVPixelBufferGetWidth(pixels), CVPixelBufferGetHeight(pixels)), to = size(w, h, most: most)
         guard to != (w, h) else { return whole }
         let sx = Double(to.width) / Double(w), sy = Double(to.height) / Double(h)
         return whole.clampedToExtent().applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: sy, kCIInputAspectRatioKey: sx / sy])
@@ -27,8 +27,8 @@ enum Photo {
 
     /// The file's name without its ending, and the picture as it goes to the disk. Unrotated, as the sensor gave it, so pixels match the
     /// intrinsics. No photo is lost for want of an encoder: iOS can take the one for HEIC away. nil only when neither format can be made.
-    static func file(_ stem: String, of pixels: CVPixelBuffer, heic: (CIImage) -> Data? = heic) -> (name: String, data: Data)? {
-        let picture = picture(pixels)
+    static func file(_ stem: String, of pixels: CVPixelBuffer, most: Int, heic: (CIImage) -> Data? = heic) -> (name: String, data: Data)? {
+        let picture = picture(pixels, most: most)
         if let d = heic(picture), isWhole(d, (Int(picture.extent.width), Int(picture.extent.height))) { return (stem + ".heic", d) }
         return jpeg(picture).map { (stem + ".jpg", $0) }
     }

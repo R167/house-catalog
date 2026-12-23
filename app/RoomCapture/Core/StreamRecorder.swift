@@ -70,16 +70,16 @@ final class StreamRecorder: @unchecked Sendable {
         var confidence: CVPixelBuffer?
     }
 
-    /// The size a picture is kept at: the whole view, scaled down.
-    static func size(of image: CVPixelBuffer) -> [Int] {
-        let w = CVPixelBufferGetWidth(image), h = CVPixelBufferGetHeight(image), most = CaptureSettings.Video.tallestPixels
+    /// The size a picture is kept at: the whole view, scaled down to a height of `most`.
+    static func size(of image: CVPixelBuffer, most: Int) -> [Int] {
+        let w = CVPixelBufferGetWidth(image), h = CVPixelBufferGetHeight(image)
         return h <= most ? [w, h] : [Int((Double(w * most) / Double(h) / 2).rounded()) * 2, most]
     }
     /// For the encoder.
-    static func videoSettings(_ size: [Int]) -> [String: Any] {
+    static func videoSettings(_ size: [Int], bitsPerSecond: Int) -> [String: Any] {
         [AVVideoCodecKey: CaptureSettings.Video.codec, AVVideoWidthKey: size[0], AVVideoHeightKey: size[1],
          AVVideoCompressionPropertiesKey: [
-             AVVideoAverageBitRateKey: CaptureSettings.Video.bitsPerSecond, AVVideoExpectedSourceFrameRateKey: CaptureSettings.Video.picturesPerSecond,
+             AVVideoAverageBitRateKey: bitsPerSecond, AVVideoExpectedSourceFrameRateKey: CaptureSettings.Video.picturesPerSecond,
              AVVideoMaxKeyFrameIntervalDurationKey: CaptureSettings.Video.keyPictureSeconds, AVVideoAllowFrameReorderingKey: false,       // reordering would hold on to pictures
          ] as [String: Any]]
     }
@@ -100,7 +100,7 @@ final class StreamRecorder: @unchecked Sendable {
     /// Heat, free bytes, bytes of this session. Asked every few seconds.
     var conditions: () -> (heat: ProcessInfo.ThermalState, free: Int64, used: Int64)
 
-    private let dir: URL
+    private let dir: URL, film: RecordedSettings.Video
     private let queue = DispatchQueue(label: "session.stream", qos: .userInitiated)
     private let lock = NSLock()
 
@@ -119,8 +119,8 @@ final class StreamRecorder: @unchecked Sendable {
     private var done = (video: 0, depth: 0, rows: 0)
     private let encoder = SessionWriter.encoder()
 
-    init(dir: URL) {
-        self.dir = dir
+    init(dir: URL, video film: RecordedSettings.Video) {
+        (self.dir, self.film) = (dir, film)
         conditions = {
             let free = (try? URL(fileURLWithPath: dir.path).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? .max
             return (ProcessInfo.processInfo.thermalState, free, ((try? Finalizer.files(in: dir)) ?? []).reduce(0) { $0 + $1.bytes })
@@ -160,7 +160,7 @@ final class StreamRecorder: @unchecked Sendable {
             return (v, d)
         }
         guard let due else { return }
-        let size = Self.size(of: f.image)           // rows tell of the picture as it is kept
+        let size = Self.size(of: f.image, most: film.tallest_px)           // rows tell of the picture as it is kept
         var row = FrameRow(t: f.t, world: f.world, T: [], tracking: f.tracking, exposure_s: f.exposure)
         let T = f.T, K = Self.scaled(f.K, Float(size[0]) / Float(CVPixelBufferGetWidth(f.image)), Float(size[1]) / Float(CVPixelBufferGetHeight(f.image)))
         guard due.video || due.depth else {
@@ -265,12 +265,12 @@ final class StreamRecorder: @unchecked Sendable {
     private func add(_ image: CVPixelBuffer, _ t: Double, _ world: String) -> (Int?, Int64?) {
         guard !videoOver, t >= retryAt else { return (nil, nil) }
         do {
-            let size = Self.size(of: image)
+            let size = Self.size(of: image, most: film.tallest_px)
             if let v = video, v.size != size { closeVideo() }
             if video == nil {
                 try FileManager.default.createDirectory(at: dir.appendingPathComponent("video"), withIntermediateDirectories: true)
                 // Numbers go on where an earlier file left off, also one that failed.
-                video = try Video(url: dir.appendingPathComponent(String(format: "video/%03d.mov", videos)), index: videos, start: t, like: image)
+                video = try Video(url: dir.appendingPathComponent(String(format: "video/%03d.mov", videos)), index: videos, start: t, like: image, size: size, bitsPerSecond: film.bits_per_s)
                 videos += 1
             }
             guard let pts = try video!.add(image, at: t) else { lock.withLock { lost.video += 1 }; return (nil, nil) }
@@ -296,12 +296,12 @@ final class StreamRecorder: @unchecked Sendable {
         private let writer: AVAssetWriter, input: AVAssetWriterInput, adaptor: AVAssetWriterInputPixelBufferAdaptor
         private var pool: CVPixelBufferPool?, scaler: VTPixelTransferSession?
 
-        init(url: URL, index: Int, start: Double, like image: CVPixelBuffer) throws {
-            (self.index, self.start, size) = (index, start, StreamRecorder.size(of: image))
+        init(url: URL, index: Int, start: Double, like image: CVPixelBuffer, size: [Int], bitsPerSecond: Int) throws {
+            (self.index, self.start, self.size) = (index, start, size)
             try? FileManager.default.removeItem(at: url)
             writer = try AVAssetWriter(outputURL: url, fileType: .mov)
             writer.movieFragmentInterval = CMTime(value: Int64(CaptureSettings.Video.mostLostSeconds), timescale: 1)
-            input = AVAssetWriterInput(mediaType: .video, outputSettings: StreamRecorder.videoSettings(size))
+            input = AVAssetWriterInput(mediaType: .video, outputSettings: StreamRecorder.videoSettings(size, bitsPerSecond: bitsPerSecond))
             input.expectsMediaDataInRealTime = true
             input.mediaTimeScale = 1_000_000
             adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)

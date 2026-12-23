@@ -22,6 +22,8 @@ struct MeshChunk {
 final class SessionWriter: @unchecked Sendable {
     let dir: URL
     private let info: SessionInfo
+    /// What this capture is made with, from its first moment to its last photo.
+    var settings: RecordedSettings { info.settings ?? .init() }
     private let queue = DispatchQueue(label: "session.writer", qos: .userInitiated)
     private var handles: [String: FileHandle] = [:]
     private var wav: WavFile?

@@ -159,6 +159,7 @@ final class SendTests: XCTestCase {
         see("camera: on"); XCTAssertFalse(text("camera: on off").exists)       // neither paused it
         stop.tap(); see("Take photo")
         button("Help").tap(); see("Aim and tap Capture"); shot("43-help-large")
+        button("Settings").tap(); see("About 34 MB per minute"); shot("45-settings-large"); app.navigationBars.buttons.firstMatch.tap(); see("Aim and tap Capture")
         see("camera: on off"); button("Done").tap(); see("camera: on off on")
         button("Captures").tap(); see("Not signed in"); shot("44-list-large"); button("Done").tap()
         see("camera: on off on off on")

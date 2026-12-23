@@ -64,7 +64,7 @@ func wait(_ s: DispatchSemaphore, for what: String, _ seconds: Int = 30) {
 }
 // Started by the test below, to be killed in the middle.
 if CommandLine.arguments[1] == "--play" {
-    try play(URL(fileURLWithPath: CommandLine.arguments[2]), to: StreamRecorder(dir: URL(fileURLWithPath: CommandLine.arguments[3])), speed: 2)
+    try play(URL(fileURLWithPath: CommandLine.arguments[2]), to: StreamRecorder(dir: URL(fileURLWithPath: CommandLine.arguments[3]), video: .init()), speed: 2)
     Thread.sleep(forTimeInterval: 60)
 }
 
@@ -142,13 +142,13 @@ do {
     let row = try JSONSerialization.jsonObject(with: SessionWriter.encoder().encode(SessionInfo(id: "x-walk", mode: "walk", started_utc: "", device: "", os: "", lidar: true))) as! [String: Any]
     let said = row["settings"] as? [String: [String: Any]] ?? [:]
     func says(_ group: String, _ name: String, _ want: Double) -> Bool { (said[group]?[name] as? Double).map { abs($0 - want) < 1e-6 } ?? false }
-    check("a capture says with which it was made", says("video", "pictures_per_s", Double(CaptureSettings.Video.picturesPerSecond)) && says("video", "bits_per_s", Double(CaptureSettings.Video.bitsPerSecond))
+    check("a capture says with which it was made", says("video", "pictures_per_s", Double(CaptureSettings.Video.picturesPerSecond)) && says("video", "bits_per_s", 4_500_000)
           && says("photo", "quality", CaptureSettings.Photo.heicQuality) && says("depth", "maps_per_s", CaptureSettings.Depth.mapsPerSecond) && says("sound", "bits_per_s", Double(CaptureSettings.Sound.bitsPerSecond))
           && said["video"]?["codec"] as? String == "hvc1" && said["photo"]?["format"] as? String == "heic", "\(said)")
     let old = try json.decode(SessionInfo.self, from: text("session.json"))
     check("one from before says nothing, and is not given today's", old.settings == nil)
-    let film = StreamRecorder.videoSettings([1440, 1080]), inner = film[AVVideoCompressionPropertiesKey] as? [String: Any]
-    check("the video's encoder gets them", film[AVVideoCodecKey] as? AVVideoCodecType == CaptureSettings.Video.codec && inner?[AVVideoAverageBitRateKey] as? Int == CaptureSettings.Video.bitsPerSecond
+    let film = StreamRecorder.videoSettings([1440, 1080], bitsPerSecond: 4_500_000), inner = film[AVVideoCompressionPropertiesKey] as? [String: Any]
+    check("the video's encoder gets them", film[AVVideoCodecKey] as? AVVideoCodecType == CaptureSettings.Video.codec && inner?[AVVideoAverageBitRateKey] as? Int == 4_500_000
           && inner?[AVVideoExpectedSourceFrameRateKey] as? Int == CaptureSettings.Video.picturesPerSecond && inner?[AVVideoMaxKeyFrameIntervalDurationKey] as? Int == CaptureSettings.Video.keyPictureSeconds)
     // Noise, whose size tells the quality.
     var b: CVPixelBuffer?, seed: UInt32 = 7
@@ -181,6 +181,39 @@ do {
     check("a switch that nobody touched has its default", Setting.allCases.allSatisfy { $0.isOn(in: d) == $0.isOnAtFirst } && !Setting.map.isOnAtFirst)
     d.set(true, forKey: Setting.map.rawValue)
     check("then what was chosen", Setting.map.isOn(in: d))
+}
+
+print("what a person can pick")
+do {
+    let name = "coretest.picks", d = UserDefaults(suiteName: name)!
+    d.removePersistentDomain(forName: name); defer { d.removePersistentDomain(forName: name) }
+    func made(_ photo: String?, _ video: String?) -> [Int] {
+        d.set(photo, forKey: "photoSize"); d.set(video, forKey: "videoSize")
+        let s = RecordedSettings.chosen(in: d)
+        return [s.photo.longest_px, s.video.tallest_px, s.video.bits_per_s]
+    }
+    check("untouched, and with one that an update took away: 8 MP and 1440 x 1080", made(nil, nil) == [3264, 1080, 4_500_000] && made("huge", "8k") == [3264, 1080, 4_500_000] && RecordedSettings() == .chosen(in: d))
+    check("the others", made("large", "small") == [4032, 720, 2_475_000] && made("standard", "large") == [3264, 1440, 6_900_000])
+    // The recorder uses what session.json says, though somebody picks another meanwhile.
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent("picks-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: base) }
+    var info = SessionInfo(id: "x-walk", mode: "walk", started_utc: "", device: "", os: "", lidar: true)
+    _ = made("large", "small"); info.settings = .chosen(in: d)
+    let w = try SessionWriter(root: base, info: info)
+    _ = made("standard", "large")
+    check("a walk keeps what it began with", try w.settings == json.decode(SessionInfo.self, from: Data(contentsOf: w.dir.appendingPathComponent("session.json"))).settings && w.settings == .init(photo: .large, video: .small))
+    var b: CVPixelBuffer?
+    CVPixelBufferCreate(nil, 1920, 1440, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &b)
+    for (size, want) in [(VideoSize.small, [960, 720]), (.large, [1920, 1440])] {
+        let dir = base.appendingPathComponent(size.rawValue)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let r = StreamRecorder(dir: dir, video: RecordedSettings(video: size).video), over = DispatchSemaphore(value: 0)
+        for i in 0..<3 { r.take(.init(t: Double(i) / 15, world: "w", T: matrix_identity_float4x4, K: simd_float3x3([1300, 0, 0], [0, 1300, 0], [959.5, 719.5, 1]), tracking: "normal", exposure: nil, image: b!, depth: nil, confidence: nil)); r.sync() }
+        r.finish { over.signal() }; wait(over, for: "the \(size) video is finished")
+        let row = Finalizer.rows(FrameRow.self, dir.appendingPathComponent("frames.jsonl")).first, k = Float(want[1]) / 1440
+        let seen = try await AVURLAsset(url: dir.appendingPathComponent("video/000.mov")).loadTracks(withMediaType: .video).first?.load(.naturalSize)
+        check("\(size) video is \(want[0]) x \(want[1]), and its camera fits", seen == CGSize(width: want[0], height: want[1]) && row?.size == want && abs((row?.K?[0][0] ?? 0) - 1300 * k) < 0.01, "\(String(describing: seen)) \(String(describing: row))")
+    }
 }
 
 print("the compass")
@@ -220,7 +253,7 @@ do {
         small.withUnsafeMutableBytes { CGContext(data: $0.baseAddress, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!.draw(i, in: CGRect(x: 0, y: 0, width: 4, height: 4)) }
         return (CGImageSourceGetType(s)! as String, [i.width, i.height], (p[kCGImagePropertyOrientation] as? Int ?? 1) != 1, [0, 3, 12, 15].map { small[$0] > 128 })
     }
-    let (sw, sh) = Photo.size(w, h), made = Photo.file("stills/0001", of: pixels)!, seen = look(made.data)
+    let (sw, sh) = Photo.size(w, h, most: 3264), made = Photo.file("stills/0001", of: pixels, most: 3264)!, seen = look(made.data)
     check("HEIC, whole, and unturned", made.name == "stills/0001.heic" && seen == ("public.heic", [sw, sh], false, [true, false, false, false]), "\(made.name) \(seen)")
     // Without options ImageIO gives only one that is in the file.
     let small320 = CGImageSourceCreateThumbnailAtIndex(CGImageSourceCreateWithData(made.data as CFData, nil)!, 0, nil)
@@ -228,15 +261,17 @@ do {
     if let small320 { corner.withUnsafeMutableBytes { CGContext(data: $0.baseAddress, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!.draw(small320, in: CGRect(x: 0, y: 0, width: 4, height: 4)) } }
     check("a thumbnail is in it, turned as the photo is", small320?.width == 320 && small320?.height == 240 && [0, 3, 12, 15].map { corner[$0] > 128 } == [true, false, false, false], "\(String(describing: small320))")
     for (what, broken) in [("nothing", nil), ("no picture", Data([1, 2, 3])), ("one of another size", Photo.heic(CIImage(cvPixelBuffer: small())))] as [(String, Data?)] {
-        let f = Photo.file("stills/0002", of: pixels, heic: { _ in broken })!, seen = look(f.data)
+        let f = Photo.file("stills/0002", of: pixels, most: 3264, heic: { _ in broken })!, seen = look(f.data)
         check("the encoder gives \(what): the photo is kept as JPEG", f.name == "stills/0002.jpg" && seen == ("public.jpeg", [sw, sh], false, [true, false, false, false]), "\(f.name) \(seen)")
     }
-    check("8 MP, a smaller one as it is, and one of another shape", (sw, sh) == (3264, 2448) && Photo.size(1920, 1440) == (1920, 1440) && Photo.size(3024, 4032) == (2448, 3264) && Photo.size(4224, 2376) == (3264, 1836)
-          && Photo.picture(small()).extent.size == CGSize(width: 640, height: 480))
+    check("8 MP, a smaller one as it is, and one of another shape", (sw, sh) == (3264, 2448) && Photo.size(1920, 1440, most: 3264) == (1920, 1440) && Photo.size(3024, 4032, most: 3264) == (2448, 3264) && Photo.size(4224, 2376, most: 3264) == (3264, 1836)
+          && Photo.picture(small(), most: 3264).extent.size == CGSize(width: 640, height: 480))
+    let whole = Photo.file("stills/0003", of: pixels, most: PhotoSize.large.longestPixels)!
+    check("12 MP as the camera gave it", look(whole.data).size == [4032, 3024], "\(look(whole.data))")
     // The spot is where the camera of the saved size sees it: to a fraction of a pixel, in either format.
     let full = PinholeCamera(K: simd_float3x3([2900, 0, 0], [0, 2900, 0], [2011.3, 1507.8, 1]), T: matrix_identity_float4x4, width: w, height: h), saved = full.resampled(width: sw, height: sh)
     let want = saved.project(full.unproject([3019.5, 619.5], depth: 2))!
-    for (name, data) in [made, ("stills/0001.jpg", Photo.jpeg(Photo.picture(pixels))!)] {
+    for (name, data) in [made, ("stills/0001.jpg", Photo.jpeg(Photo.picture(pixels, most: 3264))!)] {
         let i = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithData(data as CFData, nil)!, 0, nil)!
         var g = [UInt8](repeating: 0, count: sw * sh), sum = 0.0, at = SIMD2<Double>(0, 0)
         g.withUnsafeMutableBytes { CGContext(data: $0.baseAddress, width: sw, height: sh, bitsPerComponent: 8, bytesPerRow: sw, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!.draw(i, in: CGRect(x: 0, y: 0, width: sw, height: sh)) }
@@ -247,7 +282,7 @@ do {
     func small() -> CVPixelBuffer { var s: CVPixelBuffer?; CVPixelBufferCreate(nil, 640, 480, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &s); return s! }
     check("both count as photos, what is beside them does not", ["stills/0001.heic", "stills/0001.jpg"].allSatisfy(Photo.isPhoto) && !["preview.jpg", "stills/0001.json", "stills/0001.depth", "video/000.mov"].contains(where: Photo.isPhoto))
     // The picture in the list, from either kind of photo. The phone was held upright: the light quarter moves to the upper right.
-    for (name, data) in [made, ("stills/0001.jpg", Photo.jpeg(Photo.picture(pixels))!)] {
+    for (name, data) in [made, ("stills/0001.jpg", Photo.jpeg(Photo.picture(pixels, most: 3264))!)] {
         var s = stills[0].0
         s.photo.file = name; s.upright_cw_deg = 90
         try SessionWriter.encoder().encode(s).write(to: dir.appendingPathComponent("stills/0001.json"))
@@ -452,7 +487,7 @@ do {
     var b: CVPixelBuffer?, d: CVPixelBuffer?
     CVPixelBufferCreate(nil, 1920, 1440, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &b)
     CVPixelBufferCreate(nil, 256, 192, kCVPixelFormatType_DepthFloat32, nil, &d)
-    let r = StreamRecorder(dir: dir)
+    let r = StreamRecorder(dir: dir, video: .init())
     var end = "", events: [String] = []
     r.onEvent = { type, detail, _, _ in if type == "stream_end" { end = detail } else { events.append(type + " " + detail) } }
     func push(_ t: Double) { r.take(.init(t: t, world: "w", T: matrix_identity_float4x4, K: K, tracking: "normal", exposure: nil, image: b!, depth: d, confidence: nil)) }
@@ -465,7 +500,7 @@ do {
     // At the pace of the camera: 15 pictures and 10 depth maps a second, each map with a picture.
     do {
         let d2 = dir.appendingPathComponent("pace"); try fm.createDirectory(at: d2, withIntermediateDirectories: true)
-        let p = StreamRecorder(dir: d2)
+        let p = StreamRecorder(dir: d2, video: .init())
         for i in 0..<180 { p.take(.init(t: Double(i) / 60, world: "w", T: matrix_identity_float4x4, K: K, tracking: "normal", exposure: nil, image: b!, depth: d, confidence: nil)); Thread.sleep(forTimeInterval: 1.0 / 60) }
         let over = DispatchSemaphore(value: 0); p.finish { over.signal() }; wait(over, for: "the recording at the camera's pace is finished")
         let all = Finalizer.rows(FrameRow.self, d2.appendingPathComponent("frames.jsonl")), film = all.count { $0.video != nil }
@@ -492,7 +527,7 @@ do {
     check("no row is lost, pictures are, at most 3 wait", rows.count == 307 && film < 303 && end.contains("at most 3 waiting"), end)
     check("none while it was hot", rows.filter { $0.t > 20.2 && $0.t < 80 }.allSatisfy { $0.video == nil && $0.depth == nil })
     let again = dir.appendingPathComponent("frames.jsonl/in-a-file")
-    let broken = StreamRecorder(dir: again)
+    let broken = StreamRecorder(dir: again, video: .init())
     var errors = 0
     broken.onError = { _ in errors += 1 }
     for i in 0..<300 { broken.take(.init(t: Double(i) / 30, world: "w", T: matrix_identity_float4x4, K: K, tracking: "normal", exposure: nil, image: b!, depth: d, confidence: nil)); if i % 30 == 29 { broken.sync() } }
@@ -752,7 +787,7 @@ for killed in [false, true] {
         try FileManager.default.removeItem(at: shotDir)
         try Data([0, 0, 0, 8]).write(to: w.dir.appendingPathComponent("video/001.mov"))       // one that had not begun
     } else {
-        let r = StreamRecorder(dir: w.dir), gone = DispatchSemaphore(value: 0)
+        let r = StreamRecorder(dir: w.dir, video: .init()), gone = DispatchSemaphore(value: 0)
         r.onEvent = { type, detail, t, world in print("       \(type): \(detail)"); w.append(Event(t: t, type: type, world: world, detail: detail), to: "events.jsonl") }
         r.onError = { check("recorder error: \($0)", false) }
         try play(film, to: r, speed: 2)

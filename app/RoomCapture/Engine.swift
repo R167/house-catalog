@@ -297,6 +297,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         while FileManager.default.fileExists(atPath: Self.root.appendingPathComponent(id).path) { id = "\(f.string(from: date))-\(kind)-\(n)"; n += 1 }
         var info = SessionInfo(id: id, mode: kind, started_utc: ISO8601DateFormatter.stamp(date), device: Self.model,
                                os: UIDevice.current.systemVersion, lidar: true, locale: locale?.identifier)
+        info.settings = .chosen()
         t0 = CACurrentMediaTime()
         info.clock.started_uptime = t0
         if let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
@@ -374,7 +375,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
 
     private func startStream() {
         guard let w = writer else { return }
-        let s = StreamRecorder(dir: w.dir)
+        let s = StreamRecorder(dir: w.dir, video: w.settings.video)
         s.onEvent = { type, detail, t, world in w.append(Event(t: t, type: type, world: world, detail: detail), to: "events.jsonl") }
         s.onError = { [weak self] m in DispatchQueue.main.async { self?.problem = "Photos and audio are saved, but some video and depth is missing: \(m)" } }
         stream = s
@@ -503,12 +504,12 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         // ARKit may give the large photo with a camera that is no number. The video frame then counts, as when there is no large one.
         let large = large.flatMap { Self.usable($0) ? $0 : nil }
         guard let photo = large ?? [p.frame, session.currentFrame].compactMap({ $0 }).first(where: Self.usable) else { saved(p.kind, ok: false); return }
-        let w = p.writer, t0 = p.t0, world = photo.timestamp >= worldSince ? world : worldBefore
+        let w = p.writer, most = w.settings.photo.longest_px, t0 = p.t0, world = photo.timestamp >= worldSince ? world : worldBefore
         // The large frame may come without depth. Then the nearest video frame lends its own, with its own pose.
         let near = [session.currentFrame, p.frame].compactMap { $0 }.filter { $0.sceneDepth != nil && Self.usable($0) }
             .min { abs($0.timestamp - photo.timestamp) < abs($1.timestamp - photo.timestamp) }
         let source = photo.sceneDepth != nil ? photo : near
-        let size = Photo.size(CVPixelBufferGetWidth(photo.capturedImage), CVPixelBufferGetHeight(photo.capturedImage))     // of the file, and of every pixel in the row
+        let size = Photo.size(CVPixelBufferGetWidth(photo.capturedImage), CVPixelBufferGetHeight(photo.capturedImage), most: most)     // of the file, and of every pixel in the row
         let cam = PinholeCamera(photo.camera).resampled(width: size.width, height: size.height), id = p.id, kind = p.kind
         let track = Tracking(photo.camera.trackingState)
         var hits = session.centerHits(photo), depth: DepthRef?, blobs: (Data, Data?)?
@@ -529,7 +530,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
                         photo: PhotoRef(file: "stills/\(id).heic", width: cam.width, height: cam.height, source: large == nil ? "video" : "highres",
                                         t: photo.timestamp - t0, K: cam.K.rows, T: cam.T.rows, exposure_s: photo.camera.exposureDuration),
                         depth: depth, up_camera: cam.upInCamera.list, upright_cw_deg: cam.uprightClockwiseDegrees, hit: nil, hits: hits, press: p.press,
-                        speed_mps: speed.linear, turn_rps: speed.angular, blur_px: blur(photo.camera),
+                        speed_mps: speed.linear, turn_rps: speed.angular, blur_px: blur(photo.camera, most),
                         check: ConventionCheck(world: probe.list, arkit_px: [Float(theirs.x), Float(theirs.y)], own_px: cam.project(probe)?.list ?? []))
         // ARKit moves this anchor when it corrects its map, which tells us afterwards where the camera really was.
         session.add(anchor: ARAnchor(name: "still-\(id)-\(w.dir.lastPathComponent)", transform: cam.T))
@@ -546,7 +547,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
                 var best = ["depth", "mesh", "plane", "estimated_plane"].lazy.compactMap { s in all.first { $0.source == s } }.first
                 if let at = best?.distance { best?.surface = all.first { $0.surface != nil && abs($0.distance - at) < 0.15 }?.surface }
                 row.hit = best
-                guard let picture = autoreleasepool(invoking: { Photo.file("stills/\(id)", of: pixels) }) else { throw CocoaError(.fileWriteUnknown) }
+                guard let picture = autoreleasepool(invoking: { Photo.file("stills/\(id)", of: pixels, most: most) }) else { throw CocoaError(.fileWriteUnknown) }
                 row.photo.file = picture.name           // .jpg if it could not be made as HEIC
                 try w.writeNow(picture.data, to: picture.name)
                 if let d = row.depth, let blobs {
@@ -693,7 +694,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
             if storage == .critical { problem = "Storage full. The walk was stopped and saved."; MainActor.assumeIsolated { finishWalk() }; return }
             stream?.take(.init(t: t - t0, world: world, T: T, K: frame.camera.intrinsics, tracking: tracking.reason ?? tracking.state, exposure: frame.camera.exposureDuration,
                                image: frame.capturedImage, depth: frame.sceneDepth?.depthMap, confidence: frame.sceneDepth?.confidenceMap))
-            if capturing == nil, pending.isEmpty, policy.wants(t: t, T: T, blur: stream?.hasVideo == true ? blur(frame.camera) : nil, angularSpeed: speed.angular, trackingNormal: normal) {
+            if capturing == nil, pending.isEmpty, policy.wants(t: t, T: T, blur: stream?.hasVideo == true ? blur(frame.camera, w.settings.photo.longest_px) : nil, angularSpeed: speed.angular, trackingNormal: normal) {
                 request("context", frame)
             }
             if pins.wants(t: t, T: T, trackingNormal: normal) { pin(T, t) }
@@ -703,8 +704,8 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     }
 
     /// In pixels of the large photo as it is saved, if it is taken now.
-    private func blur(_ c: ARCamera) -> Float {
-        ContextPolicy.blur(turning: speed.angular, moving: speed.linear, distance: distance, focal: c.intrinsics[0][0] * Float(CaptureSettings.Photo.longestPixels) / Float(c.imageResolution.width), exposure: c.exposureDuration)
+    private func blur(_ c: ARCamera, _ longest: Int) -> Float {
+        ContextPolicy.blur(turning: speed.angular, moving: speed.linear, distance: distance, focal: c.intrinsics[0][0] * Float(longest) / Float(c.imageResolution.width), exposure: c.exposureDuration)
     }
 
     /// ARKit moves the anchor when it corrects its map; what is recorded between photos is put right by these.

@@ -1,9 +1,25 @@
 import SwiftUI
 
 struct SettingsView: View {
+    @AppStorage(PhotoSize.key) private var photo = PhotoSize.atFirst
+    @AppStorage(VideoSize.key) private var video = VideoSize.atFirst
+
     var body: some View {
         Form {
             Section { SettingSwitch("Show a map after each walk", .map) } footer: { Text("See what you scanned, and go back for what you missed.") }
+            Section {
+                Picker("Photo size", selection: $photo) {
+                    Text("Standard, 8 MP").tag(PhotoSize.standard)
+                    Text("Large, 12 MP").tag(PhotoSize.large)
+                }
+            } footer: { Text("About \(photo.megabytesPerPhoto.formatted()) MB per photo.") }
+            Section {
+                Picker("Video size", selection: $video) {
+                    Text("Small, 960 \u{00D7} 720").tag(VideoSize.small)
+                    Text("Standard, 1440 \u{00D7} 1080").tag(VideoSize.standard)
+                    Text("Large, 1920 \u{00D7} 1440").tag(VideoSize.large)
+                }
+            } footer: { Text("About \(Int(video.megabytesPerMinute.rounded())) MB per minute of a walk. Larger video takes more space and battery. For small print, take a photo up close.") }
         }
         .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
     }

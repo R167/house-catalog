@@ -4,9 +4,6 @@ import AVFoundation
 
 enum CaptureSettings {
     enum Photo {
-        /// The long side of a saved photo: 3264 x 2448, 8 MP, of the 4032 x 3024 that the camera gives. A smaller one stays as it is. In 14 walks nothing
-        /// that could be read at 12 MP was lost, and a measure moved by 1.3 mm at most. Larger takes more space, smaller loses fine print at some point.
-        static let longestPixels = 3264
         /// 0 to 1. Fine print begins to look softer at 0.5; 0.7 keeps clear of that at less than half the bytes of the JPEG, 0.86 saved a quarter.
         static let heicQuality = 0.7
         /// A small copy inside each HEIC, by which a reader shows many photos fast. iOS makes it 320 pixels long and takes no other size. 10 KB a photo.
@@ -28,18 +25,13 @@ enum CaptureSettings {
         static let codec = AVVideoCodecType.hevc
         /// For a still of any moment between the photos. More finds a sharp one more often, and takes more space and heat.
         static let picturesPerSecond = 15
-        /// Fewer smear lettering. The bits rise and fall with the rate, so each picture stays as good: 34 MB a minute at 15.
-        static let bitsPerPicture = 300_000
-        static let bitsPerSecond = bitsPerPicture * picturesPerSecond
-        /// The height a picture is scaled down to, of the 1440 that the camera gives. Smaller ones blur a switch at 3 m.
-        static let tallestPixels = 1080
         /// A reader begins at a key picture. Longer is a little smaller, and slower to take a picture out of.
         static let keyPictureSeconds = 1
         /// What a kill of the app can cost. Shorter writes more often.
         static let mostLostSeconds = 2
         /// Pictures that may wait for the encoder, video and depth together. More hold on to ARKit's few frames, fewer leave out more.
         static let mostWaiting = 3
-        /// Copies for the encoder, 2.3 MB each.
+        /// Copies for the encoder, 2.3 MB each, 4.1 MB with large video.
         static let mostBuffers = 8
         /// The encoder belongs to the system, which takes it away at times: so many failures in a row, this far apart, and the walk goes on without video.
         static let mostFailures = 3, retrySeconds = 1.0
@@ -188,15 +180,44 @@ enum CaptureSettings {
     }
 }
 
-/// What session.json says of them: the ones that shape the files. The names say the unit.
+/// How large photos are saved. The person chooses. The camera gives 4032 x 3024, and a smaller photo stays as it is.
+enum PhotoSize: String, Choice {
+    /// 8 MP and 12 MP. In 14 walks nothing that a person could read at 12 MP was lost at 8, and a measure moved by 1.3 mm at most. In 66 photos a program read 3 % more letters at 12.
+    case standard, large
+    static let key = "photoSize", atFirst = standard
+
+    /// The long side.
+    var longestPixels: Int { switch self { case .standard: 3264; case .large: 4032 } }
+    /// The mean of 131 real photos of rooms, at `heicQuality`.
+    var megabytesPerPhoto: Double { switch self { case .standard: 1; case .large: 1.8 } }
+}
+
+/// How large the video of a walk is. The person chooses. The camera gives 1920 x 1440.
+enum VideoSize: String, Choice {
+    /// 960 x 720, 1440 x 1080 and 1920 x 1440. Photos scaled down to these sizes had 12, 47 and 67 % of the letters that a program reads at 8 MP, so small print needs a photo.
+    case small, standard, large
+    static let key = "videoSize", atFirst = standard
+
+    /// The height a picture is scaled down to; a smaller one stays as it is.
+    var tallestPixels: Int { switch self { case .small: 720; case .standard: 1080; case .large: 1440 } }
+    /// Fewer smear lettering. In a real walk these three came out equally close to the camera's picture.
+    var bitsPerPicture: Int { switch self { case .small: 165_000; case .standard: 300_000; case .large: 460_000 } }
+    /// They rise and fall with the rate, so each picture stays as good.
+    var bitsPerSecond: Int { bitsPerPicture * CaptureSettings.Video.picturesPerSecond }
+    /// The encoder keeps to its bits: real walks at 300,000 a picture took what this says.
+    var megabytesPerMinute: Double { Double(bitsPerSecond) * 60 / 8 / 1e6 }
+}
+
+/// What session.json says of them: the ones that shape the files. The names say the unit. A recording takes the size of its photos and all of its
+/// video from here, so what the file says is what was used, and a choice made during a walk counts from the next one.
 struct RecordedSettings: Codable, Equatable {
     struct Photo: Codable, Equatable {
-        var format = "heic", longest_px = CaptureSettings.Photo.longestPixels, quality = CaptureSettings.Photo.heicQuality, jpeg_quality = CaptureSettings.Photo.jpegQuality
+        var format = "heic", longest_px = PhotoSize.atFirst.longestPixels, quality = CaptureSettings.Photo.heicQuality, jpeg_quality = CaptureSettings.Photo.jpegQuality
         var thumbnail = CaptureSettings.Photo.embedsThumbnail
     }
     struct Video: Codable, Equatable {
-        var codec = CaptureSettings.Video.codec.rawValue, pictures_per_s = CaptureSettings.Video.picturesPerSecond, bits_per_s = CaptureSettings.Video.bitsPerSecond
-        var tallest_px = CaptureSettings.Video.tallestPixels, key_picture_s = CaptureSettings.Video.keyPictureSeconds
+        var codec = CaptureSettings.Video.codec.rawValue, pictures_per_s = CaptureSettings.Video.picturesPerSecond, bits_per_s = VideoSize.atFirst.bitsPerSecond
+        var tallest_px = VideoSize.atFirst.tallestPixels, key_picture_s = CaptureSettings.Video.keyPictureSeconds
     }
     struct Depth: Codable, Equatable { var maps_per_s = CaptureSettings.Depth.mapsPerSecond, fewer_maps_per_s = CaptureSettings.Depth.fewerMapsPerSecond }
     struct Mesh: Codable, Equatable { var save_every_s = CaptureSettings.Mesh.saveEverySeconds, photo_reach_m = CaptureSettings.Mesh.photoReachMeters }
@@ -211,4 +232,10 @@ struct RecordedSettings: Codable, Equatable {
         var least_s = CaptureSettings.Pins.leastSeconds, most_s = CaptureSettings.Pins.mostSeconds, moved_m = CaptureSettings.Pins.meters, turned_rad = CaptureSettings.Pins.radians
     }
     var photo = Photo(), video = Video(), depth = Depth(), mesh = Mesh(), path = Path(), compass: Compass? = Compass(), sound = Sound(), automatic_photos = Automatic(), pins = Pins()
+
+    init(photo size: PhotoSize = .atFirst, video film: VideoSize = .atFirst) {
+        photo.longest_px = size.longestPixels
+        (video.tallest_px, video.bits_per_s) = (film.tallestPixels, film.bitsPerSecond)
+    }
+    static func chosen(in defaults: UserDefaults = .standard) -> Self { .init(photo: .chosen(in: defaults), video: .chosen(in: defaults)) }
 }
