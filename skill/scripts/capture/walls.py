@@ -12,7 +12,7 @@ Writes to OUTDIR
 The frame is the capture's own: feet, turned so that the walls lie along x and y, from the lowest floor up. x and y are not those of the house. With
 --house, the place of the capture in that level of the house is looked for: then everything is in the house's frame, and the faces have the names that
 house.toml gives them. --room says in which room most of the photos were taken; without it one room alone can fit in several places. --turn takes one of
-the four ways to lay it, where the best one is wrong. --place takes a place that is known, and looks for none: the walk.npz of missed.py align, or the
+the four ways to lay it, where the best one is wrong. --place takes a place that is known, and looks for none, but for a walk that is not placed in the house yet: the walk.npz of missed.py align, or the
 capture's record from catalog_get as JSON. Walls that run along neither axis have their own list, slanted in walls.json: each as a line on the plan, from its
 left end as the walk saw it, and the openings in it count from there. A floor that is not level says so, and has "slope" in walls.json: how far it falls over
 what length once the lean of the whole scan is off it, that lean, its lower and higher end, and its height about every 3 ft, as x, y, z; its own z is the one in its middle. Where it finds the place itself, it prints the numbers for the record. z is over the floor, the lowest one; sill and head of
@@ -31,11 +31,14 @@ if __name__ == "__main__":
 import numpy as np
 from PIL import Image, ImageDraw
 
+import alone
 import checked
+import drift
 import fusion
 import place as places
 import roomcapture
 import slope
+import together
 import upright
 
 FT = 1 / .3048
@@ -669,7 +672,9 @@ def run(s, a):
     if a.place and a.turn is not None:
         sys.exit("--place says how it is turned: leave --turn out")
     world = s.world(a.world)
-    known = places.load(a.place, s, world) if a.place else None
+    known, slid = places.load(a.place, s, world) if a.place else None, None
+    if known and a.house and not {"x", "y"} <= set(known.held):             # put right by itself, or along its own walls: where it lies in the house is still to be found
+        known, slid = None, known
     a.out.mkdir(parents=True, exist_ok=True)
     cloud = fusion.kept(s, world)
     p, n = cloud["p"], cloud["n"]
@@ -678,6 +683,8 @@ def run(s, a):
     except NoFloor:
         slope.keep(s, world, [])
         return print("No depth map of this capture shows a floor, so there is no picture or list of its walls. Its photos can be measured all the same: point, box and quad go by what is in them.")
+    if slid and slid.drift is not None:
+        known.drift = together.on(places.Place(known.turn - slid.turn, [0, 0, 0]), slid).drift
     rows, slanted, holes = doc["faces"], doc["slanted"], doc["openings"]
     (a.out / "walls.json").write_text(json.dumps(doc, indent=1))
     (a.out / "distances.toml").write_text(rows_of(rows, names, a.scale, s.info["id"]))
@@ -696,9 +703,19 @@ def run(s, a):
             print(f"{name} at {c['z']:.2f}, {c['square_feet']:.0f} sq ft, x {c['x'][0]:.1f} to {c['x'][1]:.1f}, y {c['y'][0]:.1f} to {c['y'][1]:.1f}" + fallen(c.get("slope")))
     if known:
         places.save(a.out / "walk.npz", known, s, p, n, cloud.get("c"))
-    if known and not a.place:
+    if known and (slid or not a.place):
         off = sorted(abs(r["off_in"]) for r in rows if "face" in r)
         print("\n" + "\n".join(places.record(known, f"{len(off)} walls, typically {np.median(off):.1f} in off, the worst {off[-1]:.1f} in" + ", NOT CERTAIN, so do not record it yet: settle the lines in capitals above" * (not certain) if off else "no wall", places.elsewhere(s, world))))
+    say_doubled(s, world)
+
+
+def say_doubled(s, world):
+    """Whether the walk saw its walls twice, in two places. Not where its drift is taken out already"""
+    share = None if s.drift is not None else alone.doubled(drift.looks(s, world, places.Place(0, [0, 0, 0]), rate=.5))
+    if share is not None and share < alone.DOUBLE:
+        print(f"\nWALLS LIE DOUBLE: of the walls seen again {alone.APART:.0f} seconds later or more, only {100 * share:.0f}% lie where they lay, as the phone lost its way. A face above can be one wall drawn twice: take no size from this. Put the walk right first, "
+              "in the background, half a minute or more (onto a model of the house if there is one: missed.py align --help):\n"
+              f"  roomcapture.py fuse {s.path} cloud.ply\n  missed.py align {s.path} cloud.ply walk.npz --drift\n  roomcapture.py walls {s.path} OUTDIR --place walk.npz")
 
 
 def survey(s, world, p, n, known, a):

@@ -61,7 +61,8 @@ Run it in the background, read the first part of its output, and go on with the 
    off by nearly twice as much. Draw the depth, or look at large pictures, only for a place where these commands
    do not answer the question: see "The depth of one place".
 4. **Take the drift out.** The phone's track can drift about 5 cm across a few
-   rooms, so a wall seen early and late shows up twice. Move the photos slightly
+   rooms, so a wall seen early and late shows up twice. Where `start` says `WALLS LIE DOUBLE`, use
+   `align --drift` ("A long walk slides away" below). Otherwise move the photos slightly
    until each wall is one line. Do not use laser readings for it. Raw positions
    from a long walk are only as good as that drift.
 5. **Line it up with the plan**, walls first, then known things as a check. Its record may already
@@ -246,6 +247,7 @@ marks that lie right at one end of the walk and wrong at the other, or as little
 ```bash
 $PY -I $M align house.glb CAPTURE.zip cloud.ply walk.npz --place record.json --drift
 $PY -I $M align placed.npz SECOND.zip cloud2.ply walk2.npz --floor 0 --at X0 X1 Y0 Y1      # on another walk
+$PY -I $M align CAPTURE.zip cloud.ply walk.npz --drift                                      # there is no model yet
 ```
 
 `--drift` moves each few seconds of the walk onto the model by themselves and keeps the moves in `walk.npz`.
@@ -262,6 +264,22 @@ $PY -I $M align placed.npz SECOND.zip cloud2.ply walk2.npz --floor 0 --at X0 X1 
   `--place walk.npz` and once with the place as it was, and see which fits a corner, a door edge or a post.
 
 It can take two minutes: run it in the background.
+
+**Without a model** `--drift` lays each few seconds of the walk on what the walk itself saw at other times. `start` and
+`walls` say `WALLS LIE DOUBLE`, with the commands, where a walk needs that: do it before you take any size, face or room outline
+from it. Then give `walk.npz` as `--place` to `walls`, `point` and the others. Its walls run along x and y; with a `--face` along each
+axis it has its place in the house too. What to know:
+
+- **It makes the walk agree with itself. That is no proof that it is right.** A slide that nothing seen again contradicts stays in. Compare
+  one long distance through the house with a laser reading.
+- It needs walls that were seen again at least 21 seconds later. When you record a house without a model, end where you began, and go
+  through each room twice. One pass down a street or around a garden cannot be put right this way.
+- `not held` is a guess here too, and names the photo to look at. `STILL DOUBLE about second 240` means: no size from there.
+- It makes no wall square and no floor level, so what is crooked or has a step stays so. Two surfaces that look the same way and lie less than
+  a foot apart, one seen only early and one only late, can still be drawn toward each other: look at a photo of such a place.
+- `NO DRIFT TO SPEAK OF` and `NOT PUT RIGHT` leave the walk as it was. After the second, the phone slid by more than this can follow:
+  use only sizes from one photo or one room, or walk again in shorter pieces and `join` them.
+- `join` takes each walk as it was recorded, without these moves. Once there is a model, run `--drift` again with it.
 
 It prints the record for the catalog: the four numbers, and `frame_moves`, which is how far the phone had slid at some
 seconds of the walk. Record both together, and the 3D view puts each photo where it was taken. A record saved

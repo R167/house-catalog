@@ -1,4 +1,5 @@
-"""How far a phone lost its way during a long walk, second by second, and the walk put right by it. Used by `missed.py align --drift`.
+"""How far a phone lost its way during a long walk, second by second, and the walk put right by it. Used by
+`missed.py align --drift` where there is a model or a placed walk; alone.py does it without.
 
 ARKit's idea of where it is slides by an inch or two in a room, and by feet over some minutes outdoors or along glass. One place for the
 whole walk is then right for no part of it. Here each few seconds of the recording get a small move of their own, so that their depth
@@ -26,10 +27,10 @@ WORTH, OFF = 25, .12                        # a map counts for as many free read
 MOST = 4800                                 # moves at most: four hours. A walk may come from anybody, and its seconds say anything
 
 
-def looks(s, world, place):
+def looks(s, world, place, rate=MAPS):
     """Depth maps all along the walk, thinned, in house feet: second, eye, points and the way that each looks"""
     has = "frames.jsonl" in s.names and "depth.bin" in s.names
-    maps = fusion.stream_maps(s, world, rate=MAPS) if has else fusion.still_maps(s, world)
+    maps = fusion.stream_maps(s, world, rate=rate) if has else fusion.still_maps(s, world)
     rng, out = np.random.default_rng(0), []
     for m in maps:
         p, n, w = m.points()
@@ -56,6 +57,20 @@ def main_ways(N):
         of[first] = len(ways)                                              # also where it has no direction, or this would never end
         ways.append(w)
     return np.array(ways), of[cell]
+
+
+def held_only(v, way, m, stand, ways):
+    """The ways v that the matched points look, without the part along a direction of the plan in which their map is not held. Each map is asked about
+    the way that most of it faces, and about that across it. way: which of the main ways each has; m: its map; stand: how much that stands upright each map saw"""
+    plan = ways[:, :2] / np.maximum(np.linalg.norm(ways[:, :2], axis=1), 1e-9)[:, None]
+    level = np.hypot(v[:, 0], v[:, 1]) > ASKEW
+    main = np.bincount(m[level] * len(ways) + way[level], minlength=len(stand) * len(ways)).reshape(len(stand), -1).argmax(1)
+    out = v * [0, 0, 1]
+    for d in (plan[main], plan[main][:, ::-1] * [-1, 1]):
+        part = np.einsum("ij,ij->i", v[:, :2], d[m])
+        holds = np.bincount(m, abs(part) > ASKEW, len(stand)) > LEAST * stand
+        out[:, :2] += (part * holds[m])[:, None] * d[m]
+    return out
 
 
 def find(maps, V, N):
@@ -90,7 +105,6 @@ def find(maps, V, N):
     b = (T - at[i]) / (at[i + 1] - at[i])
     tree, x = cKDTree(np.c_[V, N * 1.5]), np.zeros((n, 4))
     ways, way = main_ways(N)
-    plan = ways[:, :2] / np.maximum(np.linalg.norm(ways[:, :2], axis=1), 1e-9)[:, None]
     slides = np.array(SLIDES) * np.sqrt((at[1] - at[0]) / EVERY)
 
     def moved(x, seen):
@@ -115,18 +129,6 @@ def find(maps, V, N):
                 x = step(x, r, far, seen)
         return x
 
-    def held_only(v, way, m, stand):
-        """The ways v that the matched points look, without the part along a direction of the plan in which their map is not held. Each map is asked about
-        the way that most of it faces, and about that across it"""
-        level = np.hypot(v[:, 0], v[:, 1]) > ASKEW
-        main = np.bincount(m[level] * len(ways) + way[level], minlength=len(maps) * len(ways)).reshape(len(maps), -1).argmax(1)
-        out = v * [0, 0, 1]
-        for d in (plan[main], plan[main][:, ::-1] * [-1, 1]):
-            part = np.einsum("ij,ij->i", v[:, :2], d[m])
-            holds = np.bincount(m, abs(part) > ASKEW, len(maps)) > LEAST * stand
-            out[:, :2] += (part * holds[m])[:, None] * d[m]
-        return out
-
     def asks(x, r, seen, held=False):
         """What the maps ask of the moves: blocks on the diagonal, beside it, and the right side. held: only by what holds"""
         of, eye, _, W, many = seen
@@ -134,7 +136,7 @@ def find(maps, V, N):
         k, j, e, p = near(x, r, seen)
         u, v, m = p[k] - eye[k], N[j], of[k]
         if held:
-            v = held_only(v, way[j], m, np.bincount(of, np.hypot(W[:, 0], W[:, 1]) > ASKEW, len(maps)))
+            v = held_only(v, way[j], m, np.bincount(of, np.hypot(W[:, 0], W[:, 1]) > ASKEW, len(maps)), ways)
         J = np.c_[v, u[:, 0] * N[j, 1] - u[:, 1] * N[j, 0]]
         w = 1 / (1 + (e / max(r / 3, OFF)) ** 2) * (WORTH / many[m]) / max(OFF, r / 4) ** 2
         JJ = np.zeros((len(maps), 4, 4))
@@ -192,16 +194,18 @@ def loose(held):
     return plan + [a for a, i in (("z", 2), ("turn", 3)) if held[i, i] < 1]
 
 
-def say(moves, T, before, after, held, photos=()):
-    """photos: (number, second). Beside each large move stands the one to look at, held or not: what is known can be wrong too"""
-    print("  second       x       y       z    turn   walls on it: before  after   (feet, degrees; a move not held goes by its neighbours, or by small slopes of a wall, and may be wrong. Along 30 degrees: from x toward y)")
+def say(moves, T, before, after, held, photos=(), alone=False):
+    """alone: the walk was laid on itself, not on what is known. photos: (number, second). Beside each large move stands the one to look at, held or not: what is known can be wrong too"""
+    print(f"  second       x       y       z    turn   walls {'that agree' if alone else 'on it'}: before  after   (feet, degrees; a move not held goes by its neighbours, or by small slopes of a wall, and may be wrong. Along 30 degrees: from x toward y)")
     half, free = (moves[1, 0] - moves[0, 0]) / 2, 0
     for (at, x, y, z, turn), strong in zip(moves, held):
         k = (abs(T - at) <= half) & ~np.isnan(before)
         what = loose(strong)
         free += any(w not in ("z", "turn") for w in what)
-        print(f"{at:8.0f} {x:+7.2f} {y:+7.2f} {z:+7.2f} {np.degrees(turn):+7.2f}" + (f"{100 * before[k].mean():18.0f}% {100 * after[k].mean():5.0f}%" if k.any() else f"{'no wall seen':>25}") + (f"   not held: {', '.join(what)}" if what else "") + (f"   LOOK AT photo {min(photos, key=lambda p: abs(p[1] - at))[0]}" if photos and np.linalg.norm([x, y, z]) > LARGE else ""))
-    if photos and (np.linalg.norm(moves[:, 1:4], axis=1) > LARGE).any():
+        print(f"{at:8.0f} {x:+7.2f} {y:+7.2f} {z:+7.2f} {np.degrees(turn):+7.2f}" + (f"{100 * before[k].mean():18.0f}% {100 * after[k].mean():5.0f}%" if k.any() else f"{'no wall seen again' if alone else 'no wall seen':>25}") + (f"   not held: {', '.join(what)}" if what else "") + (f"   LOOK AT photo {min(photos, key=lambda p: abs(p[1] - at))[0]}" if photos and (any(w not in ("z", "turn") for w in what) if alone else np.linalg.norm([x, y, z]) > LARGE) else ""))
+    if photos and alone and free:
+        print("Moves that are not held have the nearest photo beside them. Measure a corner or a door edge in it with point, with this walk.npz, and again in a photo of the same thing from another time: both have to give one place")
+    if photos and not alone and (np.linalg.norm(moves[:, 1:4], axis=1) > LARGE).any():
         print(f"Moves of over {LARGE} ft have the nearest photo beside them. Lay the model over it, with this walk.npz and with the place as it was, and keep what fits a corner or a door better: roomcapture.py over")
     if free:
         print(f"{free} of {len(moves)} moves were not held in every direction of the plan, as beside one long wall: along that they are a guess, from the moves around them or from small slopes of the wall, and may be off by half a foot and more. Check such a stretch with a photo that shows a corner or a door")

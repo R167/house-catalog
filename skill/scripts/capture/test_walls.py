@@ -10,6 +10,7 @@ from PIL import Image
 
 import fusion
 import made
+import place as places
 import walls
 from checked import Broken
 from place import Place
@@ -339,7 +340,7 @@ def test_one_map_that_looks_through_a_window(monkeypatch):
     m = fusion.Map(0, cam, np.tile(np.where(abs(x - 3) < .2, 0, 1000 * z), (48, 1)).astype("<u2"), None)
     monkeypatch.setattr(fusion, "still_maps", lambda s, world: iter([m]))
     f, away = face(), face(at=1., sign=-1, way="-y")
-    walls.look_through(Some(names=set(), problems=[]), "w", [(walls.Frame(0, 0), [f, away])])
+    walls.look_through(Some(names=set(), drift=None, problems=[]), "w", [(walls.Frame(0, 0), [f, away])])
     share = lambda what, a, b: f[what][round(a / .05):round(b / .05)].sum() / max(f["seen"][round(a / .05):round(b / .05)].sum(), 1)
     assert share("through", 1.3, 1.7) == 1 and share("through", 2, 2.7) == 0
     assert share("blind", 2.9, 3.1) == 1 and share("blind", 1, 2.7) == 0
@@ -538,7 +539,7 @@ def cut_room():
 def walked(left):
     """That room as the phone has it, which began at 20, 35, 5 and was turned to the left by so many degrees; and a capture without photos"""
     p, n = cut_room()
-    return Some(info=dict(id="made-up"), stills={}, names=set(), planes=lambda world: [], problems=[], usable=lambda world: [], main_world=lambda: "w", world=lambda id: id or "w"), made.at(p, left), (made.at(n + [20, 35, 5], left)) / .3048
+    return Some(info=dict(id="made-up"), stills={}, names=set(), drift=None, planes=lambda world: [], problems=[], usable=lambda world: [], main_world=lambda: "w", world=lambda id: id or "w"), made.at(p, left), (made.at(n + [20, 35, 5], left)) / .3048
 
 
 def asked(**more):
@@ -656,6 +657,30 @@ def test_what_walls_writes(house, monkeypatch, tmp_path, capsys):
         assert np.allclose([z["P"].min(0), z["P"].max(0)], [[10, 30, 1], [22, 46, 9]], atol=.07)
     said = capsys.readouterr().out
     assert "Hardly" not in said and '"frame_rotation": 270.0' in said and "NOT CERTAIN" not in said and "x1   W+0.0 in" in said and "ceiling at 8.00, 19" in said and "s1   askew: from 16.0" in said and "and more of x1" in said and "and more of s1" in said
+
+
+def test_a_walk_put_right_by_itself_is_still_looked_for_in_the_house(house, monkeypatch, tmp_path, capsys):
+    """its file holds no place in the house, so its moves are turned with it: 90 degrees of the walk, less the 30 of its own file"""
+    s, p, n = walked(90)
+    monkeypatch.setattr(fusion, "kept", lambda s, world: dict(p=p, n=n))
+    monkeypatch.setattr(places, "load", lambda *_: places.Place(np.radians(30), [0, 0, 0], "z", "w", np.array([[0., 1, 0, 0, 0], [9, 0, 2, .1, .02]])))
+    (tmp_path / "house.toml").write_text("")
+    monkeypatch.setattr(walls, "say_doubled", lambda *_: None)
+    walls.run(s, asked(out=tmp_path / "out", house=tmp_path, level="main", place="walk.npz"))
+    with np.load(tmp_path / "out" / "walk.npz") as z:
+        turn = z["th"] - np.radians(30)
+        assert np.allclose(z["P"].max(0), [22, 46, 9], atol=.07) and str(z["held"]) == "xyz"
+        assert np.allclose(z["drift"], [[0, np.cos(turn), np.sin(turn), 0, 0], [9, -2 * np.sin(turn), 2 * np.cos(turn), .1, .02]])
+    assert "frame_moves" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("share, bent, says", [(.4, None, True), (.9, None, False), (None, None, False), (.4, "put right already", False)])
+def test_walls_that_lie_double_are_said(monkeypatch, capsys, share, bent, says):
+    monkeypatch.setattr(walls.drift, "looks", lambda *_, **__: [])
+    monkeypatch.setattr(walls.alone, "doubled", lambda maps: share)
+    walls.say_doubled(Some(drift=bent, path="walk.zip"), "w")
+    said = capsys.readouterr().out
+    assert ("WALLS LIE DOUBLE" in said and "missed.py align walk.zip cloud.ply walk.npz --drift" in said) == says and bool(said) == says
 
 
 # ---- a floor that is not level

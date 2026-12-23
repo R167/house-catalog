@@ -176,10 +176,26 @@ def walk_of(capture,cloud):
         d,i=cKDTree(P).query(MP[::50],distance_upper_bound=.15); j=np.isfinite(d)
         if j.any() and np.median(np.einsum('ij,ij->i',MN[::50][j],N[i[j]]))<0: MN=-MN
         src=np.r_[src,np.ones(len(MP),'u1')]; P=np.r_[P,MP]; N=np.r_[N,MN]; C=None if C is None else np.r_[C,np.full((len(MP),3),150,'u1')]
-    if fl is None:                             # the lowest large level surface
-        z=P[N[:,2]>.95,2]; found=peaks(z,z.min()-.1,z.max()+.1)[0] if len(z) else []
-        fl=min((p[0] for p in found if p[1]>.2*max(q[1] for q in found)),default=None)
-    return P,N,C,src,fl,of
+    return P,N,C,src,lowest(P,N) if fl is None else fl,of
+
+def lowest(P,N):
+    "the height of the lowest large level surface, or None"
+    z=P[N[:,2]>.95,2]; found=peaks(z,z.min()-.1,z.max()+.1)[0] if len(z) else []
+    return min((p[0] for p in found if p[1]>.2*max(q[1] for q in found)),default=None)
+
+def by_itself(session,of,P,N,C,src,fl):
+    "a walk that slid, laid on what it saw itself at other times, before it has any place: its cloud again, its floor, and how the phone drifted as Place takes it, or None where it is left as it was"
+    import alone,drift,fusion,place as places
+    pl=places.Place(0,[0,0,0],world=of['world']); maps=drift.looks(session,of['world'],pl)
+    if len(maps)<3: stop('the capture has too little sure depth to follow a drift through it')
+    moves,T,each,now,strong,before,after,why=alone.find(maps); words=lambda v: ', '.join(f'{100*s:.0f}% of the {n}' for s,n in zip(v,('walls','floors and ceilings')) if s==s) or 'nothing'
+    print(f'\ndrift, from {len(maps)} depth maps: of what was seen again {alone.APART:.0f} seconds later or more, {words(before)} lie where they lay'+('' if why else f', and {words(after)} with the moves'))
+    if why: print(why+'. The walk is left as it was'); return P,N,C,src,fl,None
+    drift.say(moves,T,each,now,strong,[(x.id,x.t) for x in session.stills.values() if x.world==of['world']],alone=True)
+    if after[0]<alone.ENOUGH and (bad:=[t for t,s in zip(T,now) if s<.6]): print('STILL DOUBLE about second '+', '.join(f'{t:.0f}' for t in bad)+': take no size from there')
+    pl.drift=moves; session.bend(pl); c=fusion.kept(session,of['world'],colours=C is not None); P,N=pl.points(c['p']),pl.ways(c['n'])
+    print(f"The walk is put right by these moves, up to {np.linalg.norm(moves[:,1:4],axis=1).max():.1f} ft, without the phone's own mesh, which cannot be. x and y here are the phone's, not yet those of the place below.\nIT AGREES WITH ITSELF, WHICH IS NO PROOF THAT IT IS RIGHT: a slide that nothing seen again contradicts is still in it. Check a long distance with a laser, and lay the walk on the model once there is one.")
+    return P,N,c.get('c'),np.zeros(len(P),'u1'),lowest(P,N),moves
 
 def heading(N):
     "the turn of the walls from the axes in degrees, 0 to 90"
@@ -389,12 +405,14 @@ def align(opt):
     if not out.endswith('.npz') or len(got['cloud'])!=1 or len(got['model'])>1 or len(other)>1: stop('align takes the model (.glb), or another walk that is placed (.npz, and its capture too if you have it), if there is one, the capture (.zip or its folder) if there is one, the cloud of roomcapture.py fuse (.ply), and last the file to write (.npz)')
     model,capture=(got['model'] or [None])[0],(other or [None])[0]; known=[known_of(f) for f in opt.face or []]
     import place as places
-    if opt.drift and not (model and capture): stop('--drift needs the capture, and a model or another placed walk to lay it on')
+    if opt.drift and not capture: stop('--drift needs the capture, as each second of it has to be moved')
+    if opt.drift and opt.place and not model: stop('--drift with --place lays the walk on the model or on another placed walk: give that. Without one leave --place out, and the walk is laid on itself')
     if opt.place and (model and not opt.drift or known or opt.init): stop('--place says where the walk lies: leave the model, --face and --init out. Only --drift takes a model beside it')
     if model and not opt.place and (opt.floor is None or not (opt.at or opt.init)): stop('with a model, align needs --floor, the height of the floor walked on, and --at, a box that holds the middle of the walk')
     if opt.at and not (opt.at[0]<opt.at[1] and opt.at[2]<opt.at[3]): stop('--at is X0 X1 Y0 Y1, the smaller number first')
     if opt.floor is None: opt.floor=next((v for a,sg,v in known if a==2 and sg>0),0.)
-    P,N,C,src,fl,of=walk_of(capture,got['cloud'][0]); others,session=of.pop('others',[]),of.pop('session',None); print("Feet. Inches where it says in.")
+    P,N,C,src,fl,of=walk_of(capture,got['cloud'][0]); others,session=of.pop('others',[]),of.pop('session',None); print("Feet. Inches where it says in."); own=None
+    if opt.drift and not model: P,N,C,src,fl,own=by_itself(session,of,P,N,C,src,fl)
     if fl is None: print('WARNING: no floor was seen: z is 0 where the phone began'); fl=opt.floor
     there=places.load(opt.place) if opt.place else None
     if there and there.world and of.get('world',there.world)!=there.world: stop(f"{opt.place} holds for world {there.world} of the walk, and this cloud is of {of['world']}")
@@ -438,15 +456,16 @@ def align(opt):
             if bad and r is not second: print(f'WARNING: this place is not certain: {bad}. Look at it in a cut'); doubt.append('NOT CERTAIN, so do not record it yet: '+bad)
     if lost: print(f'NO PLACEMENT YET: {lost}. The file is written for a look at --init in a cut')
     pl=places.Place(th,t,''.join(sorted(held)),of.get('world')); slid=[]
+    if own is not None: pl.drift=np.c_[own[:,:1],rot(own[:,1:4],th),own[:,4:]]; slid=[f'the phone drifted by up to {np.linalg.norm(own[:,1:4],axis=1).max():.1f} ft, which frame_moves puts right by what the walk saw twice, not by a model']
     if session: import drift,fusion
     def straight(moves):
         "the cloud again, with each camera moved back to where it was"
         pl.drift=moves; session.bend(pl); c=fusion.kept(session,of['world'],colours=C is not None); return pl.points(c['p']),pl.ways(c['n']),c.get('c'),np.zeros(len(c['p']),'u1')
-    if session: drift.say_heights(session,of['world'],[f.y for f in session.floors(of['world']) if f.slope is None])
+    if session and own is None: drift.say_heights(session,of['world'],[f.y for f in session.floors(of['world']) if f.slope is None])
     if there and there.drift is not None and not opt.drift:
         if not session: stop(f'{opt.place} says how the walk drifted: give the capture too, as each second of it has to be moved')
         H,HN,C,src=straight(there.drift); print("The walk is put right by the moves in it, without the phone's own mesh, which cannot be")
-    if opt.drift:
+    if opt.drift and model:
         maps=drift.looks(session,of['world'],pl)
         if len(maps)<3: stop('the capture has too little sure depth to follow a drift through it')
         moves,T,before,after,strong=drift.find(maps,*surfaces(model)); print(f'\ndrift, from {len(maps)} depth maps: {100*np.nanmean(before):.0f}% of the walls that they show lie on {model}, and {100*np.nanmean(after):.0f}% with the moves'); drift.say(moves,T,before,after,strong,[(x.id,x.t) for x in session.stills.values() if x.world==of['world']])
@@ -758,6 +777,7 @@ def main():
   missed.py align CP-3.zip cloud.ply closet.npz --face 'x+=12.5' --face 'x-=15.5' --face 'y-=-3'  by walls that are known: a closet, one photo
   missed.py align CP-3.zip cloud.ply walk.npz --place cp3.json                                    where the catalog's record says it is
   missed.py align house.glb CP-3.zip cloud.ply walk.npz --place cp3.json --drift                  a long walk that slides: each few seconds by themselves
+  missed.py align CP-3.zip cloud.ply walk.npz --drift                                             the same without a model: they are laid on what the walk saw twice
   missed.py align walk.npz CP-4.zip cloud4.ply walk4.npz --floor 0 --at 5 20 -20 -5               by another walk that is placed
   missed.py align a.npz A.zip B.zip cloud.ply b.npz --floor 0 --at 5 20 -20 -5                 the same, and the cameras of both say whether they look through walls
   missed.py align CP-3.zip cloud.ply room.npz                                                      no place in the house: walls along x and y, z over the floor
@@ -765,7 +785,7 @@ def main():
 The files may come in any order, but for OUT.npz, which is last. Without the zip there is no phone mesh. With a model and --face, the model finds the place and the faces correct it.""")
     a.add_argument('files',nargs='+',metavar='FILE',help='[MODEL.glb | PLACED.npz [ITS_CAPTURE.zip]] [CAPTURE.zip] CLOUD.ply OUT.npz')
     a.add_argument('--floor',type=float,metavar='Z',help='height in the house of the floor walked on, in feet; needed with a model, else 0'); a.add_argument('--at',type=float,nargs=4,metavar=('X0','X1','Y0','Y1'),help='box in the house that holds the middle of the walk; needed with a model')
-    a.add_argument('--face',action='append',metavar="'x+=12.5'",help='a surface whose place is known: axis, side it looks to, place in feet. May be given several times'); a.add_argument('--place',metavar='FILE',help="where the walk lies, if that is known: the capture's record from catalog_get as JSON with frame_x, frame_y, frame_z and frame_rotation, or a walk.npz. Then nothing is fitted"); a.add_argument('--init',type=float,nargs=3,metavar=('DEG','X','Y'),help='turn and move to begin with, as align prints them: no search'); a.add_argument('--drift',action='store_true',help='a long walk slides away from its place by inches, or by feet outdoors: moves each few seconds of it onto the model or the other walk by itself. Along a long wall nothing holds a walk, and it says where. Needs the capture, and can take two minutes: run it in the background')
+    a.add_argument('--face',action='append',metavar="'x+=12.5'",help='a surface whose place is known: axis, side it looks to, place in feet. May be given several times'); a.add_argument('--place',metavar='FILE',help="where the walk lies, if that is known: the capture's record from catalog_get as JSON with frame_x, frame_y, frame_z and frame_rotation, or a walk.npz. Then nothing is fitted"); a.add_argument('--init',type=float,nargs=3,metavar=('DEG','X','Y'),help='turn and move to begin with, as align prints them: no search'); a.add_argument('--drift',action='store_true',help='a long walk slides away from its place by inches, or by feet outdoors: moves each few seconds of it onto the model or the other walk by itself; without either, onto what the walk itself saw at other times. Along a long wall nothing holds a walk, and it says where. Needs the capture, and can take two minutes: run it in the background')
     a=s.add_parser('join',formatter_class=argparse.RawDescriptionHelpFormatter,help='several walks beside each other, without a model',description="""Places walks of one storey beside each other, and writes OUTDIR/CAPTURE.npz for each, as align does.
 
   missed.py join placed A.zip B.zip C.zip                                       no place in the house: the largest walk lies along x and y

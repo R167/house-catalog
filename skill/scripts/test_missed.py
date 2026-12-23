@@ -397,9 +397,32 @@ def test_a_walk_that_slid_is_laid_on_the_model(files, align, monkeypatch):
     assert "drifted by up to 1.5 ft" in said and abs(z["P"] - w.P).max() < .01
 
 
+def test_a_walk_that_slid_is_laid_on_itself_where_there_is_no_model(align, monkeypatch):
+    """what alone.py finds is tested beside it. Here: its moves are in the phone's frame, and the file has them in the one where the walls run along the axes, with the cloud that was made with them"""
+    import alone
+    import drift
+    import fusion
+    w = cloud(*room())
+    P, N = begun(w.P, w.N)
+    bent, moves = [], np.array([[0, 0, 0, 0, 0], [9, 1, 0, .2, .01]])
+    session = SimpleNamespace(floors=lambda world: [], bend=bent.append, stills={})
+    monkeypatch.setattr(drift, "looks", lambda *_: [0] * 3)
+    monkeypatch.setattr(drift, "say_heights", lambda *_: None)
+    metres = lambda v: np.c_[v[:, 0], v[:, 2], -v[:, 1]]                    # as the phone counts
+    monkeypatch.setattr(fusion, "kept", lambda s, world, colours: dict(p=metres(P + [0, 0, .5]) / missed.F, n=metres(N), c=np.zeros(P.shape, "u1")))
+    for why, after in (("NO DRIFT", [.4, .4]), (None, [.8, .9])):
+        monkeypatch.setattr(alone, "find", lambda *_: (moves, np.array([1., 5]), np.array([.4, .4]), np.array([.9, .5]), np.array([np.eye(4) * 9] * 2), [.4, np.nan], after, why))
+        said, z = align(w, "walk.zip", drift=True, floor=None, at=None, of=dict(capture="made-up", world="w-a", session=session))
+        assert ("drift" in z) == bool(bent) == (why is None) and str(z["held"]) == "z" and "40% of the walls lie where they lay" in said
+    assert "STILL DOUBLE about second 5:" in said and "NO PROOF" in said
+    c, s = np.cos(z["th"]), np.sin(z["th"])
+    assert np.allclose(z["drift"], [[0, 0, 0, 0, 0], [9, c, s, .2, .01]])
+    assert np.percentile(z["P"][:, 2], 5) == pytest.approx(0, abs=.03) and missed.heading(z["N"]) % 89.9 < .2      # its floor is that of the new cloud
+
+
 @pytest.mark.parametrize("names, more, why", [
     (["cloud.ply"], {}, "last the file to write"), (["house.glb", "cloud.ply", "w.npz"], dict(floor=None), "needs --floor"), (["house.glb", "cloud.ply", "w.npz"], dict(at=None), "needs --floor"), (["none.zip", "cloud.ply", "w.npz"], {}, "no capture none.zip"),
-    (["cloud.ply", "w.npz"], dict(face=["x=3"]), "cannot read the face"), (["cloud.ply", "w.npz"], dict(at=[5, 4, 0, 1]), "smaller number first"), (["house.glb", "cloud.ply", "w.npz"], dict(place="walk.npz"), "leave the model"), (["house.glb", "cloud.ply", "w.npz"], dict(drift=True), "--drift needs the capture")])
+    (["cloud.ply", "w.npz"], dict(face=["x=3"]), "cannot read the face"), (["cloud.ply", "w.npz"], dict(at=[5, 4, 0, 1]), "smaller number first"), (["house.glb", "cloud.ply", "w.npz"], dict(place="walk.npz"), "leave the model"), (["house.glb", "cloud.ply", "w.npz"], dict(drift=True), "--drift needs the capture"), (["walk.zip", "cloud.ply", "w.npz"], dict(drift=True, place="walk.npz"), "laid on itself")])
 def test_what_align_refuses(monkeypatch, names, more, why):
     monkeypatch.setattr(missed, "ply", lambda f: (np.zeros((2000, 3)), np.zeros((2000, 3)), None))
     with pytest.raises(SystemExit, match=why):

@@ -12,7 +12,7 @@ The toolkit is this skill as a folder: its pages, its scripts and an example hou
 | Look through a whole walk: speech, photos on one sheet, its walls | `capture/roomcapture.py start` | `house_measure`: sizes and heights in one photo |
 | Take the walls, openings and heights out of a walk, make one cloud of its depth | `capture/roomcapture.py walls`, `fuse` | |
 | Take frames out of a walk's video | `capture/roomcapture.py frames` | `house_look`: the photos |
-| Place a walk or one photo in the house, by the model, another walk or walls that are known; put a walk right that slid | `missed.py align`, with `--drift` | |
+| Place a walk or one photo in the house, by the model, another walk or walls that are known; put a walk right that slid, also without a model | `missed.py align`, with `--drift` | |
 | Place several walks of a storey beside each other, without a model | `missed.py join` | |
 | Measure in house feet: on a known wall, one point in several photos, a box | `capture/roomcapture.py ask` with `--place` | `house_measure`: in one photo |
 | See the model over a photo, and what of it is behind many pixels | `capture/roomcapture.py ask --model` | `house_draw`: the model alone |
@@ -106,6 +106,7 @@ Measured in a Linux container with 4 processors, with the optional package:
 | `depth` of the whole walk | 55 s | 40 s | 2 min |
 | `missed.py align` without the package | | | 40 s |
 | `missed.py align --drift` without the package | | | 2 min |
+| the same without a model | | | 35 s |
 | `missed.py find` without the package | | | 1.5 min |
 
 The time depends on how much was seen, not only on the length. `sees` takes about 1 s for each minute of the walk, `faces` up to 20 s

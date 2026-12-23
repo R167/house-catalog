@@ -209,7 +209,7 @@ Output shows the inside of a house, so write it to a folder outside git.
   was, who shows a place, pictures out of the video. Others say what the depth holds, and make one cloud and the walls. All in feet of the house
   once the walk is placed. `--help` lists them, `COMMAND --help` says more.
 
-- `scripts/missed.py`: places a walk in the house, also one that slid on its way (`align`), or several beside each other without a model (`join`), says where a surface
+- `scripts/missed.py`: places a walk in the house, also one that slid on its way, with a model or without (`align`), or several beside each other without a model (`join`), says where a surface
   is in it (`face`) and how far the model's walls are off (`faces`), lists what the
   clouds of all walks show and neither the model nor a record draws (`find`), and
   draws a slice of a cloud, over the model or alone (`cut`). `--help` works for each.

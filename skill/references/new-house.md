@@ -68,6 +68,8 @@ plan from its left end as the walk saw it, the way it looks, its length. The ope
 
 A floor that is not level is marked `THIS FLOOR IS NOT LEVEL`: [walks.md](walks.md), "A floor that is not level".
 
+- **`WALLS LIE DOUBLE`** at the end means that the phone lost its way on a long walk. Take nothing from the list. Run the
+  commands that it prints, and go on with the walls that come out then: [walks.md](walks.md), "A long walk slides away".
 - **First run, no house yet.** The frame is the capture's own, and x and y can be
   swapped or turned against the house. Take lengths from it, not places.
 - **Second run.** Give it the description and the room where most of the photos
