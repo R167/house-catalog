@@ -33,6 +33,9 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     @Published private(set) var welcome = Engine.canAsk && (Engine.camera == .notDetermined || Engine.microphone == .undetermined)
     @Published private(set) var cameraOff = false   // refused: nothing can be recorded
     @Published private(set) var microphoneOff = false       // refused: walks are recorded without sound
+    @Published private(set) var paused = false      // a call, or another app: ARKit gives no frames
+    @Published private(set) var hint = ""
+    @Published private(set) var review: ScanReview? // after Stop, while the walk still records: what to go back to
     @Published var finishing: Set<String> = []      // sessions still being wrapped up
     /// Told before a walk begins, and once it is saved: nothing else may take the disk, the memory or the radio then.
     @MainActor var walking: ((Bool) -> Void)?
@@ -47,6 +50,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
 
     private(set) var session = ARSession()
     private var hasRun = false                      // since it was made
+    let dots = ScanDots()
     weak var view: ARSCNView?                       // told directly: in the background SwiftUI updates nothing
     static let supported = ARWorldTrackingConfiguration.isSupported
         && ARWorldTrackingConfiguration.supportsSceneReconstruction(.meshWithClassification)
@@ -84,6 +88,9 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     private var audio: AudioRecorder?
     private var compass: Compass?                   // walks only
     private var stream: StreamRecorder?             // walks only
+    private(set) var guide: ScanGuide?                   // walks only
+    private var stopping: UUID?                     // Stop was tapped, and the walk goes on until there is an answer
+    private var free = Int64.max, windows: [ScanWindow] = [], windowsDue = 0.0
     private var locale: Locale?
     private var policy = ContextPolicy(), pins = PinPolicy(), nextPin = 1
     private var nextID = 1
@@ -109,6 +116,8 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         started = true
         try? FileManager.default.createDirectory(at: Self.root, withIntermediateDirectories: true)
         checkStorage()
+        UIDevice.current.isBatteryMonitoringEnabled = true          // a walk notes what it took
+        dots.depth = { [weak self] in ScanDots.depth(of: self?.dots.session) }
         recoverUnfinished()
         try? FileManager.default.removeItem(at: SessionsView.exports)
         if !welcome { begin() }
@@ -137,7 +146,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
             do { try await Transcriber.prepare(l); locale = l; speech = "ready" } catch { speech = error.localizedDescription }
         }
         camera.ready = !cameraOff
-        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.flush(); self?.camera.away = true; self?.settleCamera() }
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { if self?.stopping != nil { self?.finishWalk() } }; self?.flush(); self?.camera.away = true; self?.settleCamera() }
         NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in self?.camera.away = false; self?.settleCamera() }
         guard Self.supported else { problem = "Room Capture requires an iPhone Pro with LiDAR."; settleCamera(); return }
         session.delegate = self
@@ -177,6 +186,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         session.delegate = self
         (dirty, lastFrame) = ([], nil)
         view?.session = session
+        dots.session = session
         view?.scene = SCNScene()
     }
 
@@ -201,7 +211,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     // MARK: buttons
 
     /// The big button: a photo when idle, Capture while walking.
-    @MainActor func bigButton() { mode == .idle ? takePhoto() : mode == .walk ? mark() : () }
+    @MainActor func bigButton() { review != nil ? () : mode == .idle ? takePhoto() : mode == .walk ? mark() : () }
 
     func takePhoto() {
         guard mode == .idle, camera.isOn, begin("photo") else { return }
@@ -222,6 +232,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         mode = .walk
         Awake.keep("walk", true)
         startStream()
+        startGuide()
         startCompass()
         startAudio()
     }
@@ -233,14 +244,45 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         request("mark", frame)
     }
 
+    /// Stops at once, unless something is thin: then it asks first, and records on. It never waits long: see `findSeconds` and `answerSeconds`.
     @MainActor func stopWalk() {
-        guard mode == .walk else { return }
+        guard mode == .walk, stopping == nil else { return }
         press.impactOccurred()
+        guard let guide else { return finishWalk() }
+        let asked = UUID()
+        stopping = asked
+        guide.review { found in
+            MainActor.assumeIsolated {
+                guard self.stopping == asked else { return }
+                guard let found else { return self.finishWalk() }
+                (self.review, self.hint) = (found, "")
+                guide.answered(found.places.count, "none")
+                DispatchQueue.main.asyncAfter(deadline: .now() + CaptureSettings.Feedback.answerSeconds) { if self.stopping == asked { self.finishWalk() } }
+            }
+        }
+    }
+
+    /// The two buttons of the sheet.
+    @MainActor func keepGoing() {
+        guard let review else { return }
+        guide?.answered(review.places.count, "keep_going")
+        (self.review, stopping) = (nil, nil)
+    }
+    @MainActor func finishNow() {
+        guard let review else { return }
+        press.impactOccurred()
+        guide?.answered(review.places.count, "finish")
+        finishWalk()
+    }
+
+    @MainActor private func finishWalk() {
+        guard mode == .walk else { return }
+        (review, stopping, hint, paused) = (nil, nil, "", false)
         Awake.keep("walk", false)
         mode = .idle
         audio?.stop()
         #if DEBUG && targetEnvironment(simulator)
-        if writer == nil { startedAt = nil; walking?(false) }        // nothing to save, so nobody else says that it is over
+        if writer == nil { startedAt = nil; guide = nil; walking?(false) }       // nothing to save, so nobody else says that it is over
         #endif
         end()
     }
@@ -261,6 +303,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         info.clock.started_uptime = t0
         if let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
            let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String { info.app = .init(version: v, build: b) }
+        if kind == "walk" { info.feedback = .init(battery_start: Self.battery, plugged_in: Self.pluggedIn, heat_start: ProcessInfo.processInfo.thermalState.name) }
         info.video_format = session.configuration.map { "\(Int($0.videoFormat.imageResolution.width))x\(Int($0.videoFormat.imageResolution.height))@\($0.videoFormat.framesPerSecond)" }
         do {
             let w = try SessionWriter(root: Self.root, info: info)
@@ -285,7 +328,20 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         compass = nil
         flush()
         finishing.insert(id)
-        writer = nil; transcriber = nil; audio = nil; stream = nil; startedAt = nil
+        if let guide {
+            // The writer's queue, and so before session.json is finished: it only waits for the look that is being worked on.
+            let end = (Self.battery, Self.pluggedIn, ProcessInfo.processInfo.thermalState.name), told = DispatchSemaphore(value: 0)
+            var log: FeedbackLog?
+            guide.finish(t: CACurrentMediaTime()) { log = $0; told.signal() }
+            w.update { info in
+                let start = info.feedback
+                guard told.wait(timeout: .now() + 1) == .success, var l = log else { return }
+                (l.battery_start, l.heat_start, l.battery_end, l.heat_end) = (start?.battery_start, start?.heat_start, end.0, end.2)
+                l.plugged_in = start?.plugged_in == true || end.1
+                info.feedback = l
+            }
+        }
+        writer = nil; transcriber = nil; audio = nil; stream = nil; guide = nil; startedAt = nil
         Task { @MainActor in
             if let film { await withCheckedContinuation { c in film.finish { c.resume() } } }
             await talk?.finish(limit: CaptureSettings.Sound.lastWordsSeconds)
@@ -325,6 +381,28 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         s.onError = { [weak self] m in DispatchQueue.main.async { self?.problem = "Photos and audio are saved, but some video and depth is missing: \(m)" } }
         stream = s
     }
+
+    // MARK: dots and hints
+
+    func startGuide() {
+        let g = ScanGuide(), dots = dots
+        g.onDots = { dots.show($0) }
+        (guide, windows, windowsDue) = (g, [], 0)
+    }
+
+    /// Reads what it needs of the frame and returns; the work is done elsewhere, and left out when it falls behind.
+    private func guide(_ frame: ARFrame) {
+        guard let guide else { return }
+        let t = frame.timestamp, normal = tracking.state == "normal"
+        let said = guide.hint(t: t, turning: speed.angular, light: (frame.lightEstimate?.ambientIntensity).map(Double.init), quiet: !normal || review != nil)?.rawValue ?? ""
+        if said != hint { hint = said }
+        guard guide.wants(t: t, heat: ProcessInfo.processInfo.thermalState, free: free) else { return }
+        if t >= windowsDue { windowsDue = t + 1; windows = frame.anchors.compactMap { ($0 as? ARPlaneAnchor).flatMap(ScanWindow.init) } }
+        if let r = ScanReading(frame, turning: speed.angular, tracked: normal, windows: windows) { guide.take(r) }
+    }
+
+    private static var battery: Float? { let b = UIDevice.current.batteryLevel; return b < 0 ? nil : b }
+    private static var pluggedIn: Bool { [.charging, .full].contains(UIDevice.current.batteryState) }
 
     // MARK: compass
 
@@ -537,7 +615,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         worldReason = reason
         relocalizeBy = nil
         lastFrame = nil
-        policy.newWorld(); pins.newWorld()
+        policy.newWorld(); pins.newWorld(); guide?.newWorld()
         log("world_begin", reason)
     }
 
@@ -550,6 +628,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
 
     func sessionWasInterrupted(_ session: ARSession) {
         log("interrupted", utc: true)
+        if mode == .walk { (paused, hint) = (true, "") }
         flush()
         stream?.cut()
     }
@@ -559,6 +638,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
 
     func sessionInterruptionEnded(_ session: ARSession) {
         log("interruption_ended", utc: true)
+        paused = false
         if mode == .walk {
             relocalizeBy = CACurrentMediaTime() + CaptureSettings.Path.findAgainSeconds
             audio?.resume("interruption")
@@ -612,7 +692,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
             request("photo", frame)
         }
         if mode == .walk {
-            if storage == .critical { problem = "Storage full. The walk was stopped and saved."; MainActor.assumeIsolated { stopWalk() }; return }
+            if storage == .critical { problem = "Storage full. The walk was stopped and saved."; MainActor.assumeIsolated { finishWalk() }; return }
             stream?.take(.init(t: t - t0, world: world, T: T, K: frame.camera.intrinsics, tracking: tracking.reason ?? tracking.state, exposure: frame.camera.exposureDuration,
                                image: frame.capturedImage, depth: frame.sceneDepth?.depthMap, confidence: frame.sceneDepth?.confidenceMap))
             if capturing == nil, pending.isEmpty, policy.wants(t: t, T: T, blur: stream?.hasVideo == true ? blur(frame.camera) : nil, angularSpeed: speed.angular, trackingNormal: normal) {
@@ -620,6 +700,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
             }
             if pins.wants(t: t, T: T, trackingNormal: normal) { pin(T, t) }
             if t - lastFlush > CaptureSettings.Mesh.saveEverySeconds { flush() }
+            guide(frame)
         }
     }
 
@@ -651,7 +732,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
 
     private func checkStorage() {
         let v = try? Self.root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-        if let free = v?.volumeAvailableCapacityForImportantUsage { storage = StorageLevel(freeBytes: free) }
+        if let free = v?.volumeAvailableCapacityForImportantUsage { (storage, self.free) = (StorageLevel(freeBytes: free), free) }
     }
 
     private static let model: String = {

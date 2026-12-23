@@ -9,10 +9,12 @@ struct CameraView: UIViewRepresentable {
         let v = ARSCNView()
         v.session = engine.session
         engine.view = v
+        engine.dots.session = engine.session
         v.automaticallyUpdatesLighting = false
+        v.delegate = engine.dots
         return v
     }
-    func updateUIView(_ v: ARSCNView, context: Context) { v.rendersContinuously = on }
+    func updateUIView(_ v: ARSCNView, context: Context) { v.rendersContinuously = on; engine.dots.scale = Float(v.contentScaleFactor) }
 }
 
 struct CaptureView: View {
@@ -51,6 +53,15 @@ struct CaptureView: View {
                 .dynamicTypeSize(...DynamicTypeSize.xLarge)
             }
             controls
+        }
+        .accessibilityHidden(engine.review != nil)
+        .overlay(alignment: .bottom) {
+            if let review = engine.review {
+                ZStack {
+                    Color.black.opacity(0.35).ignoresSafeArea().onTapGesture {}         // the camera and its buttons are out of reach
+                    ScanReviewSheet(review: review, goOn: engine.keepGoing, finish: engine.finishNow).padding(.top, 76)
+                }
+            }
         }
         .background(.black)
         .statusBarHidden()
@@ -210,17 +221,20 @@ private struct Status: View {
         VStack(spacing: 6) {
             if let start = engine.startedAt, engine.mode == .walk {
                 HStack {
-                    Image(systemName: "record.circle.fill").foregroundStyle(.red)
-                    Text(start, style: .timer).monospacedDigit()
-                    Spacer()
-                    Text("\(engine.marks) captured, \(engine.stills) photo\(engine.stills == 1 ? "" : "s")")
-                    Spacer()
-                    // Far from the big button, so that a thumb working by feel cannot end the walk.
-                    Button { engine.stopWalk() } label: { Label("Stop", systemImage: "stop.fill").padding(.vertical, 6) }
-                        .buttonStyle(.borderedProminent).tint(.red)
+                    Image(systemName: engine.paused ? "pause.circle.fill" : "record.circle.fill").foregroundStyle(engine.paused ? .yellow : .red)
+                    if engine.paused { Text("Paused") } else { Text("Recording \(Text(start, style: .timer))").monospacedDigit().layoutPriority(1) }
+                    Spacer(minLength: 4)
+                    Text("\(engine.marks) captured").font(.subheadline)
+                    if engine.review == nil {
+                        // Far from the big button, so that a thumb working by feel cannot end the walk.
+                        Button { engine.stopWalk() } label: { Label("Stop", systemImage: "stop.fill").padding(.vertical, 6) }
+                            .buttonStyle(.borderedProminent).tint(.red).fixedSize()
+                    }
                 }
+                .lineLimit(1).minimumScaleFactor(0.7).frame(minHeight: 46)
                 .font(.headline).padding(8).background(.black.opacity(0.5), in: .rect(cornerRadius: 8))
             }
+            HintLine(text: engine.hint).id(engine.hint)
             if engine.cameraOff {
                 HStack {
                     Text("Camera access is off")

@@ -167,6 +167,18 @@ final class SendTests: XCTestCase {
         see("camera: on off on off on off on"); see("Take photo")
     }
 
+    /// A walk that is thin in one room: Stop asks, and the walk goes on until Finish.
+    func testThinWalk() {
+        start("walk", ["HOUSE": "1", "MAY": "1"])
+        see("Recording"); XCTAssertTrue(app.buttons["Capture"].shows(20))
+        button("Stop").tap()
+        see("places to go back to"); see("Walk along this wall"); see("Return to where you started"); shot("60-places")
+        XCTAssertTrue(text("Recording").exists && !app.buttons["Stop"].exists && !app.buttons["Capture"].isHittable)
+        button("Keep going").tap(); gone("places to go back to"); XCTAssertTrue(app.buttons["Capture"].isHittable); shot("61-dots")
+        button("Stop").tap(); see("places to go back to"); button("Finish").tap()
+        see("Take photo"); gone("places to go back to"); XCTAssertFalse(app.buttons["Stop"].exists)
+    }
+
     /// The system's question for `what`, which has to be the only one there is.
     func answer(_ what: String, _ allow: Bool, line: UInt = #line) {
         let a = springboard.alerts.matching(NSPredicate(format: "label CONTAINS[c] %@", what)).firstMatch

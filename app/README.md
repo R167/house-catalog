@@ -76,7 +76,7 @@ What TestFlight sets:
 
 ### Privacy
 
-`RoomCapture/PrivacyInfo.xcprivacy` lists what leaves the phone when somebody taps Upload: photos and video, sound, the scan of the room, what was said and named, and the account's email address. The catalog keeps all of it, so Apple counts it as collected. It also lists the two system features that need a reason: the app's own settings, and the free space. A new kind of data, or a new use of such a feature, has to be added there.
+`RoomCapture/PrivacyInfo.xcprivacy` lists what leaves the phone when somebody taps Upload: photos and video, sound, the scan of the room, what was said and named, how much battery and time the dots of a walk took, and the account's email address. The catalog keeps all of it, so Apple counts it as collected. It also lists the two system features that need a reason: the app's own settings, and the free space. A new kind of data, or a new use of such a feature, has to be added there.
 
 ## What is where
 

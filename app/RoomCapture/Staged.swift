@@ -1,4 +1,5 @@
 #if DEBUG && targetEnvironment(simulator)
+import SceneKit
 import SwiftUI
 import UIKit
 
@@ -9,6 +10,7 @@ import UIKit
 ///   SHOW=list|help|walk|poor     what is open at the start
 ///   MAY=1          the camera and the microphone are allowed, whatever iOS says; ASK=1: neither was asked for yet, and Continue on
 ///                  the welcome screen allows both without iOS
+///   HOUSE=1        a walk is one through the invented house of Core/, with its dots, and thin in one room: Stop asks
 ///   CAMERA=1       shows every start and stop of the camera
 enum Staged {
     static let env = ProcessInfo.processInfo.environment
@@ -44,7 +46,39 @@ extension Engine {
     @MainActor func showcase(_ what: String) {
         problem = nil; tracking = Tracking(state: "normal"); distance = 2.31; speech = "ready"
         if what == "walk" { mode = .walk; startedAt = Date().addingTimeInterval(-83); marks = 4; stills = 19; said = microphoneOff ? "" : "So this here is the bed in the back bedroom." }
+        if what == "walk", Staged.env["HOUSE"] != nil { inventedWalk() }
         if what == "poor" { mode = .walk; startedAt = Date(); tracking = Tracking(state: "limited", reason: "insufficient_features"); storage = .low }
+    }
+
+    /// What the phone would see of the invented house, drawn, and the app's own rule and dots on it.
+    @MainActor private func inventedWalk() {
+        let house = InventedHouse.house, eye = SIMD3<Float>(2.9, 1.5, 4.9), T = InventedHouse.camera(eye, [1.7, 0.95, 0]), scene = SCNScene()
+        for (n, b) in (house.boxes + house.glass).enumerated() {
+            let size = b.high - b.low, box = SCNBox(width: CGFloat(size.x), height: CGFloat(size.y), length: CGFloat(size.z), chamferRadius: 0), node = SCNNode(geometry: box)
+            let glass = n >= house.boxes.count, color: UIColor = glass ? .init(red: 0.6, green: 0.8, blue: 0.95, alpha: 1) : n == 0 ? .init(red: 0.55, green: 0.38, blue: 0.25, alpha: 1)
+                : n > house.boxes.count - 4 ? .init(red: 0.55, green: 0.24, blue: 0.2, alpha: 1) : .init(white: 0.72, alpha: 1)
+            // Each side a little darker than the one before, in place of a lamp.
+            box.materials = [1, 0.85, 0.95, 0.8, 1, 0.7].map { shade in
+                let m = SCNMaterial()
+                var (r, g, b, a) = (CGFloat(), CGFloat(), CGFloat(), CGFloat())
+                color.getRed(&r, green: &g, blue: &b, alpha: &a)
+                m.lightingModel = .constant; m.diffuse.contents = UIColor(red: r * shade, green: g * shade, blue: b * shade, alpha: 1)
+                return m
+            }
+            node.simdPosition = (b.low + b.high) / 2
+            scene.rootNode.addChildNode(node)
+        }
+        let phone = SCNNode()
+        phone.camera = SCNCamera()
+        phone.camera!.fieldOfView = 62
+        phone.simdTransform = T * simd_float4x4(simd_quatf(angle: .pi / 2, axis: [0, 0, 1]))      // the picture is upright, the sensor lies on its side
+        scene.rootNode.addChildNode(phone)
+        view?.scene = scene; view?.pointOfView = phone
+        let depth = house.depth(T, width: 128), camera = PinholeCamera(K: InventedHouse.lens(128), T: T, width: 128, height: 96)
+        dots.depth = { .init(camera: camera) { t in depth.withUnsafeBytes { t.replace(region: MTLRegionMake2D(0, 0, 128, 96), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: 128 * 4) } } }
+        startGuide()
+        for r in house.tour() + [house.look(t: 80, eye, at: [1.7, 0.95, 0])] { guide?.take(r) }
+        view?.rendersContinuously = true
     }
 }
 #endif
