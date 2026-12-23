@@ -120,7 +120,7 @@ While it records, a walk shows dots on what was scanned well, and hints. None of
 - `off_s`: seconds without, because the phone was hot or nearly full.
 - `dots`, `bright`: how many showed at the end, and how many of them as scanned well.
 - `light_median`, `light_least`: ARKit's estimate of the light, one a second; 1000 is a well lit room.
-- `hints`: how many were shown. `places`: how many places the sheet after Stop named, absent without one. `answer`: `finish` or `keep_going`, the last tap on it; `none` when the walk finished without.
+- `hints`: how many were shown. `places`: how many places the sheet after Stop named, absent without one, as in all builds so far. `answer`: `finish` or `keep_going`, the last tap on it; `none` when the walk finished without.
 
 ## Events
 

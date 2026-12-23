@@ -141,6 +141,11 @@ enum CaptureSettings {
         /// How long a hint stays, and how long there is none after it.
         static let hintSeconds = 4.0, pauseSeconds = 20.0
 
+        /// Whether Stop asks about thin places at all. Off: the rule below is silent after eight good walks, but it is tuned to them. After the one walk that left
+        /// rooms out it names the deck and not two small rooms, whose walls look no thinner than those of good walks. With 20 cm more or less in `closeMeters` it is wrong for one or the other.
+        static let asksAfterStop = false
+        /// A wall that was read this often from this near, and not along it, is done: the phone passed it closely and faced it, however much floor behind the phone it never walked.
+        static let closeMeters: Float = 2.5, closeReadings = 2
         /// After Stop: a wall with so many metres in one piece that stayed faint, in a walk of this length at least. Shorter ones ask for corners behind furniture.
         static let thinWallMeters: Float = 1.6, leastWalkSeconds = 30.0, mostPlaces = 3
         /// The walk ended this far from its start, on the same level.

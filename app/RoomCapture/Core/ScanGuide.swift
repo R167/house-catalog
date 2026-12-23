@@ -45,7 +45,7 @@ final class ScanGuide: @unchecked Sendable {
     private var busy = false                // under the lock
     private var coverage = ScanCoverage(), milliseconds: [Float] = []       // on the queue
     private var policy = FeedbackPolicy(), last = -Double.infinity, offFrom: Double?
-    private var hints = HintPolicy()
+    private var hints = HintPolicy(), worlds = 1
     private var lights: [Float] = []
     private(set) var log = FeedbackLog()
     /// Dots for the screen, on the guide's queue; none when it rests.
@@ -85,18 +85,18 @@ final class ScanGuide: @unchecked Sendable {
     private var lightDue = -Double.infinity
 
     /// Places in the old world mean nothing in the new one.
-    func newWorld() { queue.async { [self] in coverage = ScanCoverage(); onDots?([]) } }
+    func newWorld() {
+        if log.looks > 0 { worlds += 1 }
+        queue.async { [self] in coverage = ScanCoverage(); onDots?([]) }
+    }
 
-    /// The places that are thin. nil if there are none, or it is not known: the guide rested for a while, or takes too long.
+    /// The places that are thin. nil if there are none, or it is not known: the guide rested for a while, or what was scanned before lies in another world.
     func review(then: @escaping (ScanReview?) -> Void) {
-        guard log.off_s == 0, offFrom == nil else { return then(nil) }
-        var answered = false
-        let answer: (ScanReview?) -> Void = { if !answered { answered = true; then($0) } }
+        guard log.off_s == 0, offFrom == nil, worlds == 1 else { return then(nil) }
         queue.async { [self] in
             let r = coverage.review()
-            DispatchQueue.main.async { answer(r) }
+            DispatchQueue.main.async { then(r) }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + CaptureSettings.Feedback.findSeconds) { answer(nil) }
     }
     func answered(_ places: Int, _ answer: String) { (log.places, log.answer) = (places, answer) }
 

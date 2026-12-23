@@ -11,7 +11,6 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - While you walk, dots appear on what is scanned. A bright dot means that spot is done; a faint one means go closer or look longer.
 - The bar at the top says Recording with the time, or Paused.
 - A hint appears when you turn too fast or when it is too dark.
-- If a wall is poorly scanned when you tap Stop, a map shows where to go back to. You can keep going or finish. The walk is still recorded until you choose, for up to 2 minutes.
 - A walk saves how much battery and time the dots took.
 
 ### Changed

@@ -89,7 +89,10 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     private var compass: Compass?                   // walks only
     private var stream: StreamRecorder?             // walks only
     private(set) var guide: ScanGuide?                   // walks only
-    private var stopping: UUID?                     // Stop was tapped, and the walk goes on until there is an answer
+    /// From Stop on. Its calls come on the main thread.
+    private lazy var stopping = StopQuestion(later: { s, run in DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: run) },
+        show: { [weak self] r in self?.review = r; self?.hint = ""; self?.guide?.answered(r.places.count, "none") },
+        finish: { [weak self] in MainActor.assumeIsolated { self?.finishWalk() } })
     private var free = Int64.max, windows: [ScanWindow] = [], windowsDue = 0.0
     private var locale: Locale?
     private var policy = ContextPolicy(), pins = PinPolicy(), nextPin = 1
@@ -146,7 +149,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
             do { try await Transcriber.prepare(l); locale = l; speech = "ready" } catch { speech = error.localizedDescription }
         }
         camera.ready = !cameraOff
-        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { if self?.stopping != nil { self?.finishWalk() } }; self?.flush(); self?.camera.away = true; self?.settleCamera() }
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.stopping.end(); self?.flush(); self?.camera.away = true; self?.settleCamera() }
         NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in self?.camera.away = false; self?.settleCamera() }
         guard Self.supported else { problem = "Room Capture requires an iPhone Pro with LiDAR."; settleCamera(); return }
         session.delegate = self
@@ -244,40 +247,35 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         request("mark", frame)
     }
 
-    /// Stops at once, unless something is thin: then it asks first, and records on. It never waits long: see `findSeconds` and `answerSeconds`.
+    /// Stops at once. With `asksAfterStop`, and if something is thin, it asks first and records on.
     @MainActor func stopWalk() {
-        guard mode == .walk, stopping == nil else { return }
+        guard mode == .walk, !stopping.open else { return }
         press.impactOccurred()
-        guard let guide else { return finishWalk() }
-        let asked = UUID()
-        stopping = asked
-        guide.review { found in
-            MainActor.assumeIsolated {
-                guard self.stopping == asked else { return }
-                guard let found else { return self.finishWalk() }
-                (self.review, self.hint) = (found, "")
-                guide.answered(found.places.count, "none")
-                DispatchQueue.main.asyncAfter(deadline: .now() + CaptureSettings.Feedback.answerSeconds) { if self.stopping == asked { self.finishWalk() } }
-            }
-        }
+        var asks = CaptureSettings.Feedback.asksAfterStop
+        #if DEBUG && targetEnvironment(simulator)
+        asks = asks || Staged.env["ASKS"] != nil
+        #endif
+        stopping.stop(find: asks ? guide?.review : nil)
     }
 
     /// The two buttons of the sheet.
     @MainActor func keepGoing() {
         guard let review else { return }
         guide?.answered(review.places.count, "keep_going")
-        (self.review, stopping) = (nil, nil)
+        self.review = nil
+        stopping.keepGoing()
     }
     @MainActor func finishNow() {
         guard let review else { return }
         press.impactOccurred()
         guide?.answered(review.places.count, "finish")
-        finishWalk()
+        stopping.end()
     }
 
     @MainActor private func finishWalk() {
         guard mode == .walk else { return }
-        (review, stopping, hint, paused) = (nil, nil, "", false)
+        stopping.close()
+        (review, hint, paused) = (nil, "", false)
         Awake.keep("walk", false)
         mode = .idle
         audio?.stop()

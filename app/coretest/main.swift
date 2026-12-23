@@ -570,9 +570,38 @@ do {
     for r in house.walk(more, from: 200) { c.take(r) }
     let after = c.review()
     check("nothing is thin once it was walked too", after == nil, "\(after?.places.map { "\($0.text) \($0.at)" } ?? [])")
+    var past = house.look(t: 0, [1.4, 1.45, 4.2], at: [0, 0.9, 5.5]); past.K[0][0] = 0
+    check("a look without a lens reads nothing", { let c = ScanCoverage(); for _ in 0..<5 { c.take(past) }; return c.counts.shown == 0 }())
+    // Along a wall, 1.8 m away and facing it, with the rest of the room behind.
+    let along = ScanCoverage()
+    for n in 0..<32 { let z = 1.5 + Float(n) * 0.1; along.take(house.look(t: Double(n), [1.8, 1.45, z], at: [0, 0.9 + 0.4 * sin(Float(n)), z])) }
+    let left = along.review()
+    check("a wall that the phone passed closely and faced is done", along.counts.shown > 200 && left == nil, "\(along.counts), \(left?.places.map { "\($0.text) \($0.at)" } ?? [])")
     let brief = ScanCoverage()
     for r in tour.prefix(40) { brief.take(r) }
     check("a short walk is not asked about", brief.review() == nil)
+
+    // Up and down a hill, 15 m, 1 m a look: nothing may end the app, and at each end the floor is found again.
+    let good = house.look(t: 0, [2.5, 1.45, 3], at: [0.5, 0.7, 5.5])
+    for way in [Float(1), -1] {
+        let hill = ScanCoverage()
+        for n in 0..<58 { var r = good; r.t = Double(n) / 5; r.T.columns.3.y += way * Float(min(max(0, n - 10), 15)); r.T.columns.3.x += Float(n) * 0.1; hill.take(r) }
+        check("a walk \(way > 0 ? "up" : "down") 15 m finds the floor there", hill.level.map { abs($0.height - way * 15) < 0.1 } == true, "\(hill.levels.map(\.height))")
+    }
+    // Numbers that are none, or far too large, in every place of a look, before and after the floor is known.
+    let odd = ScanCoverage(), bad: [Float] = [.nan, .infinity, -1e30]
+    for n in 0..<28 {
+        for v in bad where n % 26 == 0 {
+            for c in 0..<4 { for i in 0..<3 { var r = good; r.T[c][i] = v; odd.take(r) } }
+            for (c, i) in [(0, 0), (1, 1), (2, 0), (2, 1)] { var r = good; r.K[c][i] = v; odd.take(r) }
+            var r = good; r.depth = r.depth.indices.map { $0 % 3 == 0 ? v : good.depth[$0] }; odd.take(r)
+            r = good; r.turning = v; odd.take(r)
+            r = good; r.windows = [ScanWindow(T: simd_float4x4(diagonal: .one * v), width: v, height: v)]; odd.take(r)
+        }
+        var r = good; r.t = Double(n); r.T.columns.3.x += Float(n) * 0.02; odd.take(r)
+    }
+    _ = odd.review()
+    check("numbers that are none do no harm", odd.counts.shown > 50 && odd.all().allSatisfy { simd_length($0.xyz) < 30 }, "\(odd.counts)")
 
     // Past walls that go on for ever.
     let long = ScanCoverage(mostDots: 2000), near = house.look(t: 0, [2.5, 1.45, 3], at: [0.5, 0.7, 5.5])
@@ -623,10 +652,54 @@ do {
           && !p.next(t: 71, heat: .nominal, free: CaptureSettings.Feedback.leastFreeBytes - 1) && CaptureSettings.Feedback.leastFreeBytes > CaptureSettings.Limits.lowBytes)
     let g = ScanGuide()
     check("a guide wants five looks a second", (0..<60).filter { g.wants(t: Double($0) / 60, heat: .nominal, free: much) }.count == 5)
+    // One look at a time, and the next one after it. The first is held up by whoever draws its dots.
+    let one = ScanGuide(), begun = DispatchSemaphore(value: 0), go = DispatchSemaphore(value: 0), over = DispatchSemaphore(value: 0), look = InventedHouse.house.look(t: 0, [2, 1.45, 2], at: [2, 0.8, 0])
+    one.onDots = { _ in begun.signal(); go.wait() }
+    one.take(look)
+    wait(begun, for: "a look is worked on")
+    check("a look is left out while one is worked on", !one.wants(t: 1, heat: .nominal, free: much) && one.log.left_out == 1)
+    go.signal(); go.signal()
+    one.finish(t: 2) { _ in over.signal() }
+    wait(over, for: "the look is done")
+    check("and wanted again after it", one.wants(t: 3, heat: .nominal, free: much))
+    var other: ScanReview??
+    one.newWorld(); go.signal()
+    one.review { other = .some($0) }
+    check("nothing is asked after a change of world: what was scanned before would look thin", other == .some(nil))
     var asked: ScanReview??
     _ = g.wants(t: 2, heat: .serious, free: much)
     g.review { asked = .some($0) }
     check("after a rest nothing is asked: what it missed would look thin", asked == .some(nil))
+}
+
+print("after Stop")
+do {
+    let thin = ScanReview(places: [.init(id: 1, kind: .wall, at: .zero)], floor: [], walls: [], path: []), Set = CaptureSettings.Feedback.self
+    /// Taps at a time of its own: what is due runs when the clock gets there.
+    final class Stopped {
+        var t = 0.0, due: [(Double, () -> Void)] = [], shown = 0, ended: [Double] = [], answer: StopQuestion.Found = { _ in }
+        lazy var q = StopQuestion(later: { s, run in self.due.append((self.t + s, run)) }, show: { _ in self.shown += 1 }, finish: { self.ended.append(self.t) })
+        func stop() { q.stop { self.answer = $0 } }
+        func clock(_ to: Double) { while let n = due.indices.filter({ due[$0].0 <= to }).min(by: { due[$0].0 < due[$1].0 }) { let d = due.remove(at: n); t = d.0; d.1() }; t = to }
+    }
+    var s = Stopped(); s.q.stop(find: nil)
+    check("without the question Stop stops at once", s.ended == [0] && !s.q.open)
+    s = Stopped(); s.stop(); s.answer(nil)
+    check("nor does it ask when nothing is thin", s.ended == [0] && s.shown == 0)
+    s = Stopped(); s.stop(); s.clock(10); s.answer(thin); s.clock(500)
+    check("it does not wait for an answer that is late", s.ended == [Set.findSeconds] && s.shown == 0, "\(s.ended)")
+    s = Stopped(); s.stop(); s.answer(thin); s.stop(); s.clock(Set.answerSeconds - 1)
+    let still = s.ended.isEmpty && s.q.review == thin
+    s.clock(500)
+    check("without an answer the walk goes on for two minutes, then ends once", still && s.shown == 1 && s.ended == [120], "\(s.ended)")
+    s = Stopped(); s.stop(); s.answer(thin); s.clock(5); s.q.end(); s.clock(500)
+    check("Finish, or leaving the app, ends it once", s.ended == [5] && s.q.review == nil, "\(s.ended)")
+    s = Stopped(); s.q.end(); s.stop(); s.q.end(); s.answer(thin)
+    check("leaving the app while it looks for places too, and without Stop it does nothing", s.ended == [0] && s.shown == 0)
+    s = Stopped(); s.stop(); s.answer(thin); s.clock(60); s.q.keepGoing(); s.clock(100); s.stop(); s.answer(thin); s.clock(150)
+    let on = s.ended.isEmpty && s.shown == 2
+    s.clock(500)
+    check("Keep going goes on, and the next Stop has two minutes of its own", on && s.ended == [220], "\(s.ended)")
 }
 
 for killed in [false, true] {

@@ -63,7 +63,7 @@ extension ScanCoverage {
             let alongX = abs(d.out.z) > abs(d.out.x), side: Int32 = alongX ? (d.out.z > 0 ? 0 : 1) : (d.out.x > 0 ? 2 : 3)
             let key = SIMD3(Int32((d.at.x / cell).rounded(.down)), Int32((d.at.z / cell).rounded(.down)), side)
             var c = columns[key] ?? Column()
-            c.all += 1; c.thin += d.bright ? 0 : 1; c.at += [d.at.x, d.at.z]; c.out += [d.out.x, d.out.z]
+            c.all += 1; c.thin += d.bright || d.close >= Set.closeReadings ? 0 : 1; c.at += [d.at.x, d.at.z]; c.out += [d.out.x, d.out.z]
             columns[key] = c
         }
         var left = columns.filter { _, c in

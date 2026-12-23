@@ -167,15 +167,20 @@ final class SendTests: XCTestCase {
         see("camera: on off on off on off on"); see("Take photo")
     }
 
-    /// A walk that is thin in one room: Stop asks, and the walk goes on until Finish.
+    /// A walk that is thin in one room. Stop stops at once; where it asks, the walk goes on until Finish, or until the app is left.
     func testThinWalk() {
         start("walk", ["HOUSE": "1", "MAY": "1"])
+        see("Recording"); button("Stop").tap(); see("Take photo"); XCTAssertFalse(text("places to go back to").exists)
+        start("walk", ["HOUSE": "1", "MAY": "1", "ASKS": "1"])
         see("Recording"); XCTAssertTrue(app.buttons["Capture"].shows(20))
         button("Stop").tap()
         see("places to go back to"); see("Walk along this wall"); see("Return to where you started"); shot("60-places")
         XCTAssertTrue(text("Recording").exists && !app.buttons["Stop"].exists && !app.buttons["Capture"].isHittable)
         button("Keep going").tap(); gone("places to go back to"); XCTAssertTrue(app.buttons["Capture"].isHittable); shot("61-dots")
         button("Stop").tap(); see("places to go back to"); button("Finish").tap()
+        see("Take photo"); gone("places to go back to"); XCTAssertFalse(app.buttons["Stop"].exists)
+        button("Start walk").tap(); see("Recording"); button("Stop").tap(); see("places to go back to")
+        XCUIDevice.shared.press(.home); XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended); app.activate()
         see("Take photo"); gone("places to go back to"); XCTAssertFalse(app.buttons["Stop"].exists)
     }
 

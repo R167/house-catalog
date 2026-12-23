@@ -10,7 +10,7 @@ import UIKit
 ///   SHOW=list|help|walk|poor     what is open at the start
 ///   MAY=1          the camera and the microphone are allowed, whatever iOS says; ASK=1: neither was asked for yet, and Continue on
 ///                  the welcome screen allows both without iOS
-///   HOUSE=1        a walk is one through the invented house of Core/, with its dots, and thin in one room: Stop asks
+///   HOUSE=1        a walk is one through the invented house of Core/, with its dots, and thin in one room; ASKS=1: Stop asks about that, see `asksAfterStop`
 ///   CAMERA=1       shows every start and stop of the camera
 enum Staged {
     static let env = ProcessInfo.processInfo.environment

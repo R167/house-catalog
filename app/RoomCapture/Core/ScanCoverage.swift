@@ -65,6 +65,7 @@ final class ScanCoverage {
         var readings: UInt8 = 0
         var bright = false
         var gone = false                    // on a window
+        var close: UInt8 = 0                // how often it was read from near by, and not along the wall
         var last: UInt32 = 0
         var shown: Bool { !gone && readings >= CaptureSettings.Feedback.faintReadings }
     }
@@ -91,7 +92,9 @@ final class ScanCoverage {
     // MARK: every look
 
     func take(_ r: ScanReading) {
-        guard r.tracked, r.T.isFinite, r.depth.count == r.width * r.height, r.confidence.count == r.depth.count else { return }
+        // Nothing that is worked out from a look may end the app: no number that is none, or too large for an Int.
+        guard r.tracked, r.T.isFinite, r.T.rows.joined().allSatisfy({ abs($0) < 10_000 }), simd_reduce_max(abs(r.T.columns.0) + abs(r.T.columns.1) + abs(r.T.columns.2)) < 4,
+              r.K[0][0] > 0, r.K[1][1] > 0, r.width > 2, r.height > 2, r.depth.count == r.width * r.height, r.confidence.count == r.depth.count else { return }
         guard !settled else { return work(r) }
         // The first looks wait until it is known which way the walls run and where the floor is.
         held.append(r)
@@ -146,7 +149,10 @@ final class ScanCoverage {
             for x in 0..<w {
                 let i = y * w + x, z = r.depth[i]
                 kinds[i] = z.isFinite && z > 0.15 && z < Set.reachMeters && r.confidence[i] >= Set.leastConfidence ? 1 : 0
-                if kinds[i] != 0 { points[i] = R * SIMD3((Float(x) - cx) / fx * z, -(Float(y) - cy) / fy * z, -z) + o }
+                if kinds[i] != 0 {
+                    points[i] = R * SIMD3((Float(x) - cx) / fx * z, -(Float(y) - cy) / fy * z, -z) + o
+                    if !(simd_distance(points[i], o) < 4 * Set.reachMeters) { kinds[i] = 0 }        // also when it is no number
+                }
             }
         }
         for y in 1..<r.height - 1 {
@@ -203,6 +209,7 @@ final class ScanCoverage {
                 guard dots[j].last != stepped else { continue }
                 dots[j].last = stepped
                 if dots[j].readings < 255 { dots[j].readings += 1 }
+                if away < Set.closeMeters, abs(simd_dot(n, p - eye)) > 0.5 * away, dots[j].close < 255 { dots[j].close += 1 }
                 if dots[j].readings <= Set.faintReadings { dots[j].at[axis] += (w - dots[j].at[axis]) / Float(dots[j].readings) }       // it stands still once it shows
                 judge(j)
             } else if abs(du) < near, abs(dv) < near {      // only next to a point, else dots would float beside the edge of a table
@@ -225,7 +232,7 @@ final class ScanCoverage {
     private func forget() {
         let far = dots.map { simd_distance_squared($0.at, eye) }, limit = far.sorted()[dots.count * 3 / 4]
         dots = zip(dots, far).filter { $1 < limit }.map(\.0)
-        index = Dictionary(uniqueKeysWithValues: dots.enumerated().map { ($1.key, Int32($0)) })
+        index = Dictionary(dots.enumerated().map { ($1.key, Int32($0)) }, uniquingKeysWith: { a, _ in a })
         sweep = 0
     }
 
@@ -294,15 +301,16 @@ struct FloorFinder {
     private(set) var found: Float?
 
     mutating func look(_ points: [SIMD3<Float>], _ normals: [SIMD3<Float>], _ kinds: [UInt8], eye: Float) {
-        let b = base ?? Int((eye / 0.05).rounded()) - 200
-        base = b
+        // The bins lie around the phone. Upstairs, or up a hill, they start again.
+        let here = Int((eye / 0.05).rounded()) - 200, b = base.map { abs($0 - here) <= 80 ? $0 : here } ?? here
+        if b != base { bins = .init(repeating: 0, count: bins.count); (base, same, found) = (b, 0, nil) }
         for i in bins.indices { bins[i] *= 0.9 }
         for i in points.indices where kinds[i] == 2 && normals[i].y > 0.95 && points[i].y < eye - 0.8 && points[i].y > eye - 2.35 {
             let j = Int((points[i].y / 0.05).rounded()) - b
             if bins.indices.contains(j) { bins[j] += 1 }
         }
-        let reach = max(1, Int((eye - 2.4) / 0.05) - b)..<max(2, min(bins.count - 1, Int((eye - 0.7) / 0.05) - b))
-        guard reach.upperBound < bins.count, let most = reach.map({ bins[$0 - 1] + bins[$0] + bins[$0 + 1] }).max(), most > 100,
+        let reach = (Int((eye - 2.4) / 0.05) - b..<Int((eye - 0.7) / 0.05) - b).clamped(to: 1..<bins.count - 1)
+        guard let most = reach.map({ bins[$0 - 1] + bins[$0] + bins[$0 + 1] }).max(), most > 100,
               var j = reach.first(where: { bins[$0 - 1] + bins[$0] + bins[$0 + 1] > max(100, most / 4) }) else { (same, found) = (0, nil); return }
         while j + 1 < reach.upperBound, bins[j + 1] > bins[j] { j += 1 }
         let sum = bins[j - 1] + bins[j] + bins[j + 1], y = (Float(j + b) + (bins[j + 1] - bins[j - 1]) / sum) * 0.05
