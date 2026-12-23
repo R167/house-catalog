@@ -20,6 +20,12 @@ fi
 DONE=$(git tag -l "app-$VERSION-*" --points-at HEAD)
 [ -z "$DONE" ] || { echo "this commit is published already, as $DONE: the next one needs a new commit"; exit 1; }
 
+# What is new for testers: an upload needs entries under Unreleased. NOTES, for AFTER_UPLOAD, is those entries unless it is set already.
+if [ "${1:-}" != --dry-run ]; then
+  NEW=$(/usr/bin/python3 ../scripts/changelog.py CHANGELOG.md Unreleased) || { echo "say under ## [Unreleased] in app/CHANGELOG.md what is new, and commit" >&2; exit 1; }
+  export NOTES="${NOTES:-$(sed '/^#/d;/^$/d' <<< "$NEW")}"
+fi
+
 mkdir -p build
 ./check.sh > build/check.log 2>&1 || { tail -30 build/check.log; exit 1; }
 grep '^== ' build/check.log
@@ -95,6 +101,7 @@ PATH=/usr/bin:/bin:/usr/sbin:/sbin xcodebuild -exportArchive -archivePath "$OUT/
   || { grep -iE 'error' "$OUT/upload.log"; echo "not uploaded; all of it is in $OUT/upload.log"; exit 1; }
 git tag -a "$TAG" -m "TestFlight: $VERSION ($BUILD)"
 echo "uploaded and tagged $TAG. App Store Connect works on it for some minutes before testers can have it."
+echo "now rename [Unreleased] in app/CHANGELOG.md to [$VERSION ($BUILD)] - $(date +%F), with an empty [Unreleased] above and the links at the bottom, and commit."
 # What Local.xcconfig wants done with the build that was just uploaded, such as giving it to testers.
 AFTER=$(setting AFTER_UPLOAD); AFTER=${AFTER//\$BUILD/$BUILD}; AFTER=${AFTER//\$VERSION/$VERSION}
 [ -n "$AFTER" ] || exit 0

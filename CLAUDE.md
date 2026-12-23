@@ -13,11 +13,13 @@
 
 ## Releases and tags
 
+- **A change that users notice adds a line under `## [Unreleased]` in the same commit**: [CHANGELOG.md](CHANGELOG.md) for the integration, [app/CHANGELOG.md](app/CHANGELOG.md), [core/CHANGELOG.md](core/CHANGELOG.md). The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release renames that section to the version and the day.
+- The notes of a GitHub release are its changelog section: `python3 scripts/changelog.py core/CHANGELOG.md 0.3.0`.
 - **A normal GitHub release is for the integration only.** Home Assistant takes the newest release of this repository as the integration's version, whatever it is for. A release for anything else would be offered to every house as an update.
 - The integration: tag and release title are both `v0.3.0`, with the `v`; the number is `version` in its `manifest.json`.
 - The app: tag `app-1.0-2026.1223.1`, version and build number (the day, and which build of that day). `app/publish.sh` makes it. No release.
 - The library: tag `core-X.Y.Z`, the version in `core/crates/Cargo.toml`, with its wheels in a **pre-release**: `gh release create core-X.Y.Z --prerelease --latest=false`. HACS does not offer a pre-release unless somebody switched them on. The files are those of a green Core run on that commit, and the macOS wheel has passed its tests on a Mac (`core/README.md`).
-- The skill has no version: Claude Code goes by the commit.
+- The skill has no version and no changelog: Claude Code goes by the commit.
 
 ## Workflows
 

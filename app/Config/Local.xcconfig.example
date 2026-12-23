@@ -19,7 +19,7 @@ PHONE_ID = 00000000-0000000000000000
 // The source of the catalog, from which catalog-api.sh copies the description of its API. Without it, check.sh does not compare them:
 // CATALOG_SOURCE = /somewhere/catalog
 // A command that publish.sh prints and runs after an upload, from the folder app/. $BUILD and $VERSION become what was uploaded.
-// It sees the environment that publish.sh was started with.
+// It sees the environment that publish.sh was started with, and NOTES: the entries under Unreleased in CHANGELOG.md, unless NOTES was set already.
 // AFTER_UPLOAD = ./give-to-testers.sh --build $BUILD --notes "$NOTES"
 // An App Store Connect API key for the upload, in place of the account that is signed in to Xcode. Set all three or none.
 // The key needs the role Admin if Xcode is to sign with a certificate that Apple keeps. Keep the file outside the repository, for your eyes only (chmod 600).
