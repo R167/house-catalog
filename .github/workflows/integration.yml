@@ -6,6 +6,7 @@ on:
     paths: &paths
       - custom_components/**
       - tests/**
+      - scripts/**
       - protocol/**
       - hacs.json
       - README.md

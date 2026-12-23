@@ -1,0 +1,82 @@
+# Changelog
+
+This is Room Capture, the iPhone app, listed by version and build. After build 218, builds are named by the day and which build of that day, such as `1.0 (2026.1223.1)`.
+
+The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [Unreleased]
+
+### Changed
+
+- The build number is now the day and which build of that day, such as 2026.1223.1.
+
+## [1.0 (218)] - 2026-12-23
+
+### Added
+
+- A walk saves the compass readings, as a hint for which way things face. The app never asks for your location.
+- A capture says with which settings it was made (format 1.4).
+- Help says to go close to a label with small print, and to open closets and look behind open doors.
+
+### Changed
+
+- Photos are saved as HEIC at 8 MP, where they were JPEG at 12 MP, and take less space.
+- The video of a walk has 15 pictures a second instead of 10, and takes more space for it.
+
+## [1.0 (33)] - 2026-12-21
+
+### Added
+
+- When the only thing missing is that you let the app in to the catalog, a button opens the page where you do that.
+
+## [1.0 (31)] - 2026-12-21
+
+### Fixed
+
+- If no house is shared with you, the app says so, not that the iPhone has no access.
+- A very long name no longer makes the catalog refuse an upload.
+- When the catalog refuses something, the app says what was wrong.
+
+## [1.0 (30)] - 2026-12-21
+
+### Fixed
+
+- Tapping Upload right after stopping an upload no longer leaves the captures waiting in the queue.
+
+## [1.0 (28)] - 2026-12-21
+
+### Added
+
+- A welcome screen says what the app does before iOS asks for the camera and the microphone. You can open it again from Help.
+- The message about the microphone has a Cancel button.
+
+### Changed
+
+- Plainer wording on every screen. Send is now called Upload.
+
+### Removed
+
+- The app is no longer offered on Apple Vision Pro, because it needs an iPhone's LiDAR.
+
+### Fixed
+
+- In the background, the camera stops unless a walk is being recorded.
+- If you may only view a house, you are told so when you upload.
+- When iOS refuses to let an upload go on in the background, the app asks again the next time.
+- When a photo comes without a usable camera position, the picture from the video at that moment is saved instead.
+
+## [1.0 (10)] - 2026-12-16
+
+### Added
+
+- First build. Walk through a room and talk: the app saves photos, depth, video, the path of the camera, a mesh of the surfaces and what you say.
+- Tap Capture, or press a volume button, to save a photo of a thing and its exact place. You can also take a single photo without a walk.
+- Share a capture, or send it to your house catalog after signing in.
+
+[unreleased]: https://github.com/R167/house-catalog/compare/app-1.0-218...HEAD
+[1.0 (218)]: https://github.com/R167/house-catalog/compare/app-1.0-33...app-1.0-218
+[1.0 (33)]: https://github.com/R167/house-catalog/compare/app-1.0-31...app-1.0-33
+[1.0 (31)]: https://github.com/R167/house-catalog/compare/app-1.0-30...app-1.0-31
+[1.0 (30)]: https://github.com/R167/house-catalog/compare/app-1.0-28...app-1.0-30
+[1.0 (28)]: https://github.com/R167/house-catalog/compare/app-1.0-10...app-1.0-28
+[1.0 (10)]: https://github.com/R167/house-catalog/releases/tag/app-1.0-10
