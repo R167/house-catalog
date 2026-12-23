@@ -109,6 +109,48 @@ enum CaptureSettings {
         static let meters: Float = 0.8, radians: Float = 35 * .pi / 180
     }
 
+    /// What a walk shows while it records: dots on what was scanned, hints, and after Stop the places that are thin. It changes nothing that is recorded.
+    enum Feedback {
+        /// Looks at the depth. More turns dots bright sooner and costs as much more; `readings` counts these.
+        static let looksPerSecond = 5.0
+        /// Every so many-th point of the depth map, each way: 64 x 48 of them. Fewer miss dots far away.
+        static let everyPoint = 4
+        /// Between dots, and the side of the cells of the floor. Closer hides the picture.
+        static let dotMeters: Float = 0.2
+        /// A bright dot was read this often, from this near, with this confidence at least (0 to 2), while the phone turned less than this.
+        static let readings = 5, reachMeters: Float = 4, leastConfidence: UInt8 = 1, mostRadiansPerSecond: Float = .pi / 2
+        /// And the phone passed this near to this share of the floor in sight around the dot. In seven walks that told rooms walked through from those seen from the door.
+        static let passedMeters: Float = 0.8, aroundMeters: Float = 2, passedShare: Float = 0.8
+        /// A dot shows after so many readings. One alone may be a mistake of the sensor.
+        static let faintReadings = 2
+        /// How far a point may be off the plane through its neighbours, and more with the distance: beyond it is an edge, glass or a mirror, and has no dot.
+        static let flatMeters: Float = 0.03, flatShare: Float = 0.015
+        /// Dots are drawn this far around the phone, and so many at most; so many are remembered, about 1,600 m2 of surface. Then the farthest are forgotten.
+        static let drawnMeters: Float = 6, mostDrawn = 6000, mostDots = 40_000
+        /// Of a dot, in metres and between these sizes on the screen.
+        static let dotWidth: Float = 0.022, leastPoints: Float = 3, mostPoints: Float = 9
+        /// How far behind the surface that the depth map shows a dot may lie before it is hidden, and more with the distance.
+        static let hiddenMeters: Float = 0.08, hiddenShare: Float = 0.03
+        /// The side of the piece of a level that is remembered around the phone, and how many levels. 2.3 MB each.
+        static let levelMeters: Float = 64, mostLevels = 4
+
+        /// Turning faster than `mostRadiansPerSecond` for so long says "Slow down".
+        static let fastSeconds = 0.5
+        /// ARKit's estimate of the light, where 1000 is a well lit room, for so long. A first guess, a tenth of that: session.json has what walks get.
+        static let darkLumens = 100.0, darkSeconds = 2.0
+        /// How long a hint stays, and how long there is none after it.
+        static let hintSeconds = 4.0, pauseSeconds = 20.0
+
+        /// After Stop: a wall with so many metres in one piece that stayed faint, in a walk of this length at least. Shorter ones ask for corners behind furniture.
+        static let thinWallMeters: Float = 1.6, leastWalkSeconds = 30.0, mostPlaces = 3
+        /// The walk ended this far from its start, on the same level.
+        static let awayMeters: Float = 4
+        /// Without an answer the walk finishes by itself. And how long Stop waits for the places to be found before it does without.
+        static let answerSeconds = 120.0, findSeconds = 0.5
+        /// Free space at which the dots go, before anything that is recorded does. Heat takes them as soon as iOS says that it is serious.
+        static let leastFreeBytes: Int64 = 3_500_000_000
+    }
+
     /// When a walk gives something up, to go on at all. Photos are the last to go.
     enum Limits {
         /// Free space: a warning and less depth, no video, photos only, and no recording. An hour takes about 3 GB.
