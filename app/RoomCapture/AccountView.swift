@@ -28,7 +28,8 @@ struct AccountRows: View {
                 problem
                 if !sender.queue.isEmpty { stopLine("\(sender.queue.count) waiting to upload") }
             case .signedIn(let email):
-                NavigationLink { AccountView() } label: { head(title, sender.several ? "\(email), \(sender.house?.name ?? "no house chosen")" : email, icon.0, icon.1) }
+                NavigationLink { AccountView() } label: { head(title, email, icon.0, icon.1) }
+                if sender.hold == .house || unsent.contains(where: { !sender.isQueued($0.lastPathComponent) }) { UploadTo(elsewhere: unsent.count { u in !sender.isQueued(u.lastPathComponent) && sender.house(of: u.lastPathComponent).map { $0.id != sender.target?.id } ?? false }) }
                 action
                 problem
             }
@@ -97,8 +98,9 @@ struct AccountRows: View {
         case .catalog(let why)?:
             stopLine("\(why) Retrying while the app is open.")
             Button("Retry now") { sender.tryNow() }.font(.subheadline)
+        case .wifi?: stopLine("Waiting for Wi-Fi. Keep the app open to continue automatically.")
         case .walk?: stopLine("Paused during the walk")
-        case .house?: stopLine("Choose a house")
+        case .house?: stopLine("Waiting for you to choose a house")
         case .restart?: big("Resume upload (\(sender.queue.count))") { sender.goOn() }
         default:
             if !unsent.isEmpty { big("Upload\(sender.ids.count > 1 && unsent.count > 1 ? " all \(unsent.count)" : "") (\(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)))") { sender.send(unsent) } }
@@ -157,13 +159,10 @@ struct AccountView: View {
                 LabeledContent("Catalog", value: sender.config.catalog.host ?? "")
                 if let e = sender.expires { LabeledContent("Expires if unused", value: e.formatted(date: .abbreviated, time: .omitted)) }
             } footer: { Text("Uploaded captures stay on this iPhone until you delete them.") }
-            if sender.sites.count > 1 {
+            if !sender.sites.isEmpty {
                 Section {
-                    Picker("House", selection: .init(get: { sender.house?.id }, set: { id in sender.choose(sender.sites.first { $0.id == id }) })) {
-                        Text("Ask when uploading").tag(String?.none)
-                        ForEach(sender.sites) { Text($0.name).tag(String?.some($0.id)) }
-                    }
-                } header: { Text("Upload to") } footer: { Text("Applies to new uploads. To move an uploaded capture, open it in the catalog.") }
+                    NavigationLink { SettingsView() } label: { LabeledContent("Default house", value: DefaultHouse.value(sender)) }
+                } footer: { Text("To move an uploaded capture to another house, open it in the catalog.") }
             }
             if held.isEmpty, !others.isEmpty, checked { Section {} footer: { Text(others.trimmingCharacters(in: .whitespaces)) } }
             if !held.isEmpty {

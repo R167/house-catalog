@@ -2,7 +2,6 @@
 // it on the Mac: nothing here may delete or send a capture in a way that sendtest does not see.
 import Combine
 import Foundation
-import Network
 
 /// What the sender needs of the phone around it. The app has the real one, iPhone.swift; sendtest has one that it steers.
 @MainActor protocol Phone: AnyObject, Sendable {
@@ -14,6 +13,8 @@ import Network
     var left: Notification.Name { get }             // the app was left
     var back: Notification.Name { get }             // and opened again
     var slowReader: Bool { get }                    // finding a button takes longer, with VoiceOver or Switch Control
+    /// Says at once, and at every change, whether there is a connection, and whether it is one that costs nothing.
+    func watchNetwork(_ changed: @escaping @MainActor (_ up: Bool, _ wifi: Bool) -> Void)
     func open(_ page: URL, closed: @escaping () -> Void)
     func closePage()
     func stayAwake(_ on: Bool)
@@ -43,6 +44,7 @@ final class Sender: ObservableObject {
     /// Why what was asked for is not going right now.
     enum Hold: Equatable {
         case catalog(String)                                // down or out of reach: it tries again by itself
+        case wifi                                           // the person wants Wi-Fi for it: it goes on by itself
         case walk                                           // a walk is being recorded or saved
         case access                                         // signed out, ended or not let in: the account says which
         case house                                          // the person has to say which one
@@ -54,10 +56,12 @@ final class Sender: ObservableObject {
     @Published private(set) var signingIn = false
     @Published var problem: String?                         // of the account, in plain words
 
-    @Published private(set) var sites: [Site] = []
-    @Published private(set) var house: Site? { didSet { keepHouse() } }                // what the person said, never what was the only one
-    @Published private(set) var several: Bool               // more than one house, so it is always named
-    private var among: Set<String> = []                     // the houses there were to choose from
+    @Published private(set) var sites: [Site] = [] { didSet { keep(sites, "sites") } }                 // as of the last time the catalog was asked; empty: not known
+    @Published private(set) var house: Site? { didSet { keepHouse() } }                // the default. What the person said, never what was the only one; it stays when it is no longer shared
+    @Published private(set) var pick: Site?                 // instead of the default, until the list is closed
+    /// The house of each capture that Upload was tapped for, from that tap until it is sent, deleted or stopped. Nothing but the person changes it.
+    @Published private(set) var bound: [String: Site] = [:] { didSet { keep(bound, "queue.houses") } }
+    private static let ask = Site(id: "", name: "")         // in `bound`: there were several, and the person has not said which
 
     @Published private(set) var ids: [String] = []          // every session on this phone
     @Published private(set) var log: SendLog
@@ -67,7 +71,7 @@ final class Sender: ObservableObject {
     @Published private(set) var step = SendStep.packing(0)
     @Published private(set) var done = 0                    // of what was asked for
     @Published private(set) var stopped = false             // it ended early, and nobody has looked yet
-    var looking = false { didSet { if looking { stopped = false } } }                  // the list is open
+    var looking = false { didSet { if looking { stopped = false } else { pick = nil } } }                  // the list is open
 
     @Published private(set) var bar: Bar?                   // what was deleted, and a way back
     private var deletion: Deletion?                         // the one that can be undone
@@ -98,8 +102,8 @@ final class Sender: ObservableObject {
     private var tried: Set<String> = []                     // named since the app was started
     private var away = false                                // the app is in the background, where the language model does not answer
     private var again = false                               // go on as soon as the one that was told to end has ended
-    private var dropped: [URL] = []                         // what a sign-in that was called off was for
-    private let net = NWPathMonitor()
+    private var dropped: (queue: [URL], bound: [String: Site]) = ([], [:])             // what a sign-in that was called off was for
+    private var wifi = false
     private var watching: [NSObjectProtocol] = []
 
     init(phone: Phone, config: IAPConfig, times: Times = Times()) {
@@ -108,10 +112,11 @@ final class Sender: ObservableObject {
         log = SendLog(file: phone.support.appendingPathComponent("sent.json"))
         names = Names(file: phone.support.appendingPathComponent("names.json"))
         iap = IAPClient(config: config, store: phone.store)
-        uploader = Uploader(iap: iap, config: config, waits: times.retries)
-        let d = phone.defaults
-        several = d.bool(forKey: "several")
-        if let id = d.string(forKey: "house.id"), let name = d.string(forKey: "house.name") { house = Site(id: id, name: name); among = Set(d.stringArray(forKey: "house.among") ?? []) }
+        nonisolated(unsafe) let d = phone.defaults          // may be read from any thread
+        uploader = Uploader(iap: iap, config: config, waits: times.retries) { Setting.wifiOnly.isOn(in: d) }
+        if let id = d.string(forKey: "house.id"), let name = d.string(forKey: "house.name") { house = Site(id: id, name: name) }
+        sites = Self.kept(d, "sites") ?? []
+        bound = Self.kept(d, "queue.houses") ?? [:]
         try? FileManager.default.removeItem(at: Uploader.zips)
         refresh()
         // Deleted before the app ended: no way back any more.
@@ -122,8 +127,10 @@ final class Sender: ObservableObject {
         // Nothing is sent without a tap, so after a restart it only offers to go on.
         queue = (d.stringArray(forKey: "queue") ?? []).filter { ids.contains($0) && sent($0)?.lost != false }.map(phone.sessions.appendingPathComponent)
         if !queue.isEmpty { hold = .restart; stopped = true }
-        net.pathUpdateHandler = { [weak self] p in if p.status == .satisfied { Task { @MainActor in self?.tryNow() } } }
-        net.start(queue: .main)
+        phone.watchNetwork { [weak self] up, wifi in
+            self?.wifi = wifi
+            self?.networkChanged(up: up)
+        }
         Task { await readAccount() }
     }
 
@@ -195,7 +202,7 @@ final class Sender: ObservableObject {
     func signIn() {
         guard !signingIn else { return }
         signingIn = true
-        (problem, dropped) = (nil, [])
+        (problem, dropped) = (nil, ([], [:]))
         Task {
             defer { signingIn = false }
             let loopback = Loopback()
@@ -227,7 +234,10 @@ final class Sender: ObservableObject {
             try phone.store.check()
             try await iap.finishLogin(a, code: Secret(typed.trimmingCharacters(in: .whitespacesAndNewlines)))
         } catch { return Self.words(error) }
-        if queue.isEmpty, !dropped.isEmpty { (queue, hold) = (dropped, .access) }
+        if queue.isEmpty, !dropped.queue.isEmpty {
+            bound.merge(dropped.bound) { now, _ in now }
+            (queue, hold) = (dropped.queue, .access)
+        }
         await signedIn()
         return nil
     }
@@ -235,14 +245,16 @@ final class Sender: ObservableObject {
     /// Someone who tapped Send and then did not want to sign in did not want to send.
     private func callOff() {
         guard account == .signedOut, hold == .access else { return }
-        (dropped, queue, hold) = (queue, [], nil)
+        dropped = (queue, bound.filter { b in queue.contains { $0.lastPathComponent == b.key } })
+        release(queue)
+        (queue, hold) = ([], nil)
     }
 
     private func signedIn() async {
         let was = account.email
-        (problem, dropped, stopped) = (nil, [], false)
+        (problem, dropped, stopped) = (nil, ([], [:]), false)
         await readAccount()
-        if let was, !was.isEmpty, was != account.email { house = nil }
+        if let was, !was.isEmpty, was != account.email { (house, pick, sites) = (nil, nil, []) }
         await checkAccess()
         if account.ready { go() }
     }
@@ -255,40 +267,82 @@ final class Sender: ObservableObject {
         return true
     }
 
+    /// For a screen that names the houses. That the catalog is out of reach is said when something is to be sent.
+    func readHouses() async {
+        guard account.ready, !going else { return }
+        do { try await readSites() } catch { if case .access? = error as? SendError { say(error) } }
+    }
+
     /// Back in the app, maybe from the page where this phone can be let in.
     private func maybeAllowed() { if case .notAllowed(_, _, _?) = account { Task { await checkAccess() } } }
 
     private func readSites() async throws {
         sites = try await uploader.sites()
-        several = sites.count > 1
-        phone.defaults.set(several, forKey: "several")
+        // Upload was tapped before anything was known of the houses.
+        if !sites.isEmpty { for u in queue where bound[u.lastPathComponent] == nil { bound[u.lastPathComponent] = sites.count == 1 ? sites[0] : Self.ask } }
         problem = nil
         await readAccount()
-        // Gone, or there is one now that could not be chosen then: ask again.
-        if let t = target { Task { if let r = try? await uploader.rooms(t.id) { rooms = r } } }
-        guard let h = house else { return }
-        if let same = sites.first(where: { $0.id == h.id }), among.isSuperset(of: sites.map(\.id)) { if same != h { house = same } } else { house = nil }
+        if let h = house, let same = shared(h), same != h { house = same }          // it has another name now
+        readRooms()
     }
 
-    private var target: Site? { sites.count == 1 ? sites[0] : house }
+    // MARK: which house
 
-    func choose(_ s: Site?) {
-        among = Set(sites.map(\.id))
+    /// It as the catalog has it now; nil when it is not shared with the person, or no more.
+    private func shared(_ s: Site) -> Site? { sites.first { $0.id == s.id } }
+
+    /// What the person chose for new uploads, or the only one there is. It may be one that is no longer shared: nothing takes its place.
+    private var wanted: Site? { pick ?? house ?? (sites.count == 1 ? sites[0] : nil) }
+    /// Where Upload sends what has no house yet; nil: it asks.
+    var target: Site? { wanted.flatMap { sites.isEmpty ? $0 : shared($0) } }
+    /// Chosen, and no longer shared with the person.
+    var gone: Site? { target == nil ? wanted : nil }
+    /// The default is no longer shared with the person.
+    var defaultGone: Bool { house.map { !sites.isEmpty && shared($0) == nil } ?? false }
+
+    /// The house that one goes to, since Upload was tapped; nil when there is none yet, or it has to be asked.
+    func house(of id: String) -> Site? { bound[id].flatMap { $0 == Self.ask ? nil : shared($0) ?? $0 } }
+    /// Those that wait for the person to say which house.
+    var undecided: [URL] { queue.filter { u in bound[u.lastPathComponent].map { shared($0) == nil } ?? true } }
+
+    /// For new uploads from now on. What Upload was tapped for before keeps its house.
+    func setDefault(_ s: Site?) {
         house = s
-        if s != nil, hold == .house { go() }
+        rooms = [:]
+        readRooms()
+    }
+
+    /// On the upload screen: for what waits for an answer, else for what is sent while the list is open. The default stays.
+    func choose(_ s: Site) {
+        guard hold == .house else { pick = s; return }
+        if target == nil { pick = s }
+        for u in undecided { bound[u.lastPathComponent] = s }
+        go()
+    }
+
+    /// Another house for one that did not get to its own.
+    func choose(_ s: Site, for id: String) { if !isQueued(id) { bound[id] = s } }
+
+    private func release(_ urls: [URL]) { urls.forEach { bound[$0.lastPathComponent] = nil } }
+
+    private func readRooms() {
+        guard let t = house ?? (sites.count == 1 ? sites[0] : nil), shared(t) != nil else { return }
+        Task { if let r = try? await uploader.rooms(t.id), t.id == (house ?? sites.first)?.id { rooms = r } }
     }
 
     private func keepHouse() {
         let d = phone.defaults
         if house == nil { rooms = [:] }
-        d.set(house?.id, forKey: "house.id"); d.set(house?.name, forKey: "house.name"); d.set(Array(among), forKey: "house.among")
+        d.set(house?.id, forKey: "house.id"); d.set(house?.name, forKey: "house.name")
     }
+
+    private func keep(_ v: some Encodable, _ key: String) { phone.defaults.set(try? JSONEncoder().encode(v), forKey: key) }
+    private static func kept<T: Decodable>(_ d: UserDefaults, _ key: String) -> T? { (d.object(forKey: key) as? Data).flatMap { try? JSONDecoder().decode(T.self, from: $0) } }
 
     /// Forgets the sign-in on this phone, and which house it was for. Sessions, and what is known to be sent, stay.
     func signOut() {
         stop()
-        house = nil
-        sites = []
+        (house, pick, sites) = (nil, nil, [])
         Task {
             do { try await iap.signOut(); problem = nil } catch { say(error) }
             await readAccount()
@@ -351,6 +405,7 @@ final class Sender: ObservableObject {
         guard var s = sent(id), s.lost else { return }
         s.why = nil
         keep(id, s)
+        if bound[id] == nil, let site = s.site { bound[id] = Site(id: site, name: s.house ?? "") }         // where the first one is
         add([session])
     }
 
@@ -360,6 +415,7 @@ final class Sender: ObservableObject {
         if hold == .restart { (queue, hold) = ([], nil) }
         if queue.isEmpty { done = 0 }
         for u in new where failed(u.lastPathComponent) != nil { log.set(u.lastPathComponent, nil) }
+        for u in new where bound[u.lastPathComponent] == nil { bound[u.lastPathComponent] = wanted ?? (sites.isEmpty ? nil : Self.ask) }
         queue += new.filter { !queue.contains($0) }
         goOn()
     }
@@ -374,13 +430,33 @@ final class Sender: ObservableObject {
         }
     }
 
+    /// What was stopped has no house any more: the next tap on Upload is a new choice.
     func stop() {
+        release(queue)
         if going, let u = queue.first { failed(u.lastPathComponent, "Stopped.") }
         (queue, hold, stopped, again) = ([], nil, false, false)
         run?.cancel()
     }
 
     func tryNow() { nap?.cancel() }
+
+    private var mayUpload: Bool { wifi || !Setting.wifiOnly.isOn(in: phone.defaults) }
+
+    /// The network, or what the person wants of it. Work waits and goes on; the queue stays as it is.
+    func networkChanged(up: Bool = true) {
+        if going, !mayUpload, let run {
+            (hold, again) = (.wifi, true)                   // go() starts another, which waits
+            run.cancel()
+        } else if up || !mayUpload { tryNow() }
+    }
+
+    /// Until something changes: tryNow.
+    private func rest(_ seconds: Double) async {
+        let t = Task { _ = try? await Task.sleep(for: .seconds(seconds)) }
+        nap = t
+        await withTaskCancellationHandler { await t.value } onCancel: { t.cancel() }
+        nap = nil
+    }
 
     /// While a walk is recorded nothing is packed or sent: see Engine.walking.
     func walk(_ on: Bool) {
@@ -397,7 +473,7 @@ final class Sender: ObservableObject {
         guard !queue.isEmpty else { hold = nil; return }
         guard !walking else { hold = .walk; return }
         guard run == nil else { again = true; return }
-        hold = nil
+        hold = mayUpload ? nil : .wifi
         run = Task {
             await work()
             run = nil
@@ -413,27 +489,38 @@ final class Sender: ObservableObject {
         var known = false, tries = 0, stubborn: String?, refused = false
         while let next = queue.first, !Task.isCancelled {
             let id = next.lastPathComponent
+            // Which house is asked before that, as the catalog's answer is small.
+            if !mayUpload, bound[id].flatMap(shared) != nil {
+                hold = .wifi
+                phone.stayAwake(false)
+                await rest(3600)
+                phone.stayAwake(!Task.isCancelled)
+                (known, tries) = (false, 0)
+                continue
+            }
             do {
                 if !known { try await readSites(); known = true }
                 try Task.checkCancellation()
-                let old = sent(id)
-                if let old {            // again, and only if that is still needed
-                    (hold, step) = (nil, .packing(0))
-                    let read = try await uploader.reading(old.id, patient: true)
-                    note(id, old, read)
-                    guard sent(id)?.lost == true else { queue.removeAll { $0 == next }; continue }
-                }
-                guard let site = old.flatMap({ o in sites.first { $0.id == o.site } }) ?? target else {
+                guard let site = bound[id].flatMap(shared) else {
                     if sites.isEmpty { throw SendError.tryAgain("The catalog has no houses yet.") }
                     hold = .house
                     stopped = !looking
                     return
                 }
+                let old = sent(id)
+                if let old, old.site == nil || old.site == site.id {            // again, and only if that is still needed; in another house it is
+                    (hold, step) = (nil, .packing(0))
+                    let read = try await uploader.reading(old.id, patient: true)
+                    note(id, old, read)
+                    guard sent(id)?.lost == true else { queue.removeAll { $0 == next }; release([next]); continue }
+                }
+                guard mayUpload else { continue }
                 (hold, step) = (nil, .packing(0))
                 var s = try await uploader.send(next, site: site.id, name: names.name(id), attempt: old.map { ($0.attempt ?? 1) + 1 } ?? 1) { p in Task { @MainActor in if self.isSending(id) { self.step = p; self.askOnce(p, next) } } }
                 s.house = sites.first { $0.id == s.site }?.name
                 log.set(id, .sent(s, at: Date()))
                 queue.removeAll { $0 == next }
+                release([next])
                 (done, tries, stubborn) = (done + 1, 0, nil)
             } catch is CancellationError { return } catch {
                 if Task.isCancelled { return }
@@ -455,10 +542,8 @@ final class Sender: ObservableObject {
                 hold = .catalog(why)
                 if known, stubborn == id, queue.count > 1 { queue.append(queue.removeFirst()) }     // unless it is this one after all: the others first
                 (known, stubborn) = (false, id)
-                let pause = times.pauses[min(tries, times.pauses.count - 1)], t = Task { _ = try? await Task.sleep(for: .seconds(pause)) }
-                nap = t
-                await withTaskCancellationHandler { await t.value } onCancel: { t.cancel() }
-                nap = nil
+                let pause = times.pauses[min(tries, times.pauses.count - 1)]
+                await rest(pause)
                 tries += 1
             }
         }
@@ -485,7 +570,7 @@ final class Sender: ObservableObject {
     /// iOS is about to halt the app. `then` has to be called, or iOS ends it.
     private func paused(_ then: @escaping @MainActor () -> Void) {
         guard !queue.isEmpty, hold != .walk else { return then() }
-        phone.notify("Upload paused. \(left). Open Room Capture to continue.", then: then)
+        phone.notify("\(hold == .wifi ? "Upload is waiting for Wi-Fi." : "Upload paused.") \(left). Open Room Capture to continue.", then: then)
     }
 
     @MainActor private final class Background {
@@ -588,7 +673,7 @@ final class Sender: ObservableObject {
         guard !ids.isEmpty else { refresh(); return show(.failed, chosen) }
         let queued = queue.map(\.lastPathComponent).filter(ids.contains)
         queue.removeAll { ids.contains($0.lastPathComponent) }
-        dropped.removeAll { ids.contains($0.lastPathComponent) }
+        dropped.queue.removeAll { ids.contains($0.lastPathComponent) }
         if queue.isEmpty, hold == .restart { (hold, stopped) = (nil, false) }
         refresh()
         let d = Deletion(ids: ids, queued: queued, check: check ? Task { await unreadable(ids) } : nil)
@@ -634,7 +719,7 @@ final class Sender: ObservableObject {
     }
 
     private func clear(_ ids: [String]) async {
-        ids.forEach { log.set($0, nil); if names.given[$0] != nil { names.set($0, nil) }; if names.made[$0] != nil { names.make($0, nil) } }
+        ids.forEach { bound[$0] = nil; log.set($0, nil); if names.given[$0] != nil { names.set($0, nil) }; if names.made[$0] != nil { names.make($0, nil) } }
         let trash = trash, exports = phone.exports
         await Task.detached(priority: .utility) {
             trash.remove(ids)

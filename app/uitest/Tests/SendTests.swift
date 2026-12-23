@@ -72,7 +72,7 @@ final class SendTests: XCTestCase {
         button("Upload Walk").tap(); register()
         see("Uploading 1 of 1", 30); see("Uploading, ")
         shot("02-uploading")
-        control("speed=0"); see("Uploaded, CP-1", 30); see("2 not uploaded"); shot("03-two-left")
+        control("speed=0"); see("Uploaded to Example House, CP-1", 30); see("2 not uploaded"); see("Upload to, Example House"); shot("03-two-left")
 
         control("down=1&sites=2")
         button("Upload all 2").tap()
@@ -82,7 +82,7 @@ final class SendTests: XCTestCase {
         button("Stop").tap(); gone("Upload paused during the walk")
         control("down=0")
         button("Captures, 2 not uploaded").tap()
-        see("Choose a house", 30); shot("07-which-house"); button("Example Cabin").tap()
+        see("To skip this question, set a default house in Settings.", 30); shot("07-which-house"); button("Example Cabin").tap()
         see("All 3 uploaded", 30); see("Uploaded to Example Cabin, CP-3"); shot("08-all-sent")
 
         control("unread=CP-1&part=CP-2")
@@ -100,6 +100,33 @@ final class SendTests: XCTestCase {
         button("Sign out").tap(); see("Sign out?"); shot("13-sign-out")
         app.buttons.matching(identifier: "Sign out").allElementsBoundByIndex.last!.tap()
         see("Not signed in"); see("CP-4")
+    }
+
+    /// Two houses: the default is set in Settings, the upload screen shows it and takes another one for once. Then no Wi-Fi, a default that is gone.
+    func testHouses() {
+        start(); control("sites=2")
+        button("Sign in").tap(); register(); see("you@example.com", 30)
+        see("Upload to, Choose a house"); shot("70-no-default")
+        button("3 not uploaded").tap(); button("Default house").tap()
+        see("Uploads"); button("Default house").tap(); button("Example House").tap()
+        see("You can choose another house when you upload."); shot("71-settings")
+        app.navigationBars.buttons.firstMatch.tap(); app.navigationBars.buttons.firstMatch.tap()
+        see("Upload to, Example House"); shot("72-default")
+        button("Upload to").tap(); shot("73-choice"); button("Example Cabin").tap()
+        see("Upload to, Example Cabin, For these uploads only. Default: Example House"); shot("74-other-house")
+        control("speed=1000000"); button("Upload Walk").tap(); see("Uploading to Example Cabin"); shot("75-uploading")
+        control("speed=0"); see("Uploaded to Example Cabin, CP-1", 30)
+
+        app.terminate(); start(fresh: false, ["MAY": "1", "CELLULAR": "1"])
+        see("Upload to, Example House")
+        button("2 not uploaded").tap(); button("Default house").tap()
+        let only = app.switches["Upload on Wi-Fi only"]
+        XCTAssertTrue(only.shows(10)); only.switches.firstMatch.tap()
+        app.navigationBars.buttons.firstMatch.tap(); app.navigationBars.buttons.firstMatch.tap()
+        button("Upload all 2").tap(); see("Waiting for Wi-Fi. Keep the app open"); see("Waiting for Wi-Fi. Goes to Example House."); shot("76-waiting-for-wifi")
+        button("Stop").tap()
+        control("sites=3"); button("Done").tap(); button("Captures").tap()
+        see("Example House is no longer shared with you."); shot("77-default-gone")
     }
 
     /// Delete asks nothing and can be undone; a walk has a name, and it can be changed. Then the page of the login cannot answer by itself: a

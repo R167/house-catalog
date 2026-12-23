@@ -6,6 +6,16 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Settings has a default house. The upload screen shows which house your captures go to, and you can choose another one there for just those uploads.
+- Settings has “Upload on Wi-Fi only”. It is off by default. While it is on, uploads wait for Wi-Fi and then continue.
+
+### Changed
+
+- A capture keeps the house that was chosen when you tapped Upload, also after an error or a restart. Every upload shows its house.
+- A new house no longer clears your choice. If your default house is no longer shared with you, the app says so and asks.
+
 ## [1.0 (2026.1223.1)] - 2026-12-23
 
 ### Added

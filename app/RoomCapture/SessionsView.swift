@@ -69,15 +69,15 @@ struct SessionsView: View {
         .animation(.default, value: sender.bar)
         .onAppear { sender.looking = true; which = sender.hold == .house; load() }
         .onDisappear { sender.looking = false; sender.finishDeletion() }
-        .task(id: sender.account.ready) { await sender.lookAtSent() }
+        .task(id: sender.account.ready) { await sender.readHouses(); await sender.lookAtSent() }
         .onChange(of: engine.finishing) { load() }
         .onChange(of: sender.ids) { load() }
         .onChange(of: sender.hold) { _, h in which = h == .house }
         .sheet(item: $shared) { s in ShareSheet(urls: s.urls) }      // kept until the next export or launch: AirDrop may still be reading it
         .sheet(isPresented: $showCode) { CodeSignIn() }
-        .confirmationDialog("Choose a house", isPresented: $which, titleVisibility: .visible) {
+        .confirmationDialog(missing.map { "\($0) is no longer shared with you" } ?? "Choose a house", isPresented: $which, titleVisibility: .visible) {
             ForEach(sender.sites) { s in Button(s.name) { sender.choose(s) } }
-        } message: { Text("New uploads go to this house. You can change it in Account.") }
+        } message: { Text("For \(sender.undecided.count == 1 ? "1 capture" : "\(sender.undecided.count) captures"). \(sender.house == nil ? "To skip this question, set a default house in Settings." : "Your default house stays the same.")") }
         .quickLookPreview($looking)
         .alert("Rename", isPresented: .init(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { row in
             TextField("Name", text: $typed)
@@ -105,7 +105,7 @@ struct SessionsView: View {
     /// Not sent, waiting and for what, sending, sent and to where, or why it was not.
     @ViewBuilder private func status(_ row: Row) -> some View {
         if let s = sender.sent(row.id), !sender.isQueued(row.id) {
-            let good = s.read != .nothing && s.read != .part, text = s.moved == true ? "Already in \(s.house ?? "another house"), \(s.code)" : sender.several && s.house != nil ? "Uploaded to \(s.house!), \(s.code)" : "Uploaded, \(s.code)"
+            let good = s.read != .nothing && s.read != .part, text = s.moved == true ? "Already in \(s.house ?? "another house"), \(s.code)" : s.house != nil ? "Uploaded to \(s.house!), \(s.code)" : "Uploaded, \(s.code)"
             Button { openURL(sender.config.catalog.appendingPathComponent("e/\(s.id)")) } label: {
                 Text("\(Image(systemName: good ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")) \(Text(text).underline())").font(.caption).multilineTextAlignment(.leading).frame(minHeight: 32, alignment: .leading)
             }
@@ -122,28 +122,39 @@ struct SessionsView: View {
             }
         } else if sender.isSending(row.id) {
             switch sender.step {
-            case .packing(let p): ProgressView(value: p) { Text("Preparing").font(.caption) }
-            case .sending(let p): ProgressView(value: p) { Text("Uploading\(to), \(Int(p * 100))%").font(.caption).monospacedDigit() }
+            case .packing(let p): ProgressView(value: p) { Text("Preparing\(to(row))").font(.caption) }
+            case .sending(let p): ProgressView(value: p) { Text("Uploading\(to(row)), \(Int(p * 100))%").font(.caption).monospacedDigit() }
             case .filing: ProgressView(value: 1) { Text("Processing").font(.caption) }
             }
         } else if sender.isQueued(row.id) {
-            Text(waiting).font(.caption).foregroundStyle(sender.hold == nil || sender.hold == .walk ? Color.secondary : .yellow)
+            Text(waiting(row)).font(.caption).foregroundStyle(sender.hold == nil || sender.hold == .walk || sender.hold == .wifi ? Color.secondary : .yellow)
         } else if !engine.finishing.contains(row.id) {
-            if let why = sender.failed(row.id) { Text("Not uploaded. \(why)").font(.caption).foregroundStyle(.yellow) }
+            if let why = sender.failed(row.id) { Text("Not uploaded\(to(row)). \(why)").font(.caption).foregroundStyle(.yellow) }
+            else if let h = sender.house(of: row.id) { Text("Not uploaded yet. Goes to \(h.name).").font(.caption).foregroundStyle(.secondary) }
             Button(sender.failed(row.id) == nil ? "Upload" : "Try again") { sender.send([row.url]) }
                 .buttonStyle(.bordered).tint(.orange).disabled(sender.signingIn || exporting == row.id)
                 .accessibilityLabel("Upload \(full(row))")
+            if let h = sender.house(of: row.id), sender.sites.contains(where: { $0.id != h.id }) {
+                Menu("Change house") { ForEach(sender.sites.filter { $0.id != h.id }) { s in Button(s.name) { sender.choose(s, for: row.id) } } }.font(.caption).frame(minHeight: 32)
+            }
         }
     }
 
-    private var to: String { sender.several ? sender.house.map { " to \($0.name)" } ?? "" : "" }
+    private func to(_ row: Row) -> String { sender.house(of: row.id).map { " to \($0.name)" } ?? "" }
+    /// The house that captures were meant for, when it is that one that is gone.
+    private var missing: String? {
+        let names = Set(sender.undecided.map { sender.house(of: $0.lastPathComponent)?.name ?? "" })
+        return names.count == 1 ? names.first.flatMap { $0.isEmpty ? nil : $0 } : nil
+    }
 
-    private var waiting: String {
+    private func waiting(_ row: Row) -> String {
+        let goes = sender.house(of: row.id).map { ". Goes to \($0.name)." } ?? ""
         switch sender.hold {
-        case nil, .restart?: return "Waiting to upload\(to)"
-        case .catalog?: return "Waiting for the catalog"
-        case .walk?: return "Paused during the walk"
-        case .house?: return "Choose a house"
+        case nil, .restart?: return "Waiting to upload\(to(row))"
+        case .catalog?: return "Waiting for the catalog\(goes)"
+        case .wifi?: return "Waiting for Wi-Fi\(goes)"
+        case .walk?: return "Paused during the walk\(goes)"
+        case .house?: return sender.undecided.contains(row.url) ? "Choose a house" : "Waiting to upload\(to(row))"
         case .access?:
             if case .notAllowed(_, _, let page) = sender.account { return page == nil ? AccountRows.notIn : "Allow access to continue" }
             return "Sign in to continue"

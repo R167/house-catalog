@@ -188,6 +188,7 @@ private struct SendLine: View {
         case _ where walking && sender.hold != .walk: nil
         case .walk?: "Upload paused during the walk"
         case .catalog?: "Waiting for the catalog. \(sender.left)"
+        case .wifi?: "Waiting for Wi-Fi. \(sender.left)"
         case .access?, .house?: "Upload stopped. \(sender.left)"
         default: sender.stopped && sender.notSent + sender.lost > 0 ? "Upload stopped. \(sender.left)" : nil
         }
@@ -195,7 +196,7 @@ private struct SendLine: View {
 
     var body: some View {
         if let text {
-            Text(text).font(.subheadline).foregroundStyle(sender.hold == .walk ? .white : .yellow)
+            Text(text).font(.subheadline).foregroundStyle(sender.hold == .walk || sender.hold == .wifi ? .white : .yellow)
                 .padding(.horizontal, 10).padding(.vertical, 4).background(.black.opacity(0.5), in: .rect(cornerRadius: 8)).allowsHitTesting(false)
         }
     }

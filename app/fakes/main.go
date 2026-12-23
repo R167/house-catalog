@@ -10,7 +10,7 @@
 // what the app sends and what the stand-in answers has to be as it says, and "faults" in what CONTROL answers lists what was not.
 // Nothing is kept, and no credential is printed.
 // /set takes: person=, allow=0|1|2 (is there a grant; 2: no, but the person can let the phone in themselves, on the page that the refusal names), edit=0|1 (may the person change the house, or only view it), revoke=1, lose=N (cut the connection after N more bytes to the catalog), down=0|1|2 (2: the catalog only, not the sign-in),
-// speed=N (bytes a second, 0 as fast as it goes), old=0|1 (a catalog that takes no parts), sites=0|1|2 (houses that are shared with the person), move=CP-1 (to the second house),
+// speed=N (bytes a second, 0 as fast as it goes), old=0|1 (a catalog that takes no parts), sites=0|1|2|3 (houses that are shared with the person; 3: only the second), move=CP-1 (to the second house),
 // delete=CP-1, reset=1, and what the catalog can read of a capture: good=CP-1 (as they all are at first), unread=CP-1 (nothing), part=CP-1
 // (not all of it), cut=CP-1 (all, with a sentence the app does not know), older=CP-1 and olderpart=CP-1 (as a catalog that does not say whether it is complete), fail=CP-1 (an error instead of an answer), odd=CP-1 (an answer that makes no sense)
 package main
@@ -444,7 +444,7 @@ func (f *fakes) control(w http.ResponseWriter, r *http.Request) {
 			case "old":
 				f.old = n == 1
 			case "sites":
-				f.sites = int(min(max(n, 0), 2))
+				f.sites = int(min(max(n, 0), 3))
 			case "move", "delete":
 				for i := range f.entities {
 					if e := &f.entities[i]; e.Code == v[0] {
