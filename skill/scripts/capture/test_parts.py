@@ -366,6 +366,8 @@ class Kept(unittest.TestCase):
             self.addCleanup(setattr, fusion, name, getattr(fusion, name))
             setattr(fusion, name, stand_in)
         s = types.SimpleNamespace(path=str(self.folder / "walk.zip"), contents=lambda: [], drift=None)
+        self.addCleanup(setattr, fusion, "shared", fusion.shared)
+        fusion.shared = lambda: str(self.folder / "walk.cache")
         fusion.kept(s, "a", say=len)
         file, other = next((self.folder / "walk.cache").glob("*.npz")), self.folder / "other"
         file.unlink()

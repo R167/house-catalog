@@ -41,8 +41,14 @@ walk.npz of missed.py align or of walls --house, or the capture's record from th
 The parts of a model, by name, material and how far each reaches: model/look.py HOUSE.glb --list.
 
 Slow ones, for each minute of the walk: depth about 15 s, fuse color 7 s, start, walls and fuse 4 s, and on one processor or a busy computer more. Run them in the background
-and go on with something else. walls and fuse share one cloud, which is kept in
-CAPTURE.cache beside the zip: the second of them takes seconds. The rest takes a second or few.
+and go on with something else. walls and fuse share one cloud, which is kept for every later command and every other
+agent in HOUSE_CAPTURE_CACHE, or else ~/.cache/house-capture: the second of them takes seconds. The rest takes a second or few.
+
+For agents that share a walk:
+
+  roomcapture.py fetch  SHA256 curl ...      downloads a walk once for all of them: put this before the curl command of house_download
+  roomcapture.py leave  S FILE WHAT --from F leaves a result, such as walk.npz, where the others find it, with what it was made from
+  roomcapture.py left   S                    what others left for this walk, and what of it is outdated
 """
 import argparse, concurrent.futures, contextlib, io, json, os, re, selectors, signal, stat, subprocess, sys, threading, time, zipfile, zlib
 
@@ -1555,6 +1561,17 @@ def parser():
             "part, what is in it and what was said, comes at once.\n"
             "Prints what is in the capture, all speech with its seconds, and the marks. Writes OUT/views (the photos upright, and sheet.jpg)\n"
             "and OUT/walls (walls.png).", out)
+    p = commands.add_parser("fetch", prog="roomcapture.py fetch", allow_abbrev=False, formatter_class=argparse.RawDescriptionHelpFormatter, description=
+                            "Downloads a walk once for all agents. Put it before the curl command that house_download answers with, with the sha256 of that\n"
+                            "answer, and the zip to make in place of FILE. Where the walk was downloaded before, curl is not run. The checksum is compared.\n\n"
+                            "  fetch SHA256 curl -gfsS -H 'Authorization: ...' -o 'CP-3.zip' 'https://...'")
+    p.add_argument("SHA256", help="sha256 of the answer of house_download")
+    p.add_argument("CURL", nargs=argparse.REMAINDER, help="its curl command, as it is but for FILE")
+    command("leave", "Leaves a copy of a result where the other agents on this walk find it, and prints its path. One of the same name before it is\n"
+            "outdated from then on: the commands refuse it. A name of its own, such as walk-kitchen.npz, keeps two apart.",
+            ("FILE", dict(help="such as walk.npz")), ("WHAT", dict(help="what it is, in a few words, such as 'place in the house, drift put right'")),
+            ("--from", dict(dest="made_from", nargs="+", default=[], metavar="FILE", help="what it was made from besides the walk, such as house.glb: when one of these changes, it is outdated")))
+    command("left", "What other agents left for this walk: the path to use, what it is, what it was made from, and whether that has changed since.")
     command("info", "What is in the session, its worlds and photos, and anything wrong with it.")
     command("marks", "Every press with its second, photo, distance in feet, and the speech around it.")
     command("floors", "The floors that were seen (y in metres, in the capture's axes), and over which of them each press is.")
@@ -1624,6 +1641,9 @@ def main(argv):
     if not argv:
         raise SystemExit(__doc__)
     a = parser().parse_args(argv)
+    if a.command in ("fetch", "leave", "left"):
+        import share
+        return share.fetch(a.SHA256, a.CURL) if a.command == "fetch" else share.leave(Session(a.S), a.FILE, a.WHAT, a.made_from) if a.command == "leave" else share.left(Session(a.S))
     s, cmd = Session(a.S), a.command
     if cmd in ("cloud", "map", "fuse"):                                  # known to be writable before the work, not after it
         os.makedirs(os.path.dirname(os.path.abspath(a.OUT)), exist_ok=True)

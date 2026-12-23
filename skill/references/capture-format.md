@@ -116,7 +116,7 @@ st = s.still("0012")                       # s.stills is a dict: id -> photo
 x, y = st.to_stored(600, 800)              # from a pixel of the upright picture to one of the stored
 o, d = st.cam.origin, st.cam.ray(x, y)     # metres, +y up
 px, py, far = st.cam.project([[0, 0, -2]]) # stored pixels; st.to_view(px, py) turns them back
-c = fusion.fuse(s, world)                  # c["p"], c["n"], c["c"]: points, directions, colours
+c = fusion.kept(s, world)                  # c["p"], c["n"]: points, directions; the cloud that all agents share. With colours=True also c["c"]
 v = fusion.Stream(s)                       # v.rows: every frame; v.camera(row), v.depth(row), v.pictures(rows)
 ```
 
