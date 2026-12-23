@@ -160,8 +160,8 @@ do {
     CVPixelBufferUnlockBaseAddress(b!, [])
     let noise = CIImage(cvPixelBuffer: b!), draw = CIContext(), space = CGColorSpace(name: CGColorSpace.sRGB)!, key = kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption
     for (name, made, quality, size) in [
-        ("HEIC", Photo.heic(b!), CaptureSettings.Photo.heicQuality, { draw.heifRepresentation(of: noise, format: .RGBA8, colorSpace: space, options: [key: $0])?.count ?? 0 }),
-        ("JPEG", Photo.jpeg(b!), CaptureSettings.Photo.jpegQuality, { draw.jpegRepresentation(of: noise, colorSpace: space, options: [key: $0])?.count ?? 0 }),
+        ("HEIC", Photo.heic(noise), CaptureSettings.Photo.heicQuality, { draw.heifRepresentation(of: noise, format: .RGBA8, colorSpace: space, options: [key: $0])?.count ?? 0 }),
+        ("JPEG", Photo.jpeg(noise), CaptureSettings.Photo.jpegQuality, { draw.jpegRepresentation(of: noise, colorSpace: space, options: [key: $0])?.count ?? 0 }),
     ] as [(String, Data?, Double, (Double) -> Int)] {
         let got = made?.count ?? 0, near = [quality - 0.3, quality, 1].map { abs(size($0) - got) }
         check("the \(name) encoder gets its quality", near[1] < near[0] && near[1] < near[2], "\(got), off by \(near)")
@@ -173,7 +173,7 @@ do {
     let fm = FileManager.default, dir = fm.temporaryDirectory.appendingPathComponent("photo-\(UUID().uuidString)")
     try fm.createDirectory(at: dir.appendingPathComponent("stills"), withIntermediateDirectories: true)
     defer { try? fm.removeItem(at: dir) }
-    // As large as the phone's: black, but for the upper left quarter.
+    // As large as the phone's: black, but for the upper left quarter and a soft spot on the right.
     let (w, h) = (4032, 3024)
     var b: CVPixelBuffer?
     CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &b)
@@ -182,6 +182,7 @@ do {
     for (plane, rows) in [(0, h), (1, h / 2)] {
         let at = CVPixelBufferGetBaseAddressOfPlane(pixels, plane)!, step = CVPixelBufferGetBytesPerRowOfPlane(pixels, plane)
         for y in 0..<rows { memset(at + y * step, plane == 0 ? 0 : 128, w); if plane == 0, y < h / 2 { memset(at + y * step, 220, w / 2) } }
+        if plane == 0 { for y in 580..<660 { for x in 2980..<3060 { (at + y * step + x).storeBytes(of: UInt8(220 * exp(-(pow(Double(x) - 3019.5, 2) + pow(Double(y) - 619.5, 2)) / 200)), as: UInt8.self) } } }
     }
     CVPixelBufferUnlockBaseAddress(pixels, [])
     func look(_ d: Data) -> (type: String, size: [Int], turned: Bool, corners: [Bool]) {
@@ -190,16 +191,29 @@ do {
         small.withUnsafeMutableBytes { CGContext(data: $0.baseAddress, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!.draw(i, in: CGRect(x: 0, y: 0, width: 4, height: 4)) }
         return (CGImageSourceGetType(s)! as String, [i.width, i.height], (p[kCGImagePropertyOrientation] as? Int ?? 1) != 1, [0, 3, 12, 15].map { small[$0] > 128 })
     }
-    let made = Photo.file("stills/0001", of: pixels)!, seen = look(made.data)
-    check("HEIC, whole, and unturned", made.name == "stills/0001.heic" && seen == ("public.heic", [w, h], false, [true, false, false, false]), "\(made.name) \(seen)")
-    for (what, broken) in [("nothing", nil), ("no picture", Data([1, 2, 3])), ("one of another size", Photo.heic(small()))] as [(String, Data?)] {
+    let (sw, sh) = Photo.size(w, h), made = Photo.file("stills/0001", of: pixels)!, seen = look(made.data)
+    check("HEIC, whole, and unturned", made.name == "stills/0001.heic" && seen == ("public.heic", [sw, sh], false, [true, false, false, false]), "\(made.name) \(seen)")
+    for (what, broken) in [("nothing", nil), ("no picture", Data([1, 2, 3])), ("one of another size", Photo.heic(CIImage(cvPixelBuffer: small())))] as [(String, Data?)] {
         let f = Photo.file("stills/0002", of: pixels, heic: { _ in broken })!, seen = look(f.data)
-        check("the encoder gives \(what): the photo is kept as JPEG", f.name == "stills/0002.jpg" && seen == ("public.jpeg", [w, h], false, [true, false, false, false]), "\(f.name) \(seen)")
+        check("the encoder gives \(what): the photo is kept as JPEG", f.name == "stills/0002.jpg" && seen == ("public.jpeg", [sw, sh], false, [true, false, false, false]), "\(f.name) \(seen)")
+    }
+    check("8 MP, a smaller one as it is, and one of another shape", (sw, sh) == (3264, 2448) && Photo.size(1920, 1440) == (1920, 1440) && Photo.size(3024, 4032) == (2448, 3264) && Photo.size(4224, 2376) == (3264, 1836)
+          && Photo.picture(small()).extent.size == CGSize(width: 640, height: 480))
+    // The spot is where the camera of the saved size sees it: to a fraction of a pixel, in either format.
+    let full = PinholeCamera(K: simd_float3x3([2900, 0, 0], [0, 2900, 0], [2011.3, 1507.8, 1]), T: matrix_identity_float4x4, width: w, height: h), saved = full.resampled(width: sw, height: sh)
+    let want = saved.project(full.unproject([3019.5, 619.5], depth: 2))!
+    for (name, data) in [made, ("stills/0001.jpg", Photo.jpeg(Photo.picture(pixels))!)] {
+        let i = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithData(data as CFData, nil)!, 0, nil)!
+        var g = [UInt8](repeating: 0, count: sw * sh), sum = 0.0, at = SIMD2<Double>(0, 0)
+        g.withUnsafeMutableBytes { CGContext(data: $0.baseAddress, width: sw, height: sh, bitsPerComponent: 8, bytesPerRow: sw, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!.draw(i, in: CGRect(x: 0, y: 0, width: sw, height: sh)) }
+        for y in Int(want.y) - 40...Int(want.y) + 40 { for x in Int(want.x) - 40...Int(want.x) + 40 { let v = Double(g[y * sw + x]); if v > 20 { sum += v; at += v * SIMD2(Double(x), Double(y)) } } }
+        at /= sum
+        check("what is seen in \(name) is where its camera says", abs(at.x - Double(want.x)) < 0.1 && abs(at.y - Double(want.y)) < 0.1, "\(at) \(want)")
     }
     func small() -> CVPixelBuffer { var s: CVPixelBuffer?; CVPixelBufferCreate(nil, 640, 480, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &s); return s! }
     check("both count as photos, what is beside them does not", ["stills/0001.heic", "stills/0001.jpg"].allSatisfy(Photo.isPhoto) && !["preview.jpg", "stills/0001.json", "stills/0001.depth", "video/000.mov"].contains(where: Photo.isPhoto))
     // The picture in the list, from either kind of photo. The phone was held upright: the light quarter moves to the upper right.
-    for (name, data) in [made, ("stills/0001.jpg", Photo.jpeg(pixels)!)] {
+    for (name, data) in [made, ("stills/0001.jpg", Photo.jpeg(Photo.picture(pixels))!)] {
         var s = stills[0].0
         s.photo.file = name; s.upright_cw_deg = 90
         try SessionWriter.encoder().encode(s).write(to: dir.appendingPathComponent("stills/0001.json"))

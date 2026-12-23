@@ -421,7 +421,8 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         let near = [session.currentFrame, p.frame].compactMap { $0 }.filter { $0.sceneDepth != nil && Self.usable($0) }
             .min { abs($0.timestamp - photo.timestamp) < abs($1.timestamp - photo.timestamp) }
         let source = photo.sceneDepth != nil ? photo : near
-        let cam = PinholeCamera(photo.camera).resampled(width: CVPixelBufferGetWidth(photo.capturedImage), height: CVPixelBufferGetHeight(photo.capturedImage)), id = p.id, kind = p.kind
+        let size = Photo.size(CVPixelBufferGetWidth(photo.capturedImage), CVPixelBufferGetHeight(photo.capturedImage))     // of the file, and of every pixel in the row
+        let cam = PinholeCamera(photo.camera).resampled(width: size.width, height: size.height), id = p.id, kind = p.kind
         let track = Tracking(photo.camera.trackingState)
         var hits = session.centerHits(photo), depth: DepthRef?, blobs: (Data, Data?)?
         if let source, let d = source.sceneDepth {
@@ -611,11 +612,10 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         }
     }
 
-    /// In pixels of the large photo, as wide as `photoWidth`, if it is taken now.
+    /// In pixels of the large photo as it is saved, if it is taken now.
     private func blur(_ c: ARCamera) -> Float {
-        ContextPolicy.blur(turning: speed.angular, moving: speed.linear, distance: distance, focal: c.intrinsics[0][0] * Self.photoWidth / Float(c.imageResolution.width), exposure: c.exposureDuration)
+        ContextPolicy.blur(turning: speed.angular, moving: speed.linear, distance: distance, focal: c.intrinsics[0][0] * Float(CaptureSettings.Photo.longestPixels) / Float(c.imageResolution.width), exposure: c.exposureDuration)
     }
-    private static let photoWidth: Float = 4032
 
     /// ARKit moves the anchor when it corrects its map; what is recorded between photos is put right by these.
     private func pin(_ T: simd_float4x4, _ t: Double) {

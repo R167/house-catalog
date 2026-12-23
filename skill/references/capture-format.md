@@ -6,7 +6,7 @@ that do not exist, to try things on.
 
 One session is one folder, exported as one `.zip` of the same name that unpacks to that folder: `2030-01-01_100000-walk`, or `-photo` for a single picture. `scripts/capture/roomcapture.py` reads the zip or the folder.
 
-`session.json` says `format: 1` and `format_minor`, absent before 1.1. In 1.4 photos are HEIC, walks have 15 pictures of video a second, and `session.json` has `settings`: the values the app recorded with, such as `video.pictures_per_s`, `video.bits_per_s`, `photo.quality` and `depth.maps_per_s`. Heat or a full phone lowers some on the way; `stream_level` in `events.jsonl` says when. 1.3 adds `app` to `session.json`: the `version` and `build` of the app that recorded it, absent if unknown. 1.2 adds `pins.json`, and a walk with video has hardly any automatic photos. 1.1 adds `frames.jsonl`, `depth.bin` and `video/` to walks and changes nothing else, so a reader of format 1 works as before.
+`session.json` says `format: 1` and `format_minor`, absent before 1.1. In 1.4 photos are HEIC of 3264x2448 instead of JPEG of 4032x3024 (go by `photo.width`, `photo.height` and `photo.K`, which belong to the file), walks have 15 pictures of video a second, and `session.json` has `settings`: the values the app recorded with, such as `video.pictures_per_s`, `video.bits_per_s`, `photo.quality` and `depth.maps_per_s`. Heat or a full phone lowers some on the way; `stream_level` in `events.jsonl` says when. 1.3 adds `app` to `session.json`: the `version` and `build` of the app that recorded it, absent if unknown. 1.2 adds `pins.json`, and a walk with video has hardly any automatic photos. 1.1 adds `frames.jsonl`, `depth.bin` and `video/` to walks and changes nothing else, so a reader of format 1 works as before.
 
 | File | Content |
 |---|---|
@@ -73,7 +73,7 @@ A world id (`w-1a2b3c4d`) names one coordinate frame. **Positions in different w
 
 ## Stills
 
-`kind` is `photo` (one picture), `mark` (the button during a walk) or `context` (taken by itself: one at the start of a walk if nothing was pressed yet, and more only while there is no video); `blur_px` is how far the picture was expected to smear; `trigger` is `press` or `automatic`. `photo.source` is `highres`, or `video` if the large photo failed. `press` is the moment, pose and centre hit when the button went down; the photo follows a little later.
+`kind` is `photo` (one picture), `mark` (the button during a walk) or `context` (taken by itself: one at the start of a walk if nothing was pressed yet, and more only while there is no video); `blur_px` is how far the picture was expected to smear, in pixels of a photo as wide as `settings.photo.longest_px` (before 1.4: 4032); `trigger` is `press` or `automatic`. `photo.source` is `highres`, or `video` if the large photo failed. `press` is the moment, pose and centre hit when the button went down; the photo follows a little later.
 
 `hit` is what the centre of the photo shows: `position`, `distance`, `normal` towards the camera, and `surface` (`wall floor ceiling table seat window door`) if known. `hits` lists every source that answered: `depth`, `mesh`, `plane`, `estimated_plane`. Depth is left out where it is scattered, as on glass and mirrors.
 

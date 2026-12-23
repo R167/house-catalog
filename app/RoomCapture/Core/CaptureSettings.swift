@@ -4,6 +4,9 @@ import AVFoundation
 
 enum CaptureSettings {
     enum Photo {
+        /// The long side of a saved photo: 3264 x 2448, 8 MP, of the 4032 x 3024 that the camera gives. A smaller one stays as it is. In 14 walks nothing
+        /// that could be read at 12 MP was lost, and a measure moved by 1 mm at most. Larger takes more space, smaller loses fine print at some point.
+        static let longestPixels = 3264
         /// 0 to 1. Fine print begins to look softer at 0.5; 0.7 keeps clear of that at less than half the bytes of the JPEG, 0.86 saved a quarter.
         static let heicQuality = 0.7
         /// 0 to 1. Only where HEIC cannot be made, so it is on the safe side: about 4 MB a photo.
@@ -90,7 +93,7 @@ enum CaptureSettings {
         static let leastSeconds = 2.0, mostSeconds = 12.0           // between two; after the longer one a small move is enough
         static let meters: Float = 0.8, radians: Float = 35 * .pi / 180         // since the last one. Less gives more photos that show the same
         static let steadyRadiansPerSecond: Float = 0.5              // above this a photo would smear
-        static let mostBlurPixels: Float = 2, patienceSeconds = 5.0     // for the one beside the video, and how long to wait for such a moment
+        static let mostBlurPixels: Float = 1.6, patienceSeconds = 5.0     // for the one beside the video, and how long to wait for such a moment
     }
 
     /// Places that a walk marks without a photo. ARKit corrects its map later, by up to 12 cm in one walk, and only marks tell by how much.
@@ -134,7 +137,7 @@ enum CaptureSettings {
 /// What session.json says of them: the ones that shape the files. The names say the unit.
 struct RecordedSettings: Codable, Equatable {
     struct Photo: Codable, Equatable {
-        var format = "heic", quality = CaptureSettings.Photo.heicQuality, jpeg_quality = CaptureSettings.Photo.jpegQuality
+        var format = "heic", longest_px = CaptureSettings.Photo.longestPixels, quality = CaptureSettings.Photo.heicQuality, jpeg_quality = CaptureSettings.Photo.jpegQuality
     }
     struct Video: Codable, Equatable {
         var codec = CaptureSettings.Video.codec.rawValue, pictures_per_s = CaptureSettings.Video.picturesPerSecond, bits_per_s = CaptureSettings.Video.bitsPerSecond

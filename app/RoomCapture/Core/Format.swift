@@ -123,7 +123,7 @@ struct Still: Codable {
     var press: Press?
     var speed_mps: Float
     var turn_rps: Float
-    var blur_px: Float?                     // expected from that, the exposure and the distance, in pixels of a photo 4032 wide
+    var blur_px: Float?                     // expected from that, the exposure and the distance, in pixels of a photo `settings.photo.longest_px` wide, before 1.4 one 4032 wide
     var check: ConventionCheck?
 }
 

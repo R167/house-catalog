@@ -9,20 +9,36 @@ enum Photo {
     private static let space = CGColorSpace(name: CGColorSpace.sRGB)!
     private static let quality = kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption
 
-    /// The file's name without its ending, and the picture as it goes to the disk. Stored exactly as the sensor gave it, unrotated, so pixels match the
+    /// How large a photo of this size is saved. Everything in its row that is in pixels goes by it.
+    static func size(_ w: Int, _ h: Int) -> (width: Int, height: Int) {
+        let most = CaptureSettings.Photo.longestPixels, long = max(w, h)
+        func even(_ v: Int) -> Int { Int((Double(v * most) / Double(long) / 2).rounded()) * 2 }
+        return long <= most ? (w, h) : (even(w), even(h))
+    }
+
+    /// At the size it is saved in. Lanczos keeps lettering sharp.
+    static func picture(_ pixels: CVPixelBuffer) -> CIImage {
+        let whole = CIImage(cvPixelBuffer: pixels), (w, h) = (CVPixelBufferGetWidth(pixels), CVPixelBufferGetHeight(pixels)), to = size(w, h)
+        guard to != (w, h) else { return whole }
+        let sx = Double(to.width) / Double(w), sy = Double(to.height) / Double(h)
+        return whole.clampedToExtent().applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: sy, kCIInputAspectRatioKey: sx / sy])
+            .cropped(to: CGRect(x: 0, y: 0, width: to.width, height: to.height))
+    }
+
+    /// The file's name without its ending, and the picture as it goes to the disk. Unrotated, as the sensor gave it, so pixels match the
     /// intrinsics. No photo is lost for want of an encoder: iOS can take the one for HEIC away. nil only when neither format can be made.
-    static func file(_ stem: String, of pixels: CVPixelBuffer, heic: (CVPixelBuffer) -> Data? = heic) -> (name: String, data: Data)? {
-        let size = (CVPixelBufferGetWidth(pixels), CVPixelBufferGetHeight(pixels))
-        if let d = heic(pixels), isWhole(d, size) { return (stem + ".heic", d) }
-        return jpeg(pixels).map { (stem + ".jpg", $0) }
+    static func file(_ stem: String, of pixels: CVPixelBuffer, heic: (CIImage) -> Data? = heic) -> (name: String, data: Data)? {
+        let picture = picture(pixels)
+        if let d = heic(picture), isWhole(d, (Int(picture.extent.width), Int(picture.extent.height))) { return (stem + ".heic", d) }
+        return jpeg(picture).map { (stem + ".jpg", $0) }
     }
 
-    static func heic(_ pixels: CVPixelBuffer) -> Data? {
-        context.heifRepresentation(of: CIImage(cvPixelBuffer: pixels), format: .RGBA8, colorSpace: space, options: [quality: CaptureSettings.Photo.heicQuality])
+    static func heic(_ picture: CIImage) -> Data? {
+        context.heifRepresentation(of: picture, format: .RGBA8, colorSpace: space, options: [quality: CaptureSettings.Photo.heicQuality])
     }
 
-    static func jpeg(_ pixels: CVPixelBuffer) -> Data? {
-        context.jpegRepresentation(of: CIImage(cvPixelBuffer: pixels), colorSpace: space, options: [quality: CaptureSettings.Photo.jpegQuality])
+    static func jpeg(_ picture: CIImage) -> Data? {
+        context.jpegRepresentation(of: picture, colorSpace: space, options: [quality: CaptureSettings.Photo.jpegQuality])
     }
 
     /// Whether a file of the session, by its name in it, is a photo. Captures from before format 1.4 have only .jpg.
