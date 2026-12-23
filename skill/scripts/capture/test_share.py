@@ -1,6 +1,7 @@
 """share.py: what agents on one walk have in common. These are about files that several find, so they need a folder; curl is a stand-in."""
 import hashlib
 import os
+import pathlib
 import subprocess
 import types
 
@@ -8,6 +9,7 @@ import numpy as np
 import pytest
 
 import fusion
+import missed
 import place
 import share
 
@@ -18,11 +20,14 @@ SHA = hashlib.sha256(WALK).hexdigest()
 @pytest.fixture
 def curl(monkeypatch):
     """What curl brings, how it ends, and where it wrote to each time"""
-    c = types.SimpleNamespace(brings=WALK, ends=0, ran=[])
+    c = types.SimpleNamespace(brings=WALK, ends=0, ran=[], full=None)
 
     def run(command, timeout):
         to = command[command.index("-o") + 1]
         c.ran.append(to)
+        assert 0 < timeout < fusion.WAIT                                     # who waits for the lock waits longer
+        if c.full and to.startswith(c.full):
+            return types.SimpleNamespace(returncode=23)
         with open(to, "wb") as f:
             f.write(c.brings)
         if c.ends == "late":
@@ -101,18 +106,49 @@ def test_where_nothing_can_be_shared_the_walk_is_still_downloaded(curl, tmp_path
     assert (tmp_path / "a.zip").read_bytes() == WALK and "not shared" in said[0]
 
 
+def test_a_full_shared_disk_does_not_stop_the_download(curl, tmp_path):
+    curl.full, said = fusion.shared(), []
+    share.fetch(SHA, words(tmp_path / "a.zip"), said.append)
+    assert (tmp_path / "a.zip").read_bytes() == WALK and "not shared" in said[0] and len(curl.ran) == 2
+
+
+def test_a_stored_walk_is_marked_as_used_before_it_is_read(curl, tmp_path, monkeypatch):
+    """as another command may tidy meanwhile"""
+    share.fetch(SHA, words(tmp_path / "a.zip"), len)
+    os.remove(tmp_path / "a.zip")
+    stored, real = os.path.join(fusion.shared(), f"walk-{SHA}.zip"), share.sum_of
+    os.utime(stored, (1, 1))
+
+    def sum_of(path):
+        fusion.tidy(fusion.shared())
+        return real(path)
+    monkeypatch.setattr(share, "sum_of", sum_of)
+    share.fetch(SHA, words(tmp_path / "b.zip"), len)
+    assert len(curl.ran) == 1 and (tmp_path / "b.zip").read_bytes() == WALK
+
+
+@pytest.mark.parametrize("command", ["fetch", "leave"])
+def test_what_is_old_goes_when_something_is_added(curl, leaves, tmp_path, command):
+    leaves(.5)
+    old = pathlib.Path(fusion.shared(), "cloud-old.npz")
+    old.write_text("")
+    os.utime(old, (1, 1))
+    share.fetch(SHA, words(tmp_path / "a.zip"), len) if command == "fetch" else leaves(.6)
+    assert not old.exists()
+
+
 # ---- what an agent leaves
 
 @pytest.fixture
 def leaves(tmp_path):
-    """leaves(turn): an agent leaves the place it found, made from house.glb; gives its path"""
+    """leaves(turn, name, sources): an agent leaves the place it found, made from house.glb if nothing else is said; gives its path"""
     s = types.SimpleNamespace(contents=lambda: [("depth.bin", 5, 7)])
     (tmp_path / "house.glb").write_text("a house")
 
-    def leave(turn):
-        np.savez(tmp_path / "walk.npz", th=turn, t=[1., 2., 3.])
+    def leave(turn, name="walk.npz", sources=(tmp_path / "house.glb",)):
+        np.savez(tmp_path / name, th=turn, t=[1., 2., 3.])
         said = []
-        share.leave(s, str(tmp_path / "walk.npz"), "drift put right", [str(tmp_path / "house.glb")], said.append)
+        share.leave(s, str(tmp_path / name), "drift put right", list(map(str, sources)), said.append)
         return said[0].removeprefix("left for the others: ")
     leave.walk = s
     return leave
@@ -138,6 +174,47 @@ def test_one_that_was_replaced_is_refused_and_names_the_new_one(leaves):
         place.load(old)
     assert new in str(e.value) and place.load(new).turn == .6
     assert new in list_of(leaves.walk) and old not in list_of(leaves.walk)
+    with pytest.raises(SystemExit, match="OUTDATED"):                       # missed.py reads such a file by itself
+        list(missed.clouds([old]))
+
+
+def test_what_was_made_from_a_replaced_one_is_outdated_too(leaves, capsys):
+    """through one between them, and until each is made again"""
+    first = leaves(.5)
+    kitchen = leaves(1., "kitchen.npz", [first])
+    sink = leaves(2., "sink.npz", [kitchen])
+    assert "OUTDATED" not in list_of(leaves.walk)
+    second = leaves(.6)
+    place.load(sink)
+    assert first in capsys.readouterr().err and list_of(leaves.walk).count("OUTDATED") == 2
+    leaves(2., "sink.npz", [leaves(1.5, "kitchen.npz", [second])])
+    assert "OUTDATED" not in list_of(leaves.walk)
+
+
+def test_one_made_from_the_one_that_it_replaces_is_not_outdated(leaves):
+    """also when that is gone"""
+    first = leaves(.5)
+    leaves(.6, sources=[first])
+    assert "OUTDATED" not in list_of(leaves.walk)
+    os.remove(first)
+    assert "OUTDATED" not in list_of(leaves.walk)
+
+
+def test_what_is_used_stays_with_its_note_and_its_sources(leaves):
+    first = leaves(.5)
+    kitchen = leaves(1., "kitchen.npz", [first])
+    files = [os.path.join(fusion.shared(), n) for n in os.listdir(fusion.shared())]
+    for f in files:
+        os.utime(f, (1, 1))
+    place.load(kitchen)
+    fusion.tidy(fusion.shared())
+    assert len(files) == 4 and all(map(os.path.exists, files))
+
+
+def test_a_result_may_have_any_ending(leaves, tmp_path):
+    (tmp_path / "walls.json").write_text("[]")
+    share.leave(leaves.walk, str(tmp_path / "walls.json"), "the walls", say=len)
+    assert "walls.json" in list_of(leaves.walk) and "the walls" in list_of(leaves.walk)
 
 
 def test_one_whose_model_was_changed_is_marked(leaves, tmp_path, capsys):

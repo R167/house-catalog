@@ -34,6 +34,8 @@ def download(command, sha, to):
         os.remove(new)                                                      # left by a killed command
     try:
         ended = subprocess.run([new if w is None else w for w in command], timeout=LIMIT).returncode
+        if ended == 23:
+            raise OSError(0, "curl cannot write there, or the disk is full")
         if ended:
             raise SystemExit(f"not downloaded: curl ended with {ended}. " + ("The address is used or over: call house_download again" if ended == 22 else "Run the same command again"))
         if (got := sum_of(new)) != sha:
@@ -57,31 +59,34 @@ def fetch(sha, command, say=print):
         if sum_of(mine) != sha:
             raise SystemExit(f"{mine} is there already, and is another file")
         return say(f"{mine} is there already, with this checksum")
+    try:
+        say(f"{mine}: {_shared(sha, command, mine, say)}")
+    except OSError as e:                                                    # that disk may be full, and the agent's own not
+        say(f"not shared with other agents, as {fusion.shared()} cannot be used: {e.strerror}")
+        download(command, sha, mine)
+        say(f"{mine}: downloaded")
+
+
+def _shared(sha, command, mine, say):
     folder = fusion.shared()
     stored = os.path.join(folder, f"walk-{sha}.zip")
-    try:
-        fusion.private(folder)
-        lock = fusion.locked(stored)
-    except OSError as e:
-        say(f"not shared with other agents, as {folder} cannot be used: {e.strerror}")
-        download(command, sha, mine)
-        return say(f"{mine}: downloaded")
-    with lock:
+    fusion.private(folder)
+    with fusion.locked(stored) as lock:
         with contextlib.suppress(OSError):                                  # a disk on the network may have no locks
             fusion.taken([lock], say, "another command that downloads the same walk")
+        fusion.used(stored)                                                 # before it is read, or another command may delete it meanwhile
         before = sum_of(stored) == sha
         if not before:
             download(command, sha, stored)
-        fusion.used(stored)
         try:
             os.link(stored, mine)
         except OSError:                                                     # it is on another disk. A link there would break when the walk goes here
             _write(mine, lambda new: shutil.copyfile(stored, new))
     fusion.tidy(folder)
-    say(f"{mine}: " + (f"downloaded before and used again: {stored}" if before else f"downloaded, and kept for others: {stored}"))
+    return f"downloaded before and used again: {stored}" if before else f"downloaded, and kept for others: {stored}"
 
 
-# ---- what an agent leaves for the others: left-WALK-SUM-NAME, and left-WALK-NAME.json, which says which SUM is the one that holds
+# ---- what an agent leaves for the others: left-WALK-SUM-NAME, and note-WALK-NAME, which says which SUM is the one that holds
 
 def _walk(s):
     return hashlib.sha256(repr(s.contents()).encode()).hexdigest()[:16]
@@ -99,13 +104,33 @@ def _write(path, fill):
 
 
 def _note(path):
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
+    """The note on a result, by the path of the result, and where it lies; (None, None) for any other file. The note is empty where it is gone"""
+    folder, name = os.path.split(os.path.realpath(path))
+    m = re.fullmatch(r"left-([0-9a-f]{16})-[0-9a-f]{12}-(.+)", name)
+    if not m or folder != os.path.realpath(fusion.shared()):
+        return None, None
+    at = os.path.join(folder, f"note-{m[1]}-{m[2]}")
+    try:
+        with open(at, encoding="utf-8") as f:
+            return json.load(f), at
+    except OSError:
+        return {}, at
 
 
-def _changed(note):
-    """The files that a result was made from and that are others now, or gone"""
-    return [f for f, sha in note["made_from"].items() if sum_of(f) != sha]
+def _outdated(path, sha=None, seen=()):
+    """The files that make this one outdated: itself, where it was replaced, changed or is gone, or any that it was made from, also through what other agents left.
+    seen: the results that were made from it; one that replaced its own source is fine. A result that holds is marked as used, and its note after it, so that the note goes last."""
+    note, at = _note(path)
+    if note is None:
+        return [] if sum_of(path) == sha else [path]
+    if note.get("file") in seen:
+        return []
+    name = os.path.basename(path)
+    if note.get("file") != name or not os.path.exists(path):
+        return [path]
+    fusion.used(path)
+    fusion.used(at)
+    return [f for source, was in note["made_from"].items() for f in _outdated(source, was, (*seen, name))]
 
 
 def leave(s, file, what, made_from=(), say=print):
@@ -121,42 +146,34 @@ def leave(s, file, what, made_from=(), say=print):
     _write(to, lambda new: shutil.copyfile(file, new))
     if sum_of(to) != sha:
         raise SystemExit(f"{file} was written to meanwhile: leave it once it is done")
-    note = dict(file=os.path.basename(to), name=name, what=what, made_from=sums, at=time.time())
-    _write(os.path.join(folder, f"left-{_walk(s)}-{name}.json"), lambda new: pathlib.Path(new).write_text(json.dumps(note), encoding="utf-8"))
+    note = dict(file=os.path.basename(to), what=what, made_from=sums, at=time.time())
+    _write(os.path.join(folder, f"note-{_walk(s)}-{name}"), lambda new: pathlib.Path(new).write_text(json.dumps(note), encoding="utf-8"))
     fusion.tidy(folder)
     say(f"left for the others: {to}")
 
 
 def left(s, say=print):
     """Says what the others left for this walk"""
-    folder, begin = fusion.shared(), f"left-{_walk(s)}-"
-    notes = sorted(n for n in (os.listdir(folder) if os.path.isdir(folder) else []) if n.startswith(begin) and n.endswith(".json"))
-    for n in notes:
-        note = _note(os.path.join(folder, n))
-        path = os.path.join(folder, note["file"])
-        if not os.path.exists(path):
+    folder, none = fusion.shared(), True
+    for n in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        m = re.fullmatch(rf"left-{_walk(s)}-[0-9a-f]{{12}}-.+", n)
+        path = os.path.join(folder, n)
+        if not m or (note := _note(path)[0]).get("file") != n:
             continue
-        for f in (path, os.path.join(folder, n)):
-            fusion.used(f)
+        none = False
         say(f"{path}\n  {note['what']}; left {time.strftime('%d %b %H:%M', time.localtime(note['at']))}, made from the walk" + "".join(f", {f}" for f in note["made_from"]))
-        if changed := _changed(note):
-            say(f"  OUTDATED: changed since, or gone: {', '.join(changed)}")
-    if not notes:
+        if why := _outdated(path):
+            say(f"  OUTDATED: replaced or changed since, or gone: {', '.join(why)}")
+    if none:
         say("nobody left anything for this walk")
 
 
 def check(path):
     """Refuses a result that was left and then replaced by another, and warns of one whose sources have changed. Any other file passes"""
-    folder, name = os.path.split(os.path.abspath(path))
-    m = re.fullmatch(r"(left-[0-9a-f]{16}-)([0-9a-f]{12})-(.+)", name)
-    if not m or folder != fusion.shared():
+    note, at = _note(path)
+    if note is None:
         return
-    try:
-        note = _note(os.path.join(folder, f"{m[1]}{m[3]}.json"))
-    except OSError:
-        return
-    if note["file"] != name:
-        raise SystemExit(f"{path} is OUTDATED, somebody left a newer one: {os.path.join(folder, note['file'])}")
-    fusion.used(path)
-    if changed := _changed(note):
-        print(f"OUTDATED: {path} was made from {', '.join(changed)}, changed since or gone", file=sys.stderr)
+    if note.get("file", os.path.basename(path)) != os.path.basename(path):
+        raise SystemExit(f"{path} is OUTDATED, somebody left a newer one: {os.path.join(os.path.dirname(at), note['file'])}")
+    if why := _outdated(path):
+        print(f"OUTDATED: {path}: replaced or changed since, or gone: {', '.join(why)}", file=sys.stderr)

@@ -679,13 +679,34 @@ def test_what_nobody_used_goes(tmp_path, monkeypatch):
     """by its age, and then the oldest until the rest fits; not what an agent left on the same day, nor a walk that somebody still has"""
     now, hour = 1e9, 3600
     monkeypatch.setattr(fusion, "MOST", 25)
-    monkeypatch.setattr(fusion.shutil, "disk_usage", lambda _: types.SimpleNamespace(free=1000))
-    for name, age in {"cloud-new.npz": 1, "cloud-late.npz": 2, "cloud-early.npz": 3, "floors-old.npz": 200, "left-a.npz": 20, "walk-a.zip": 23, "walk-had.zip": 900, "walk-old.zip": 200, "cloud-old.npz.lock": 900, "notes": 900}.items():
+    monkeypatch.setattr(fusion.shutil, "disk_usage", lambda _: types.SimpleNamespace(free=1000))      # and a walk that somebody has takes no room from the others
+    for name, age in {"cloud-new.npz": 1, "cloud-late.npz": 2, "cloud-early.npz": 3, "floors-old.npz": 200, "left-a.npz": 20, "walk-a.zip": 23, "walk-had.zip": 900, "walk-has.zip": 1, "note-a": 20, "walk-old.zip": 200, "cloud-old.npz.lock": 900, "notes": 900}.items():
         (tmp_path / name).write_bytes(bytes(10))
         os.utime(tmp_path / name, (now - age * hour,) * 2)
     os.link(tmp_path / "walk-had.zip", tmp_path / "mine")
+    os.link(tmp_path / "walk-has.zip", tmp_path / "mine-too")
     fusion.tidy(tmp_path, now)
-    assert sorted(os.listdir(tmp_path)) == ["cloud-late.npz", "cloud-new.npz", "cloud-old.npz.lock", "left-a.npz", "mine", "notes", "walk-had.zip"]
+    assert sorted(os.listdir(tmp_path)) == ["cloud-late.npz", "cloud-new.npz", "cloud-old.npz.lock", "left-a.npz", "mine", "mine-too", "note-a", "notes", "walk-had.zip", "walk-has.zip"]
+
+
+def test_a_week_without_use_is_enough(tmp_path):
+    """also where there is room for all"""
+    for name, days in {"cloud-6.npz": 6, "cloud-8.npz": 8, "left-8.npz": 8, "note-8": 8}.items():
+        (tmp_path / name).write_text("")
+        os.utime(tmp_path / name, (1e9 - days * 86400,) * 2)
+    fusion.tidy(tmp_path, 1e9)
+    assert os.listdir(tmp_path) == ["cloud-6.npz"]
+
+
+def test_a_cloud_that_is_used_stays_and_a_new_one_makes_room(walk):
+    fusion.kept(walk, say=len)
+    first, = walk.folder.glob("*.npz")
+    os.utime(first, (1, 1))
+    fusion.kept(walk, say=len)
+    assert first.stat().st_mtime > 1
+    os.utime(first, (1, 1))
+    fusion.kept(walk, say=len, rate=5)
+    assert not first.exists() and len(list(walk.folder.glob("*.npz"))) == 1
 
 
 @pytest.mark.parametrize("free, stay", [(1000, ["cloud-1.npz", "cloud-2.npz", "cloud-9.npz"]), (100, ["cloud-1.npz", "cloud-2.npz"]), (0, ["cloud-1.npz"])])

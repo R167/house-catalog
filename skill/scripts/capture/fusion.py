@@ -32,7 +32,7 @@ STRETCH, ROW, POINT = 550, 350, 160         # bytes of memory, as measured: for 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CODE = "fusion.py", "roomcapture.py", "place.py", "checked.py", "video.py"      # what a cloud goes through: the maps and cameras, where a drift moves them, which rows count, the pictures
 WAIT = 1800                                 # seconds that a command waits for others to be done
-KEPT = "cloud-", "floors-", "walk-", "left-"      # how the names begin of what the shared folder holds: nothing else in it is touched
+KEPT = "cloud-", "floors-", "walk-", "left-", "note-"      # how the names begin of what the shared folder holds: nothing else in it is touched
 OLD, MOST, FREE = 7 * 86400, 5e9, 4         # what nobody used for so many seconds goes; and what was used longest ago, where all is more than so many bytes or than a part of the free disk, 1/4
 HOUR, DAY = 3600, 86400
 TURNING = 1.5                               # rad/s: faster than this, map and pose no longer fit
@@ -912,8 +912,9 @@ def used(path):
 
 
 def tidy(folder, now=None):
-    """Deletes what is OLD, and what was used longest ago until the rest is under MOST, or under less where the disk is nearly full. Never a walk that still lies in
-    somebody's own folder, as that would free nothing; nor what was used within the hour, as a command may be at it; nor, for a day, what an agent left or a file that is being written.
+    """Deletes what is OLD, and what was used longest ago until the rest is under MOST, or under less where the disk is nearly full. A walk that still lies in
+    somebody's own folder does not count, as deleting it would free nothing. Never what was used within the hour, as a command may be at it; nor, for a day, what an agent left or a file that is being written.
+    A note on what an agent left goes only by its age, which is that of the result: without it nobody would know that the result was replaced.
     Locks stay: they are empty, and one that goes while somebody waits for it locks nothing."""
     now, total, found, most = now or time.time(), 0, [], MOST
     with contextlib.suppress(OSError):
@@ -922,10 +923,10 @@ def tidy(folder, now=None):
                 with contextlib.suppress(OSError):                          # another command may have deleted it
                     found.append((os.lstat(os.path.join(folder, name)), name))
         most = min(MOST, shutil.disk_usage(folder).free / FREE)
-    for st, name in sorted((f for f in found if stat.S_ISREG(f[0].st_mode)), key=lambda f: -f[0].st_mtime):
+    for st, name in sorted((f for f in found if stat.S_ISREG(f[0].st_mode) and f[0].st_nlink == 1), key=lambda f: -f[0].st_mtime):
         age, total = now - st.st_mtime, total + st.st_size
-        needed = st.st_nlink > 1 or age < (DAY if name.startswith("left-") or name.endswith(".new") else HOUR)
-        if not needed and (age > OLD or total > most):
+        needed = age < (DAY if name.startswith("left-") or name.endswith(".new") else HOUR)
+        if not needed and (age > OLD or total > most and not name.startswith("note-")):
             with contextlib.suppress(OSError):
                 os.unlink(os.path.join(folder, name))
                 total -= st.st_size
