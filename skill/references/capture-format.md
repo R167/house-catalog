@@ -1,4 +1,4 @@
-# What a capture zip holds (format 1.3)
+# What a capture zip holds (format 1.4)
 
 The Room Capture app writes it. The scripts named here are in the toolkit
 ([local.md](local.md)). `scripts/capture/synth.py` writes one of two rooms
@@ -6,7 +6,7 @@ that do not exist, to try things on.
 
 One session is one folder, exported as one `.zip` of the same name that unpacks to that folder: `2030-01-01_100000-walk`, or `-photo` for a single picture. `scripts/capture/roomcapture.py` reads the zip or the folder.
 
-`session.json` says `format: 1` and `format_minor`, absent before 1.1. 1.3 adds `app` to `session.json`: the `version` and `build` of the app that recorded it, absent if unknown. 1.2 adds `pins.json`, and a walk with video has hardly any automatic photos. 1.1 adds `frames.jsonl`, `depth.bin` and `video/` to walks and changes nothing else, so a reader of format 1 works as before.
+`session.json` says `format: 1` and `format_minor`, absent before 1.1. In 1.4 photos are HEIC, and walks have 15 pictures of video a second. 1.3 adds `app` to `session.json`: the `version` and `build` of the app that recorded it, absent if unknown. 1.2 adds `pins.json`, and a walk with video has hardly any automatic photos. 1.1 adds `frames.jsonl`, `depth.bin` and `video/` to walks and changes nothing else, so a reader of format 1 works as before.
 
 | File | Content |
 |---|---|
@@ -14,20 +14,20 @@ One session is one folder, exported as one `.zip` of the same name that unpacks 
 | `events.jsonl` | one line per event, see below |
 | `poses.jsonl` | camera path, 10 per second: `t`, `world`, `T`, `tracking` |
 | `frames.jsonl` | walks: one line for every frame of the camera, 60 per second, see "Every frame" |
-| `video/NNN.mov` | walks: what the camera saw, 10 pictures per second, the whole view at 1440x1080, HEVC, about 3 Mbit/s, no sound. The first walks have 30 at 1920x1440 and 12 Mbit/s: go by `size` and `K` in `frames.jsonl`, which belong to the picture as it is in the video |
-| `depth.bin` | walks: raw depth with confidence, 10 maps per second |
+| `video/NNN.mov` | walks: what the camera saw, 15 pictures per second, the whole view at 1440x1080, HEVC, about 4.5 Mbit/s, no sound. Before 1.4: 10 and 3 Mbit/s. The first walks have 30 at 1920x1440 and 12 Mbit/s: go by `size` and `K` in `frames.jsonl`, which belong to the picture as it is in the video |
+| `depth.bin` | walks: raw depth with confidence, 10 maps per second, each at the time of a picture of the video |
 | `pins.json` | walks: places marked on the way, without a photo: `id`, `t`, `world`, `T`, and `T_refined` as for photos. Absent before 1.2 |
 | `transcript.jsonl` | one finished phrase per line: `t0`, `t1`, `text`, `words` (`t0`, `t1`, `w`, `conf`). Absent if speech recognition was not available |
 | `audio.m4a` | the recording, AAC mono 48 kHz. Absent in a `-photo` session |
 | `preview.jpg` | what to recognise the session by: an upright copy of its photo, or of the first thing marked on a walk. Not for measuring. Shared next to the zip too, as `<session>.jpg` |
-| `stills/NNNN.jpg` | the photo |
+| `stills/NNNN.heic` | the photo. `.jpg` before 1.4, and where the phone could not make HEIC: go by `photo.file` in its JSON |
 | `stills/NNNN.json` | everything about that photo |
 | `stills/NNNN.depth` | depth in metres, raw little-endian float32, row-major; size in `depth.shape` = [height, width] |
 | `stills/NNNN.conf` | confidence of each depth value, raw uint8, same shape: 0 low, 1 medium, 2 high |
 | `mesh.ply` | binary little-endian. Vertex: `x y z` and `world`; face: indices and `surface` |
 | `planes.json` | planes ARKit detected: `world`, `surface`, `center`, `normal`, `boundary` |
 
-Photos are JPEG, not HEIC: they open anywhere without a conversion, for about twice the space.
+Photos are HEIC, which takes less space than a JPEG with the same detail. `preview.jpg` stays JPEG, so that it opens anywhere.
 
 ## What the reader takes
 

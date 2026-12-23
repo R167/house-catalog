@@ -22,10 +22,10 @@ while [ -z "$P" ] && [ $SECONDS -lt $END ]; do
   sleep 1
   L=$(files) || continue
   for p in $(photos <<< "$L"); do
-    grep -qxF "$p" <<< "$OLD" || ! grep -qE "$p/stills/[^/[:space:]]+\.jpg" <<< "$L" || grep -qE "$p/work(/|[[:space:]]|$)" <<< "$L" || P=$p
+    grep -qxF "$p" <<< "$OLD" || ! grep -qE "$p/stills/[^/[:space:]]+\.(heic|jpg)" <<< "$L" || grep -qE "$p/work(/|[[:space:]]|$)" <<< "$L" || P=$p
   done
 done
-[ -n "$P" ] || { echo "no new photo within 60 s: no new session *-photo with stills/*.jpg and without work/" >&2; cat build/files.log >&2; }
+[ -n "$P" ] || { echo "no new photo within 60 s: no new session *-photo with stills/*.heic or *.jpg and without work/" >&2; cat build/files.log >&2; }
 xcrun devicectl device info processes --device $U 2>/dev/null | grep RoomCapture || echo "APP IS NOT RUNNING"
 xcrun devicectl device info files --device $U --domain-type systemCrashLogs 2>/dev/null | grep RoomCapture
 [ -n "$P" ] || exit 1

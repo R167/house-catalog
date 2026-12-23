@@ -4,6 +4,7 @@
 import AVFoundation
 import CoreVideo
 import Foundation
+import ImageIO
 @testable import Core
 import simd
 
@@ -45,7 +46,7 @@ func play(_ from: URL, to r: StreamRecorder, speed: Double, until: Int = .max) t
         }
         CVPixelBufferUnlockBaseAddress(image, [])
         for (k, v) in [(kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2), (kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2), (kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2)] { CVBufferSetAttachment(image, k, v, .shouldPropagate) }
-        let d = buffer(dw, dh, kCVPixelFormatType_DepthFloat32), c = buffer(dw, dh, kCVPixelFormatType_OneComponent8), m = min(n / 3, depth.count / (dw * dh * 4) - 1)
+        let d = buffer(dw, dh, kCVPixelFormatType_DepthFloat32), c = buffer(dw, dh, kCVPixelFormatType_OneComponent8), m = min(n / 2, depth.count / (dw * dh * 4) - 1)
         for (b, from, size) in [(d, depth, 4), (c, conf, 1)] {
             CVPixelBufferLockBaseAddress(b, [])
             from.withUnsafeBytes { p in for y in 0..<dh { memcpy(CVPixelBufferGetBaseAddress(b)! + y * CVPixelBufferGetBytesPerRow(b), p.baseAddress! + (m * dh + y) * dw * size, dw * size) } }
@@ -133,6 +134,49 @@ do {
     info.app = .init(version: "1.0", build: "7")
     let row = try JSONSerialization.jsonObject(with: SessionWriter.encoder().encode(info)) as? [String: Any]
     check("says which app wrote it", row?["app"] as? [String: String] == ["version": "1.0", "build": "7"])
+}
+
+print("the photo files")
+do {
+    let fm = FileManager.default, dir = fm.temporaryDirectory.appendingPathComponent("photo-\(UUID().uuidString)")
+    try fm.createDirectory(at: dir.appendingPathComponent("stills"), withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: dir) }
+    // As large as the phone's: black, but for the upper left quarter.
+    let (w, h) = (4032, 3024)
+    var b: CVPixelBuffer?
+    CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &b)
+    let pixels = b!
+    CVPixelBufferLockBaseAddress(pixels, [])
+    for (plane, rows) in [(0, h), (1, h / 2)] {
+        let at = CVPixelBufferGetBaseAddressOfPlane(pixels, plane)!, step = CVPixelBufferGetBytesPerRowOfPlane(pixels, plane)
+        for y in 0..<rows { memset(at + y * step, plane == 0 ? 0 : 128, w); if plane == 0, y < h / 2 { memset(at + y * step, 220, w / 2) } }
+    }
+    CVPixelBufferUnlockBaseAddress(pixels, [])
+    func look(_ d: Data) -> (type: String, size: [Int], turned: Bool, corners: [Bool]) {
+        guard let s = CGImageSourceCreateWithData(d as CFData, nil), let p = CGImageSourceCopyPropertiesAtIndex(s, 0, nil) as? [CFString: Any], let i = CGImageSourceCreateImageAtIndex(s, 0, nil) else { return ("no picture", [], false, []) }
+        var small = [UInt8](repeating: 0, count: 16)
+        small.withUnsafeMutableBytes { CGContext(data: $0.baseAddress, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!.draw(i, in: CGRect(x: 0, y: 0, width: 4, height: 4)) }
+        return (CGImageSourceGetType(s)! as String, [i.width, i.height], (p[kCGImagePropertyOrientation] as? Int ?? 1) != 1, [0, 3, 12, 15].map { small[$0] > 128 })
+    }
+    let made = Photo.file("stills/0001", of: pixels)!, seen = look(made.data)
+    check("HEIC, whole, and unturned", made.name == "stills/0001.heic" && seen == ("public.heic", [w, h], false, [true, false, false, false]), "\(made.name) \(seen)")
+    for (what, broken) in [("nothing", nil), ("no picture", Data([1, 2, 3])), ("one of another size", Photo.heic(small()))] as [(String, Data?)] {
+        let f = Photo.file("stills/0002", of: pixels, heic: { _ in broken })!, seen = look(f.data)
+        check("the encoder gives \(what): the photo is kept as JPEG", f.name == "stills/0002.jpg" && seen == ("public.jpeg", [w, h], false, [true, false, false, false]), "\(f.name) \(seen)")
+    }
+    func small() -> CVPixelBuffer { var s: CVPixelBuffer?; CVPixelBufferCreate(nil, 640, 480, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &s); return s! }
+    check("both count as photos, what is beside them does not", ["stills/0001.heic", "stills/0001.jpg"].allSatisfy(Photo.isPhoto) && !["preview.jpg", "stills/0001.json", "stills/0001.depth", "video/000.mov"].contains(where: Photo.isPhoto))
+    // The picture in the list, from either kind of photo. The phone was held upright: the light quarter moves to the upper right.
+    for (name, data) in [made, ("stills/0001.jpg", Photo.jpeg(pixels)!)] {
+        var s = stills[0].0
+        s.photo.file = name; s.upright_cw_deg = 90
+        try SessionWriter.encoder().encode(s).write(to: dir.appendingPathComponent("stills/0001.json"))
+        try data.write(to: dir.appendingPathComponent(name))
+        try? fm.removeItem(at: dir.appendingPathComponent(KeyFrame.name))
+        let seen = try KeyFrame.make(dir).map { look(try Data(contentsOf: $0)) }
+        check("the preview of \(name)", seen.map { $0 == ("public.jpeg", [1200, 1600], false, [false, true, false, false]) } ?? false, "\(String(describing: seen))")
+        try fm.removeItem(at: dir.appendingPathComponent(name))
+    }
 }
 
 print("deleting, with a way back")
@@ -338,7 +382,7 @@ do {
     check("handing over a frame takes no time", took / 300 < 0.0005, String(format: "%.3f ms each", took / 0.3))
     r.sync()
     check("it has video", r.hasVideo)
-    // At the pace of the camera: 10 pictures and 10 depth maps a second, each map with a picture.
+    // At the pace of the camera: 15 pictures and 10 depth maps a second, each map with a picture.
     do {
         let d2 = dir.appendingPathComponent("pace"); try fm.createDirectory(at: d2, withIntermediateDirectories: true)
         let p = StreamRecorder(dir: d2)
@@ -349,7 +393,7 @@ do {
         let k = all[0].K!, v = AVURLAsset(url: d2.appendingPathComponent("video/000.mov"))
         let s = try await v.loadTracks(withMediaType: .video)[0].load(.naturalSize)
         check("the whole view at 1440x1080, and K to fit", s == CGSize(width: 1440, height: 1080) && all[0].size == [1440, 1080] && abs(k[0][0] - K[0][0] * 0.75) < 0.01 && abs((k[0][2] + 0.5) / 0.75 - 0.5 - K[2][0]) < 0.01 && abs((k[1][2] + 0.5) / 0.75 - 0.5 - K[2][1]) < 0.01, "\(s) \(k)")
-        check("10 pictures and 10 depth maps a second, each with a picture", abs(film - 30) <= 1 && abs(maps.count - 30) <= 1 && alone == 0, "\(film) \(maps.count) \(alone)")
+        check("15 pictures and 10 depth maps a second, each with a picture", abs(film - 45) <= 2 && abs(maps.count - 30) <= 1 && alone == 0, "\(film) \(maps.count) \(alone)")
     }
     // Then an interruption, heat, and cooling down.
     r.cut(); push(11); r.sync()

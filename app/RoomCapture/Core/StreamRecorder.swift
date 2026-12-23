@@ -70,9 +70,10 @@ final class StreamRecorder: @unchecked Sendable {
         var confidence: CVPixelBuffer?
     }
 
-    /// For a still of any moment between the photos: 23 MB a minute. Few good pictures beat many poor ones. Tried on the first real walk, which had
-    /// 30 a second at full size and 90 MB: smaller pictures blur a switch at 3 m, fewer bits smear lettering. As many as depth maps, so each map has one.
-    static let videoRate = 10, videoEvery = 1.0 / Double(videoRate), bitRate = 3_000_000, mostLines = 1080
+    /// For a still of any moment between the photos: 34 MB a minute. Few good pictures beat many poor ones. Tried on the first real walk, which had
+    /// 30 a second at full size and 90 MB: smaller pictures blur a switch at 3 m, fewer bits smear lettering. So the bits rise and fall with the rate:
+    /// 300,000 for a picture. Each depth map goes with a picture; at full rate two pictures of three have one.
+    static let videoRate = 15, videoEvery = 1.0 / Double(videoRate), bitRate = 300_000 * videoRate, mostLines = 1080
 
     /// The size a picture is kept at: the whole view, scaled down.
     static func size(of image: CVPixelBuffer) -> [Int] {
@@ -104,7 +105,7 @@ final class StreamRecorder: @unchecked Sendable {
     // Under the lock: what the thread that brings frames decides by.
     private var waitingPictures = 0, waitingRows = 0
     private var level = StreamLevel.full
-    private var lastVideo = -1.0, lastDepth = -1.0
+    private var lastVideo = -1.0, depthDue = 0.0
     private var lost = (video: 0, depth: 0, rows: 0), mostWaiting = 0, ended = false, gaveUp = false
 
     // On the queue only.
@@ -136,19 +137,21 @@ final class StreamRecorder: @unchecked Sendable {
             guard waitingRows < Self.mostRows else { lost.rows += 1; return nil }
             // A little early counts as due: frames do not come to the microsecond.
             var v = level.video && f.t - lastVideo >= Self.videoEvery - 0.005
-            var d = f.depth != nil && level.depthEvery.map { f.t - lastDepth >= $0 - (level.video ? Self.videoEvery / 2 : 0.008) } ?? false
+            // Depth goes by a timetable, not by the map before: its rate stays right though the pictures it waits for come at another.
+            let every = level.depthEvery ?? 0
+            var d = f.depth != nil && every > 0 && f.t >= depthDue - 0.008
             // A depth map goes with a picture of the same moment where there is video.
             if d, level.video, !v { d = false }
+            if d { depthDue = f.t - depthDue < every ? depthDue + every : f.t + every }
             if v || d {
                 if waitingPictures >= Self.most {
                     if v { lost.video += 1; lastVideo = f.t }
-                    if d { lost.depth += 1; lastDepth = f.t }
+                    if d { lost.depth += 1 }
                     (v, d) = (false, false)
                 } else {
                     waitingPictures += 1
                     mostWaiting = max(mostWaiting, waitingPictures)
                     if v { lastVideo = f.t }
-                    if d { lastDepth = f.t }
                 }
             }
             waitingRows += 1

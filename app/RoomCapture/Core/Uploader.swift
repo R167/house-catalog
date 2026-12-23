@@ -292,7 +292,7 @@ final class Uploader: @unchecked Sendable {
                 let info = try Data(contentsOf: dir.appendingPathComponent("session.json")), session = try? JSONDecoder().decode(SessionInfo.self, from: info)
                 // Two phones can have a session of the same second; their session.json differs.
                 let key = "room-capture.\(id).\(hex(SHA256.hash(data: info)).prefix(16))"
-                let photos = all.count { $0.name.hasPrefix("stills/") && $0.name.hasSuffix(".jpg") }
+                let photos = all.count { Photo.isPhoto($0.name) }
                 let length = id.contains("-walk") ? (session?.ended_t).map { String(format: ", %d:%02d min", Int($0) / 60, Int($0) % 60) } ?? "" : ""
                 return Packed(zip: zip, bytes: bytes, files: all.count, content: content, sha: hex(h.finalize()), key: key, title: fit(name ?? Naming.title(Naming.heard(dir)).text ?? title(id)),
                               caption: "\(title(id).split(separator: ", ").last ?? ""), \(photos) photo\(photos == 1 ? "" : "s")\(length)\(session?.ended_cleanly == false ? ", was cut short" : "")", preview: preview)

@@ -44,7 +44,7 @@ final class SessionWriter: @unchecked Sendable {
         return e
     }
 
-    /// Runs `body` in order with every other write. Use it for slow work too, such as JPEG encoding.
+    /// Runs `body` in order with every other write. Use it for slow work too, such as encoding a photo.
     func perform(_ body: @escaping (SessionWriter) throws -> Void) {
         queue.async {
             do { try body(self) } catch { self.onError?("\(error.localizedDescription)") }

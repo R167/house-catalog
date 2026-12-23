@@ -1,7 +1,7 @@
 // The rows written to disk. Field names are the file format; the format description explains them (references/capture-format.md of the skill house-capture).
 import Foundation
 
-let formatVersion = 1, formatMinor = 3
+let formatVersion = 1, formatMinor = 4
 
 struct SessionInfo: Codable {
     var format = formatVersion
@@ -69,7 +69,7 @@ extension Hit {
 }
 
 struct PhotoRef: Codable {
-    var file: String
+    var file: String                        // .heic, or .jpg: captures before 1.4, and where HEIC could not be made
     var width: Int
     var height: Int
     var source: String                      // "highres" | "video"

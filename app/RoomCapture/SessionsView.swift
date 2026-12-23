@@ -174,7 +174,7 @@ struct SessionsView: View {
                 let files = (try? Finalizer.files(in: url)) ?? []
                 let info = (try? Data(contentsOf: url.appendingPathComponent("session.json"))).flatMap { try? JSONDecoder().decode(SessionInfo.self, from: $0) }
                 let preview = KeyFrame.make(url)
-                return Row(id: url.lastPathComponent, url: url, stills: files.count { $0.name.hasPrefix("stills/") && $0.name.hasSuffix(".jpg") }, bytes: files.reduce(0) { $0 + $1.bytes },
+                return Row(id: url.lastPathComponent, url: url, stills: files.count { Photo.isPhoto($0.name) }, bytes: files.reduce(0) { $0 + $1.bytes },
                            cut: info?.ended_cleanly == false, preview: preview, thumb: preview.flatMap(Self.thumbnail))
             }
             DispatchQueue.main.async { let now = Set(Engine.sessions().map(\.lastPathComponent)); rows = found.filter { now.contains($0.id) } }      // one may have been deleted meanwhile

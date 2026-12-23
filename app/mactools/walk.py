@@ -7,7 +7,7 @@ for e in s.events:
     if e["type"].startswith(("stream", "video", "pose_jump", "tracking", "highres", "interr", "session_f")): print(f"{e['t']:7.1f} {e['type']} {e.get('detail', '')}")
 st = fu.Stream(s); t = np.array([r["t"] for r in st.rows]); gap = np.diff(t)
 print(f"{len(t)} rows in {t[-1] - t[0]:.0f} s: {len(gap) / (t[-1] - t[0]):.1f}/s; gaps over 25 ms: {(gap > .025).sum()}, over 100 ms: {(gap > .1).sum()}, longest {1000 * gap.max():.0f} ms")
-for k, want in (("video", 30), ("depth", 10)):
+for k, want in (("video", 15), ("depth", 10)):
     x = np.array([r["t"] for r in st.rows if r.get(k) is not None]); print(f"{k}: {len(x)}, {(len(x) - 1) / (x[-1] - x[0]):.1f}/s, longest gap {1000 * np.diff(x).max():.0f} ms")
 print("tracking:", {k: sum(r["tracking"] == k for r in st.rows) for k in {r["tracking"] for r in st.rows}})
 size = {}

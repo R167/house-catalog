@@ -83,7 +83,7 @@ if "frames.jsonl" in s.names:
     print("the recording of every frame", "(cut off by a kill)" if killed else "")
     st = fusion.Stream(s)
     film, deep = [r for r in st.rows if r.get("video") is not None], [r for r in st.rows if r.get("depth")]
-    yes(f"{len(st.rows)} rows, {len(film)} with video, {len(deep)} with depth", len(film) > (33 if killed else 85) and len(deep) > (35 if killed else 85) and len(st.rows) > 5.5 * len(film))
+    yes(f"{len(st.rows)} rows, {len(film)} with video, {len(deep)} with depth", len(film) > (50 if killed else 127) and len(deep) > (35 if killed else 85) and len(st.rows) > 3.7 * len(film))
     yes("K is written once, not in every row", sum("K" in json.loads(l) for l in s.read("frames.jsonl").splitlines() if l.endswith(b"}")) == 1)
     z, conf = st.depth(deep[0])
     r0 = deep[0]
@@ -94,7 +94,7 @@ if "frames.jsonl" in s.names:
     yes("a pin corrects the path as photos do", np.allclose(alone.fix(r0), st.fix(r0), atol=2e-3) and not np.allclose(alone.fix(r0), np.eye(4), atol=2e-2))
     n = [len(list(fusion.stream_maps(s, "w-a", rate=k))) for k in (None, 5)]
     yes(f"half the maps on request ({n[1]} of {n[0]})", .4 < n[1] / n[0] < .6)
-    times = fusion.video_times(s.url("video/000.mov"))
+    times = fusion.video.times(s.url("video/000.mov"))
     here = np.array([r["pts"] for r in film if r["video"] == 0])
     inside = here[here <= times[-1]]
     yes(f"every picture has its row, to the microsecond ({len(times)} pictures)", len(times) == len(inside) and abs(times - inside).max() <= 1)

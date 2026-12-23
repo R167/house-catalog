@@ -110,7 +110,7 @@ def visitor(t):
 
 
 def stream(out):
-    """What the sensors give during nine seconds of turning round one and a third times in the middle of the room: 30 pictures and 10 depth maps a second. coretest plays it
+    """What the sensors give during nine seconds of turning round one and a third times in the middle of the room: 30 pictures and 15 depth maps a second, one at each picture that the app keeps. coretest plays it
     to the app's recorder. Between photos 0002 and 0003, so what was tracked is off by the drift that those two know about."""
     os.makedirs(out, exist_ok=True)
     rng, rows = np.random.default_rng(3), []
@@ -125,7 +125,7 @@ def stream(out):
             T = pose(eye, eye + [-np.cos(a), .25 * np.sin(5 * a) - .1, -np.sin(a)], 90)
             who = [visitor(t)]
             fc.write(np.clip(render(K, T, W, H, who)[1], 0, 255).astype("u1").tobytes())
-            if i % 3 == 0:
+            if i % 2 == 0:
                 z, _, kind = render(k, T, w, h, who)
                 bend = lambda ax: abs(np.roll(z, 1, ax) + np.roll(z, -1, ax) - 2 * z) > .08
                 conf = np.where(bend(0) | bend(1) | (z > 5), 0, 2).astype("u1")

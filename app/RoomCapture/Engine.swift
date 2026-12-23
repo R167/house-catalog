@@ -438,7 +438,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         let theirs = photo.camera.projectPoint(probe, orientation: .landscapeRight, viewportSize: CGSize(width: cam.width, height: cam.height))
         let row = Still(id: id, kind: kind, trigger: kind == "context" ? "automatic" : "press", t: photo.timestamp - t0, world: world, tracking: track,
                         placement_trusted: track.state == "normal", mapping: photo.worldMappingStatus.name,
-                        photo: PhotoRef(file: "stills/\(id).jpg", width: cam.width, height: cam.height, source: large == nil ? "video" : "highres",
+                        photo: PhotoRef(file: "stills/\(id).heic", width: cam.width, height: cam.height, source: large == nil ? "video" : "highres",
                                         t: photo.timestamp - t0, K: cam.K.rows, T: cam.T.rows, exposure_s: photo.camera.exposureDuration),
                         depth: depth, up_camera: cam.upInCamera.list, upright_cw_deg: cam.uprightClockwiseDegrees, hit: nil, hits: hits, press: p.press,
                         speed_mps: speed.linear, turn_rps: speed.angular, blur_px: blur(photo.camera),
@@ -458,8 +458,9 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
                 var best = ["depth", "mesh", "plane", "estimated_plane"].lazy.compactMap { s in all.first { $0.source == s } }.first
                 if let at = best?.distance { best?.surface = all.first { $0.surface != nil && abs($0.distance - at) < 0.15 }?.surface }
                 row.hit = best
-                guard let jpeg = autoreleasepool(invoking: { pixels.jpeg(quality: 0.9) }) else { throw CocoaError(.fileWriteUnknown) }
-                try w.writeNow(jpeg, to: row.photo.file)
+                guard let picture = autoreleasepool(invoking: { Photo.file("stills/\(id)", of: pixels) }) else { throw CocoaError(.fileWriteUnknown) }
+                row.photo.file = picture.name           // .jpg if it could not be made as HEIC
+                try w.writeNow(picture.data, to: picture.name)
                 if let d = row.depth, let blobs {
                     try w.writeNow(blobs.0, to: d.file)
                     if let c = blobs.1, let name = d.confidence { try w.writeNow(c, to: name) }

@@ -1,6 +1,5 @@
 // ARKit objects to the plain types in Core.
 import ARKit
-import CoreImage
 
 extension PinholeCamera {
     init(_ c: ARCamera) {
@@ -132,14 +131,5 @@ extension CVPixelBuffer {
         var d = Data(capacity: w * h)
         for y in 0..<h { d.append((base + y * stride).assumingMemoryBound(to: UInt8.self), count: w) }
         return d
-    }
-
-    private static let jpegContext = CIContext(options: [.cacheIntermediates: false])
-
-    /// Stored exactly as the sensor gave it, unrotated, so pixels match the intrinsics.
-    func jpeg(quality: Double) -> Data? {
-        let space = CGColorSpace(name: CGColorSpace.sRGB)!
-        return Self.jpegContext.jpegRepresentation(of: CIImage(cvPixelBuffer: self), colorSpace: space,
-                                                   options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: quality])
     }
 }
