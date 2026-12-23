@@ -31,6 +31,7 @@ enum Staged {
     static func begin() {
         guard on else { return }
         UIView.setAnimationsEnabled(false)
+        for s in Setting.allCases { UserDefaults.standard.removeObject(forKey: s.rawValue) }
         guard let from = env["FRESH"] else { return }
         let fm = FileManager.default
         try? KeychainStore().delete()

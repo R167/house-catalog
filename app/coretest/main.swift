@@ -174,6 +174,15 @@ do {
     }
 }
 
+print("what a person can switch")
+do {
+    let name = "coretest.settings", d = UserDefaults(suiteName: name)!
+    d.removePersistentDomain(forName: name); defer { d.removePersistentDomain(forName: name) }
+    check("a switch that nobody touched has its default", Setting.allCases.allSatisfy { $0.isOn(in: d) == $0.isOnAtFirst } && !Setting.map.isOnAtFirst)
+    d.set(true, forKey: Setting.map.rawValue)
+    check("then what was chosen", Setting.map.isOn(in: d))
+}
+
 print("the compass")
 do {
     let good = HeadingRow(t: 1.5, magnetic: 271.25, accuracy: 12, field: [3.5, -20, -41.25]), bad = HeadingRow(t: 1.75, magnetic: 10, accuracy: -1, field: [0, 0, 90])

@@ -7,6 +7,7 @@ struct HelpView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section { NavigationLink { SettingsView() } label: { Label("Settings", systemImage: "gearshape") } }
                 Section("Walks") {
                     step("1.circle.fill", "Aim and tap Capture", "Stand a few feet away and put the circle on the item. For a label with small print, go close, about a foot. Hold still until the second vibration.")
                     step("2.circle.fill", "Say what it is", "For example, \u{201C}Outlet behind the nightstand, the lamp is plugged in here.\u{201D} Finish talking before the next capture.")
