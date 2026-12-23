@@ -702,6 +702,62 @@ do {
     check("Keep going goes on, and the next Stop has two minutes of its own", on && s.ended == [220], "\(s.ended)")
 }
 
+print("a photo whose button is held")
+do {
+    final class Held {
+        var t = 0.0, due: [(Double, () -> Void)] = [], log: [String] = [], works = true
+        lazy var h = HoldToTalk(later: { s, run in self.due.append((self.t + s, run)) }, record: { self.log.append("on \(self.t)"); return self.works }, quiet: { self.log.append("off \(self.t)") }, over: { self.log.append("over \(self.t)\($0 ? " full" : "")") })
+        func clock(_ to: Double) { while let n = due.indices.filter({ due[$0].0 <= to }).min(by: { due[$0].0 < due[$1].0 }) { let d = due.remove(at: n); t = d.0; d.1() }; t = to }
+    }
+    var p = Held(); p.h.press(); p.clock(0.2); p.h.release(); p.clock(1.5); p.h.photoTaken(); p.clock(100)
+    check("a tap makes no sound, and is over with the photo", p.log == ["over 1.5"], "\(p.log)")
+    p = Held(); p.h.press(); p.clock(1.5); p.h.photoTaken(); p.clock(9); p.h.release(); p.clock(100)
+    check("held: the sound ends with the finger, long after the photo", p.log == ["on 0.4", "off 9.0", "over 9.0"], "\(p.log)")
+    p = Held(); p.h.press(); p.clock(2); p.h.release(); p.clock(3); p.h.photoTaken()
+    check("let go before the photo: it is still waited for", p.log == ["on 0.4", "off 2.0", "over 3.0"], "\(p.log)")
+    p = Held(); p.h.press(); p.clock(1); p.h.photoTaken(); p.clock(100); p.h.release()
+    check("after a minute it ends by itself, once", p.log == ["on 0.4", "off 60.4", "over 60.4 full"], "\(p.log)")
+    p = Held(); p.works = false; p.h.press(); p.clock(1); p.h.photoTaken(); p.clock(5); p.h.release()
+    check("without a microphone it is over with the photo", p.log == ["on 0.4", "over 1.0"], "\(p.log)")
+    p = Held(); p.h.press(); p.h.photoTaken(); p.clock(0.1); let early = p.log; p.h.release()
+    check("a photo that is quick does not end it before it is known whether the button is held", early == [] && p.log == ["over 0.1"], "\(p.log)")
+    p = Held(); p.h.press(); p.clock(0.1); p.h.release(); p.h.photoTaken(); p.h.press(); p.clock(0.45)
+    check("the clock of the photo before starts nothing in the next one", p.log == ["over 0.1"], "\(p.log)")
+    p.clock(1); p.h.press(talk: true); p.h.photoTaken(); p.clock(3); p.h.release(); p.h.release()
+    check("a press meanwhile does nothing, and letting go twice ends it once", p.log == ["over 0.1", "on 0.5", "off 3.0", "over 3.0"], "\(p.log)")
+    p = Held(); p.h.press(talk: true); check("for who cannot hold it, the sound begins at once", p.log == ["on 0.0"])
+    check("of many words the last ones show", HoldToTalk.end(of: "one two three four", 9) == "\u{2026} four" && HoldToTalk.end(of: "one two", 9) == "one two")
+}
+
+print("the words of a photo")
+do {        // files, because what is checked is what the app leaves in the folder
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent("words-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: base) }
+    let w = try SessionWriter(root: base, info: SessionInfo(id: "2030-01-01_100000-photo", mode: "photo", started_utc: "2030-01-01T10:00:00.000Z", device: "synthetic", os: "0", lidar: true))
+    w.onError = { check("writer error: \($0)", false) }
+    w.append(Event(t: 0, type: "world_begin", world: "w-a"), to: "events.jsonl")
+    w.audio(.init(repeating: 99, count: 48_000), t: 0.5, newSegment: true)
+    for (t, x) in [(0.5, "The outlet left of the sink,"), (2, "it's dead.")] { w.append(Phrase(t0: t, t1: t + 1, text: x, words: []), to: "transcript.jsonl") }
+    w.sync()
+    func info() throws -> SessionInfo { try json.decode(SessionInfo.self, from: Data(contentsOf: w.dir.appendingPathComponent("session.json"))) }
+    check("no note while it is being saved", (try? PhotoWords.save(note: "x", in: w.dir)) == nil)
+    w.finish(endedAt: 3, world: "w-a") {}; w.sync()
+    let before = try info(), rest = try Finalizer.files(in: w.dir).filter { $0.name != "session.json" }.map { "\($0.name) \($0.bytes)" }
+    check("its sound and words are in the files of a walk", before.audio?.segments.first?.t == 0.5 && ["audio.m4a", "transcript.jsonl"].allSatisfy { n in before.files!.contains { $0.name == n } })
+    check("what was said, and no note", PhotoWords.read(w.dir, before) == PhotoWords(said: "The outlet left of the sink, it's dead.", note: ""))
+    try PhotoWords.save(note: "  \u{201C}left\u{201D} \u{1F50C}\n", in: w.dir)
+    var noted = try info()
+    check("a note is kept", PhotoWords.read(w.dir, noted)?.note == "\u{201C}left\u{201D} \u{1F50C}" && noted.format_minor == formatMinor)
+    noted.note = nil
+    let a = try SessionWriter.encoder().encode(noted), b = try SessionWriter.encoder().encode(before)
+    check("and nothing else changed", try a == b && (Finalizer.files(in: w.dir).filter { $0.name != "session.json" }.map { "\($0.name) \($0.bytes)" }) == rest)
+    try PhotoWords.save(note: String(repeating: "a", count: 5000), in: w.dir)
+    check("a long one is cut", try info().note?.count == CaptureSettings.Words.mostCharacters)
+    try PhotoWords.save(note: " ", in: w.dir)
+    check("an empty one goes away", try info().note == nil)
+    check("a walk has none of this", PhotoWords.read(base.appendingPathComponent("2030-01-01_100000-walk"), before) == nil)
+}
+
 for killed in [false, true] {
     let id = killed ? "2030-01-01_100000-killed" : "2030-01-01_100000-walk"
     try? FileManager.default.removeItem(at: out.appendingPathComponent(id))

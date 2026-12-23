@@ -18,6 +18,7 @@ struct HelpView: View {
                 }
                 Section("Photos") {
                     step("camera.viewfinder", "Fit the whole item in the photo", "Include some floor and wall around it, so it can be measured.")
+                    step("mic", "Hold the button to say what it is", "For example, \u{201C}The outlet left of the kitchen sink, it\u{2019}s dead.\u{201D} Let go when you\u{2019}re done. You can also add a note in Captures before you upload.")
                 }
                 Section("Volume buttons") {
                     step("button.vertical.right.press", "Press a volume button to capture or take a photo")

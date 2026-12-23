@@ -154,7 +154,7 @@ count = maybe(whole(0, 10 ** 7))
 FEEDBACK = {"battery_start": share, "battery_end": share, "plugged_in": maybe(yes_or_no), "heat_start": maybe(word), "heat_end": maybe(word), "looks": count, "left_out": count,
             "look_ms_median": maybe(number(0, 1e6)), "look_ms_most": maybe(number(0, 1e6)), "off_s": maybe(number(0, 1e6)), "dots": count, "bright": count,
             "light_median": maybe(number(0, 1e6)), "light_least": maybe(number(0, 1e6)), "hints": count, "places": count, "answer": maybe(word)}
-SESSION = {"format": whole(1, 1), "id": match(r"[A-Za-z0-9_-]{1,80}"), "mode": word, "device": word, "os": word, "app": maybe({"version": word, "build": word}), "ended_t": maybe(time), "ended_cleanly": maybe(yes_or_no), "feedback": maybe(FEEDBACK),
+SESSION = {"format": whole(1, 1), "id": match(r"[A-Za-z0-9_-]{1,80}"), "mode": word, "device": word, "os": word, "app": maybe({"version": word, "build": word}), "ended_t": maybe(time), "ended_cleanly": maybe(yes_or_no), "feedback": maybe(FEEDBACK), "note": maybe(text(2000)),
            "worlds": maybe(many({"id": world, "index": whole(0, 255), "t": time, "reason": word}, 256)), "files": maybe(many({"name": path}, FILES))}
 EVENT = {"t": time, "type": word, "detail": maybe(text(500)), "world": maybe(world), "still": maybe(match(r"[A-Za-z0-9_-]{1,40}")), "hit": lost(maybe(HIT))}
 POSE = {"t": time, "world": lost(world), "T": lost(pose)}

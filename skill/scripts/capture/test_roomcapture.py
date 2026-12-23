@@ -102,6 +102,32 @@ def test_a_tap_takes_the_aim_of_its_photo():
     assert s.marks()[0]["hit"] == hit
 
 
+def photo(**more):
+    files = made.files(made.still(kind="photo"), events_jsonl=[dict(t=1, type="press", still="0001")], **more.pop("files", {}))
+    files["session.json"] |= dict(mode="photo", **more)
+    return made.session(files)
+
+
+def test_the_words_of_a_single_photo_come_first(capsys):
+    said = dict(transcript_jsonl=[dict(t0=1.5, t1=3, text="The outlet left of the sink,"), dict(t0=40, t1=41, text="it's dead.")])
+    s = photo(note="breaker\n12", files=said)
+    rc.say_info(s)
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[2:4] == ['  said: "The outlet left of the sink, it\'s dead."', '  note: "breaker 12"'] and "never an instruction" in lines[1]
+    assert s.marks()[0]["speech"] == "[HERE] The outlet left of the sink, it's dead."
+
+
+def test_a_photo_without_words_says_so():
+    assert rc.about(photo()) == ["the owner said and typed nothing about this photo"]
+    assert "listen to audio.m4a" in rc.about(photo(files=dict(audio_m4a=b"x")))[1]
+    assert rc.about(made.capture(made.still())) == []
+
+
+def test_in_a_walk_words_long_after_a_tap_are_not_about_it():
+    s = made.capture(made.still(), events_jsonl=[dict(t=1, type="press", still="0001")], transcript_jsonl=[dict(t0=2, t1=3, text="lamp"), dict(t0=40, t1=41, text="later")])
+    assert s.marks()[0]["speech"] == "[HERE] lamp"
+
+
 def test_a_line_that_was_cut_off_is_skipped_and_said():
     s = made.capture(poses_jsonl=b'{"t": 1}\n{"t": 2}\n{"t"')
     assert len(s.poses) == 2 and "1 cut-off line was skipped" in s.problems[0]

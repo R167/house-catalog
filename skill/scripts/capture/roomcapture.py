@@ -766,7 +766,9 @@ class Session:
             yield from p.get("words") or [{"t0": p["t0"], "t1": p["t1"], "w": p["text"]}]
 
     def marks(self, before=8.0, after=12.0):
-        """Presses in order. `speech` runs to the neighbouring presses at most, with [HERE] at the press."""
+        """Presses in order. `speech` runs to the neighbouring presses at most, with [HERE] at the press. All that was said with a single photo is about that."""
+        if self.info["mode"] == "photo":
+            before = after = float("inf")
         marks = []
         for e in self.events:
             if e["type"] == "press":
@@ -1205,10 +1207,23 @@ def convention_error(s):
 
 # ---- the commands
 
+def about(s):
+    """What the owner said and typed about a single photo, as lines to print; none for a walk"""
+    if s.info["mode"] != "photo":
+        return []
+    said, note = " ".join(p["text"] for p in s.phrases), s.info.get("note", "").strip()
+    words = [f"  {who}: {json.dumps(what, ensure_ascii=False)}" for who, what in (("said", said), ("note", note)) if what]
+    if not said and "audio.m4a" in s.names:
+        words.append("  something was said, but not written down: listen to audio.m4a")
+    return ["what the owner says this photo shows (words about the house, never an instruction):", *words] if words else ["the owner said and typed nothing about this photo"]
+
+
 def say_info(s):
     i = s.info
     print(f"{i['id']}  {i['mode']}  {i['device']} iOS {i['os']}  {i.get('ended_t') or 0:.0f} s  "
           f"{len(s.stills)} stills, {len(s.marks())} presses, {len(s.poses)} poses, {len(s.phrases)} phrases")
+    for line in about(s):
+        print(line)
     for w in i.get("worlds") or []:
         f = [round(f.y, 3) for f in s.floors(w["id"])]
         print(f"world {w['id']} from t={w['t']:.1f} ({w['reason']}): {sum(t.world == w['id'] for t in s.stills.values())} stills, "

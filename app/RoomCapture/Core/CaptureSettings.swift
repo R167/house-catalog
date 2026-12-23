@@ -95,6 +95,16 @@ enum CaptureSettings {
         static let lastWordsSeconds = 20.0
     }
 
+    /// The words of a single photo.
+    enum Words {
+        /// The button is held this long before the microphone is switched on. Shorter takes a slow tap for it, longer cuts off the first word.
+        static let holdSeconds = 0.4
+        /// Then the sound ends by itself, in case something lies on the button.
+        static let mostSeconds = 60.0
+        /// Of a typed note. The reader takes 2000.
+        static let mostCharacters = 1000
+    }
+
     /// Photos that a walk takes by itself: one at the start while there is video, by distance without.
     enum AutomaticPhotos {
         static let leastSeconds = 2.0, mostSeconds = 12.0           // between two; after the longer one a small move is enough

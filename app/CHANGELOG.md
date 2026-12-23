@@ -6,6 +6,11 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Hold the photo button to say what the photo shows. The sound is recorded only while you hold it, for up to a minute, and a quick tap still takes a photo without sound.
+- In Captures, a photo shows what you said, and you can add or change a note until it is uploaded.
+
 ## [1.0 (2026.1223.1)] - 2026-12-23
 
 ### Added
