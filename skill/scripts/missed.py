@@ -352,12 +352,14 @@ def join(opt):
         if not os.path.exists(f): stop(f'there is no capture {f}')
         try: S[n]=rc.Session(f)
         except (OSError,ValueError,KeyError,__import__('zipfile').BadZipFile): stop(f'{f} is no capture: give the zip of the walk')
-    placed={}
+    placed,slid={},{}
     for f in opt.place or []:
         n=next((n for n in names if str(S[n].info['id'])==capture_id(f)),None)
         if n is None: stop(f'{f} is of none of these captures: give the walk.npz that align wrote, and its capture too')
-        placed[n]=places.load(f,S[n],S[n].main_world())
-        if not {'x','y'}<=set(placed[n].held): stop(f'{f} has no place in the house itself: align it first')
+        if n in placed or n in slid: stop(f'{f}: another place was given for {n} already')
+        p=places.load(f,S[n],S[n].main_world())
+        if {'x','y'}<=set(p.held): placed[n]=p
+        else: slid[n]=p; print(f"{f} has no place in the house itself: {n} is placed by what it saw"+('' if p.drift is None else f', put right by the moves in the file, up to {np.linalg.norm(p.drift[:,1:4],axis=1).max():.1f} ft'))
     walks=[together.walk(s,n) for n,s in S.items()]
     if blind:=[w.name for w in walks if not len(w.p)]: stop(f"{', '.join(blind)}: no depth to go by. Leave it out")
     def told(rows,what):
@@ -387,7 +389,7 @@ def join(opt):
     os.makedirs(opt.out,exist_ok=True); print('\nFeet.')
     for u in units:
         for w,p in u.places():
-            out=os.path.join(opt.out,w.name+'.npz'); c=fusion.kept(S[w.name],w.world,say=lambda *_:None); p=places.Place(p.turn,p.move,'xyz' if placed and u.fixed else 'z',w.world,p.drift)
+            out=os.path.join(opt.out,w.name+'.npz'); c=fusion.kept(S[w.name],w.world,say=lambda m: None if 'used again' in m else print(f'{w.name}: {m}')); held='xyz' if placed and u.fixed else 'z'; p=slid[w.name].moved(p.turn,p.move,held) if w.name in slid else places.Place(p.turn,p.move,held,w.world,p.drift)
             np.savez(out,th=p.turn,t=p.move,P=p.points(c['p']).astype('f4'),N=p.ways(c['n']).astype('f4'),src=np.zeros(len(c['p']),'u1'),held=p.held,**({} if p.drift is None else dict(drift=p.drift)),capture=w.id,world=w.world)
             why='its place was given' if w.name in placed else 'confirmed, or of one ARKit world with a walk whose place is' if u.fixed and placed else 'the others are laid on this one, or it was confirmed beside it' if u.fixed else f'FITS HERE, not confirmed: {u.fit}'
             print(f'{out}: turned {np.degrees(p.turn)%360:.2f} degrees, moved by x {p.move[0]:.2f}, y {p.move[1]:.2f}, z {p.move[2]:.2f}; {why}')
@@ -792,11 +794,12 @@ The files may come in any order, but for OUT.npz, which is last. Without the zip
 
   missed.py join placed A.zip B.zip C.zip                                       no place in the house: the largest walk lies along x and y
   missed.py join placed A.zip B.zip C.zip --place a.npz                         A was placed by align, and the others go on it
+  missed.py join placed A.zip B.zip C.zip --place b.npz                         B slid, and align --drift put it right without a place: it is laid down as b.npz has it
 
 A walk fits where both saw the same walls in both directions, do not look through each other's, and nothing fits a second place. Rooms of one shape still look
 alike, so each place names two photos, with a ring on one spot in both: OUTDIR/compare-1.jpg and on. Answer with --same or --not, as printed, and run it again. Answers
 that contradict each other, or what the walks saw, are refused. All others are listed, with what would help. Walks of one ARKit world stay together. Two storeys are two runs: rooms above each other look alike.""")
-    a.add_argument('out',metavar='OUTDIR'); a.add_argument('captures',nargs='+',metavar='CAPTURE.zip'); a.add_argument('--place',action='append',metavar='WALK.npz',help='a walk that align placed in the house; its capture is one of those given. May be given several times')
+    a.add_argument('out',metavar='OUTDIR'); a.add_argument('captures',nargs='+',metavar='CAPTURE.zip'); a.add_argument('--place',action='append',metavar='WALK.npz',help='the file of align for one of these walks: one with a place in the house stays there, one without is only put right for its drift. May be given several times')
     for flag,what in (('--same','a place that two photos confirmed'),('--not','a place that they ruled out: the next one is looked for')): a.add_argument(flag,dest='no' if flag=='--not' else 'same',action='append',nargs=6,metavar=('A','B','DEG','X','Y','Z'),help=what+', as join printed it. May be given several times')
     a=s.add_parser('faces',formatter_class=argparse.RawDescriptionHelpFormatter,help='each wall, floor and ceiling of the model beside the scan',description="""Each wall, floor and ceiling of the model's rooms beside where the walks have it, one line for each walk and source.
 

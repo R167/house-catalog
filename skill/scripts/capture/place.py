@@ -42,6 +42,15 @@ class Place:
         D[:3, 3] = o + self.back_ways([x, y, z]) / FT - D[:3, :3] @ o
         return D
 
+    def slid(self):
+        """The drift in the capture's own axes, the same wherever the walk lies in a house. Rounded, as a turn there and back leaves other last digits"""
+        return (np.round(np.c_[self.drift[:, 0], self.back_ways(self.drift[:, 1:4]), self.drift[:, 4]], 6) + 0.).tolist()
+
+    def moved(self, turn, move, held):
+        """The same walk at another place: what the phone lost on its way goes with it"""
+        c, s, d = np.cos(turn - self.turn), np.sin(turn - self.turn), self.drift
+        return Place(turn, move, held, self.world, None if d is None else np.c_[d[:, 0], d[:, 1] * c - d[:, 2] * s, d[:, 1] * s + d[:, 2] * c, d[:, 3:]])
+
     def units(self):
         return "feet, in the house's frame, z up" if {"x", "y"} <= set(self.held) else "feet, z up, in the walk's own frame along its walls: x and y are NOT those of the house"
 

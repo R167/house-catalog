@@ -1,14 +1,17 @@
 """share.py: what agents on one walk have in common. These are about files that several find, so they need a folder; curl is a stand-in."""
+import contextlib
 import hashlib
 import os
 import pathlib
 import subprocess
+import tarfile
 import types
 
 import numpy as np
 import pytest
 
 import fusion
+import made
 import missed
 import place
 import share
@@ -230,3 +233,110 @@ def test_what_cannot_be_read_is_not_left(leaves, tmp_path):
     with pytest.raises(SystemExit, match="none.glb"):
         share.leave(leaves.walk, str(tmp_path / "house.glb"), "x", [str(tmp_path / "none.glb")], len)
     assert "nobody left" in list_of(leaves.walk)
+
+
+# ---- the finished files of a walk, for an agent on another computer
+
+@pytest.fixture
+def away(tmp_path, monkeypatch):
+    """A walk that slid, with its place left on one computer. away.move(): from then on this is another computer. away.made: how often a cloud was made"""
+    a = types.SimpleNamespace(made=[], pack=str(tmp_path / "walk.tar"), zip=str(tmp_path / "a" / "first.zip"))
+    monkeypatch.setattr(fusion, "fuse", lambda s, world, **_: a.made.append(world) or dict(p=np.ones((1, 3)), n=np.ones((1, 3)), maps=np.ones(1)))
+    monkeypatch.setattr(fusion, "turn", lambda say: contextlib.nullcontext())
+
+    def session():
+        s = made.capture()
+        s.path = a.zip
+        return s
+
+    def move():
+        monkeypatch.setenv("HOUSE_CAPTURE_CACHE", str(tmp_path / "other"))
+        a.zip = str(tmp_path / "b" / "renamed.zip")
+
+    def leave(turn=.5):
+        (tmp_path / "house.glb").write_text("a house")
+        np.savez(tmp_path / "walk.npz", th=turn, t=[1., 2., 3.], held="xyz", capture=session().info["id"], world="w-a", drift=[[0., 0, 0, 0, 0], [9, 1, 0, 0, 0]])
+        share.leave(session(), str(tmp_path / "walk.npz"), "drift put right", [str(tmp_path / "house.glb")], len)
+    a.session, a.move, a.leave = session, move, leave
+    leave()
+    return a
+
+
+def unpacked(away):
+    said = []
+    share.unpack([away.pack], said.append)
+    return "\n".join(said)
+
+
+def test_a_cloud_that_came_along_is_not_made_again(away, capsys):
+    share.pack(away.session, away.pack, len)
+    assert away.made == ["w-a"]
+    away.move()
+    path = unpacked(away).split("first.zip: ")[1].splitlines()[0]
+    s = away.session()
+    assert place.load(path, s).turn == .5 and s.drift is not None
+    fusion.kept(s, say=len)
+    assert away.made == ["w-a"]
+    s = away.session()                                                     # laid elsewhere by join: the same moves, so the same cloud
+    s.bend(place.load(path).moved(2., [7, 8, 9], "xyz"))
+    fusion.kept(s, say=len)
+    assert away.made == ["w-a"]
+    said = list_of(away.session())
+    assert path in said and "on another computer" in said and "house.glb" in said and "OUTDATED" not in said + capsys.readouterr().err
+
+
+def test_a_result_and_what_it_was_made_from_come_along(away, tmp_path):
+    """kitchen was made from the place that was left: when that is replaced there too, it is outdated"""
+    path = next(p for p, _ in share._newest(away.session()))
+    (tmp_path / "kitchen.json").write_text("[]")
+    share.leave(away.session(), str(tmp_path / "kitchen.json"), "the kitchen", [path], len)
+    share.pack(away.session, away.pack, len)
+    away.move()
+    unpacked(away)
+    said = list_of(away.session())
+    assert "OUTDATED" not in said and said.count("on another computer") == 1       # of house.glb: the place is here
+    away.leave(.6)
+    assert "OUTDATED" in list_of(away.session())
+    assert "a newer one is here already" in unpacked(away)
+    assert len([1 for p, _ in share._newest(away.session()) if p.endswith("walk.npz")]) == 1
+
+
+def test_what_is_outdated_is_not_packed(away, tmp_path):
+    (tmp_path / "house.glb").write_text("another house")
+    with pytest.raises(SystemExit, match="OUTDATED"):
+        share.pack(away.session, away.pack, len)
+    assert not os.path.exists(away.pack)
+
+
+def test_another_version_says_that_it_makes_the_cloud_again(away, monkeypatch):
+    share.pack(away.session, away.pack, len)
+    away.move()
+    assert "MADE AGAIN" not in unpacked(away)
+    monkeypatch.setattr(fusion, "house_capture", types.SimpleNamespace(__version__="another"))
+    assert "MADE AGAIN" in unpacked(away)
+
+
+def test_without_a_place_the_cloud_goes_as_the_phone_had_it(tmp_path, monkeypatch, away):
+    away.move()                                                            # nobody left anything here
+    said = []
+    share.pack(away.session, away.pack, said.append)
+    with tarfile.open(away.pack) as t:
+        assert [n[:5] for n in t.getnames()] == ["cloud", "pack."] and "NO PLACE" in said[-1]
+
+
+@pytest.mark.parametrize("name", ["../left-x", "/left-x", "left-a/b", "house.glb"])
+def test_a_pack_with_other_files_is_refused(tmp_path, name):
+    with tarfile.open(tmp_path / "p.tar", "w") as t:
+        t.addfile(tarfile.TarInfo(name))
+    with pytest.raises(SystemExit, match="it holds"):
+        share.unpack([str(tmp_path / "p.tar")], len)
+    assert os.listdir(fusion.shared()) == []
+
+
+def test_a_pack_that_was_cut_off_is_refused(away, tmp_path):
+    share.pack(away.session, away.pack, len)
+    with tarfile.open(away.pack) as t, tarfile.open(tmp_path / "cut.tar", "w") as cut:
+        for m in t.getmembers()[:-1]:
+            cut.addfile(m, t.extractfile(m))
+    with pytest.raises(SystemExit, match="its end is missing"):
+        share.unpack([str(tmp_path / "cut.tar")], len)

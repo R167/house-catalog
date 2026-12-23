@@ -958,6 +958,20 @@ def private(folder):
             os.close(at)
 
 
+def version():
+    """What makes clouds: this code and the compiled one. Another version does not take a cloud of this one, and makes it again"""
+    mine = hashlib.sha256(repr(house_capture and house_capture.__version__).encode())
+    for name in CODE:
+        with open(os.path.join(HERE, name), "rb") as f:
+            mine.update(f.read())
+    return mine.hexdigest()[:16]
+
+
+def cloud_of(s, world=None, stills=False, rate=None):
+    """The name of the file with that cloud"""
+    return f"cloud-{name_of(s, (world or s.main_world(), stills, rate))}.npz"
+
+
 def name_of(s, asked, *more):
     """A name for what was made of a walk, and of what was asked of it, by the code of the cloud and of the files `more`: other code, another walk or another drift have another"""
     mine = hashlib.sha256()
@@ -966,7 +980,7 @@ def name_of(s, asked, *more):
             mine.update(f.read())
     mine.update(repr((s.contents(), asked, house_capture and house_capture.__version__)).encode())
     if s.drift is not None:
-        mine.update(repr((s.drift.world, s.drift.turn, s.drift.move.tolist(), s.drift.drift.tolist())).encode())
+        mine.update(repr((s.drift.world, s.drift.slid())).encode())
     return mine.hexdigest()[:16]
 
 
@@ -974,7 +988,7 @@ def kept(s, world=None, stills=False, rate=None, say=print, colours=False):
     """What fuse gives, without its cameras. It is made once and kept in the shared folder, for every command and every agent that asks for the same one.
     Its colours, c, are half of the work, and next to nobody looks at them: they are there only when somebody has asked for them."""
     world = world or s.main_world()
-    name, lock = f"cloud-{name_of(s, (world, stills, rate))}.npz", None
+    name, lock = cloud_of(s, world, stills, rate), None
 
     def read():
         try:
