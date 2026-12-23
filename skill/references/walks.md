@@ -272,11 +272,14 @@ axis it has its place in the house too. What to know:
 
 - **It makes the walk agree with itself. That is no proof that it is right.** A slide that nothing seen again contradicts stays in. Compare
   one long distance through the house with a laser reading.
+- `NOT KNOWN whether the phone lost its way` at the end of `walls` means that a long walk saw too little twice to tell.
 - It needs walls that were seen again at least 21 seconds later. When you record a house without a model, end where you began, and go
   through each room twice. One pass down a street or around a garden cannot be put right this way.
 - `not held` is a guess here too, and names the photo to look at. `STILL DOUBLE about second 240` means: no size from there.
-- It makes no wall square and no floor level, so what is crooked or has a step stays so. Two surfaces that look the same way and lie less than
-  a foot apart, one seen only early and one only late, can still be drawn toward each other: look at a photo of such a place.
+- **The moves can also bend a walk that was right**, and 2 to 3 ft can be left at the worst place even where 80% agrees. Look first at
+  the moves marked `not held`.
+- It makes no wall square and no floor level. But two surfaces that look the same way and lie less than
+  a foot apart, one seen only early and one only late, can be drawn together: look at a photo of such a place.
 - `NO DRIFT TO SPEAK OF` and `NOT PUT RIGHT` leave the walk as it was. After the second, the phone slid by more than this can follow:
   use only sizes from one photo or one room, or walk again in shorter pieces and `join` them.
 - `join` takes each walk as it was recorded, without these moves. Once there is a model, run `--drift` again with it.

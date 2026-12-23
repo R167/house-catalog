@@ -125,3 +125,36 @@ def test_numbers_that_are_none():
     maps[1][2][0, 0] = np.nan
     with pytest.raises(SystemExit, match="no number"):
         alone.Walk(maps)
+
+
+@pytest.mark.parametrize("near, far, taken", [(.8, .83, .7), (.8, .85, 1.5), (.89, .99, 1.5), (.91, .99, .7)])
+def test_the_farther_look_has_to_be_clearly_better(monkeypatch, near, far, taken):
+    """and is not taken at all where the near one is good enough"""
+    monkeypatch.setattr(alone.Walk, "laid", lambda self, x, r, far: np.full(x.shape, far))
+    monkeypatch.setattr(alone.Walk, "agrees", lambda self, x: ({0: .5, .7: near, 1.5: far}[x[0, 0]], np.nan, .5, np.zeros(self.n - 1)))
+    assert alone.find(walk(long=6)[0])[0][0, 1] == taken
+
+
+@pytest.mark.parametrize("seen, enough", [(.09, False), (.11, True)])
+def test_a_tenth_of_the_walls_has_to_be_seen_again(monkeypatch, seen, enough):
+    monkeypatch.setattr(alone.Walk, "agrees", lambda self, x: (.5, np.nan, seen, np.zeros(self.n - 1)))
+    maps = walk(long=6)[0]
+    assert (alone.doubled(maps) is not None) == enough == ("too few" not in alone.find(maps)[-1])
+
+
+@pytest.mark.parametrize("many, strength", [(40, 62.5), (80, 93.75)])
+def test_how_strongly_a_move_is_held(many, strength):
+    """Points of one wall, seen at second 0 and again at 36. Each reading is good to .08 ft, and .1 is asked for: (.1 / .08) squared, 1.5625, for each, and no more than 60 of them count"""
+    p = np.c_[np.arange(many) % 20 * .25 + .1, np.zeros(many), np.arange(many) // 20 * .25 + .1]
+    seen = np.repeat(p, 2, 0), np.tile([0., 1, 0], (2 * many, 1))
+    walk = alone.Walk([(t, np.array([2., 5, 1]), *seen) for t in (0., 36.)])
+    held = walk.held(np.zeros((walk.n, 4)))
+    assert held[[0, -1], 1, 1] == pytest.approx(strength) and held[1:-1].max() == pytest.approx(0) and held[0, 0, 0] == held[0, 2, 2] == 0
+
+
+def test_a_photo_is_named_where_a_move_is_not_held(capsys):
+    """and not where it is large, as in drift.py: from where a walk is counted says nothing"""
+    moves = np.array([[0, .9, 0, 0, 0], [3, .1, 0, 0, 0]])
+    drift.say(moves, np.array([1.5]), np.array([.4]), np.array([.9]), np.array([np.eye(4) * 9, np.diag([9, .5, 9, 9])]), [("0007", 1.), ("0008", 3.5)], alone=True)
+    _, first, second, *more = capsys.readouterr().out.splitlines()
+    assert "LOOK" not in first and second.endswith("not held: y   LOOK AT photo 0008") and "Measure a corner" in more[0] and "Lay the model" not in "".join(more)

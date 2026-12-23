@@ -414,7 +414,7 @@ def test_a_walk_that_slid_is_laid_on_itself_where_there_is_no_model(align, monke
         monkeypatch.setattr(alone, "find", lambda *_: (moves, np.array([1., 5]), np.array([.4, .4]), np.array([.9, .5]), np.array([np.eye(4) * 9] * 2), [.4, np.nan], after, why))
         said, z = align(w, "walk.zip", drift=True, floor=None, at=None, of=dict(capture="made-up", world="w-a", session=session))
         assert ("drift" in z) == bool(bent) == (why is None) and str(z["held"]) == "z" and "40% of the walls lie where they lay" in said
-    assert "STILL DOUBLE about second 5:" in said and "NO PROOF" in said
+    assert "STILL DOUBLE about second 5:" in said and "NO PROOF" in said and "BEND A WALK THAT WAS RIGHT" in said
     c, s = np.cos(z["th"]), np.sin(z["th"])
     assert np.allclose(z["drift"], [[0, 0, 0, 0, 0], [9, c, s, .2, .01]])
     assert np.percentile(z["P"][:, 2], 5) == pytest.approx(0, abs=.03) and missed.heading(z["N"]) % 89.9 < .2      # its floor is that of the new cloud

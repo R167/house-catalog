@@ -650,12 +650,16 @@ def test_what_walls_writes(house, monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(fusion, "kept", lambda s, world: dict(p=p, n=n, c=np.zeros((len(p), 3), "u1")))
     (tmp_path / "house.toml").write_text("")                                # it is only looked for: `sides` is a stand-in
     monkeypatch.setattr(walls, "besides", lambda r: "  and more of " + r["name"])
+    monkeypatch.setattr(walls.drift, "looks", lambda *_, **__: [])
+    monkeypatch.setattr(walls.alone, "doubled", lambda maps: .4)
+    s.path = "walk.zip"
     walls.run(s, asked(out=tmp_path / "out", house=tmp_path, level="main", scale=1.5))
     rows = tomllib.loads((tmp_path / "out" / "distances.toml").read_text())["distance"]
     assert {(r["from"], r["to"]): r["feet"] for r in rows} == {("W", "E"): pytest.approx(18, abs=.03), ("S", "N"): pytest.approx(24, abs=.03)}
     with np.load(tmp_path / "out" / "walk.npz") as z:
         assert np.allclose([z["P"].min(0), z["P"].max(0)], [[10, 30, 1], [22, 46, 9]], atol=.07)
     said = capsys.readouterr().out
+    assert "WALLS LIE DOUBLE" in said and "only 40% lie where they lay" in said
     assert "Hardly" not in said and '"frame_rotation": 270.0' in said and "NOT CERTAIN" not in said and "x1   W+0.0 in" in said and "ceiling at 8.00, 19" in said and "s1   askew: from 16.0" in said and "and more of x1" in said and "and more of s1" in said
 
 
@@ -674,13 +678,37 @@ def test_a_walk_put_right_by_itself_is_still_looked_for_in_the_house(house, monk
     assert "frame_moves" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("share, bent, says", [(.4, None, True), (.9, None, False), (None, None, False), (.4, "put right already", False)])
+@pytest.mark.parametrize("share, bent, says", [(.69, None, True), (.71, None, False), (None, None, False), (.4, "put right already", False)])
 def test_walls_that_lie_double_are_said(monkeypatch, capsys, share, bent, says):
     monkeypatch.setattr(walls.drift, "looks", lambda *_, **__: [])
     monkeypatch.setattr(walls.alone, "doubled", lambda maps: share)
     walls.say_doubled(Some(drift=bent, path="walk.zip"), "w")
     said = capsys.readouterr().out
     assert ("WALLS LIE DOUBLE" in said and "missed.py align walk.zip cloud.ply walk.npz --drift" in said) == says and bool(said) == says
+
+
+@pytest.mark.parametrize("long, says", [(59, False), (61, True)])
+def test_a_long_walk_that_says_nothing_of_itself(monkeypatch, capsys, long, says):
+    monkeypatch.setattr(walls.drift, "looks", lambda *_, **__: [(3.,), (3. + long,)])
+    monkeypatch.setattr(walls.alone, "doubled", lambda maps: None)
+    walls.say_doubled(Some(drift=None, path="walk.zip"), "w")
+    assert ("NOT KNOWN whether the phone lost its way" in capsys.readouterr().out) == says
+
+
+def test_a_turn_can_be_chosen_only_where_the_place_is_still_looked_for(house, monkeypatch, tmp_path):
+    s, p, n = walked(90)
+    monkeypatch.setattr(fusion, "kept", lambda s, world: dict(p=p, n=n))
+    monkeypatch.setattr(walls, "say_doubled", lambda *_: None)
+    (tmp_path / "house.toml").write_text("")
+    way = lambda turn, held: (monkeypatch.setattr(walls.places, "load", lambda *_: Place(0, [0, 0, 0], held, "w")), walls.run(s, asked(out=tmp_path / "out", house=tmp_path, level="main", place="walk.npz", turn=turn)))
+    turns = []
+    for turn in (90, 270):
+        way(turn, "z")
+        with np.load(tmp_path / "out" / "walk.npz") as z:
+            turns.append(float(z["th"]))
+    assert abs(np.degrees(turns[1] - turns[0])) % 360 == pytest.approx(180, abs=.1)
+    with pytest.raises(SystemExit, match="leave --turn out"):
+        way(90, "xyz")
 
 
 # ---- a floor that is not level

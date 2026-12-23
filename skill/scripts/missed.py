@@ -194,7 +194,8 @@ def by_itself(session,of,P,N,C,src,fl):
     drift.say(moves,T,each,now,strong,[(x.id,x.t) for x in session.stills.values() if x.world==of['world']],alone=True)
     if after[0]<alone.ENOUGH and (bad:=[t for t,s in zip(T,now) if s<.6]): print('STILL DOUBLE about second '+', '.join(f'{t:.0f}' for t in bad)+': take no size from there')
     pl.drift=moves; session.bend(pl); c=fusion.kept(session,of['world'],colours=C is not None); P,N=pl.points(c['p']),pl.ways(c['n'])
-    print(f"The walk is put right by these moves, up to {np.linalg.norm(moves[:,1:4],axis=1).max():.1f} ft, without the phone's own mesh, which cannot be. x and y here are the phone's, not yet those of the place below.\nIT AGREES WITH ITSELF, WHICH IS NO PROOF THAT IT IS RIGHT: a slide that nothing seen again contradicts is still in it. Check a long distance with a laser, and lay the walk on the model once there is one.")
+    print(f"The walk is put right by these moves, up to {np.linalg.norm(moves[:,1:4],axis=1).max():.1f} ft, without the phone's own mesh, which cannot be. x and y here are the phone's, not yet those of the place below.\nIT AGREES WITH ITSELF, WHICH IS NO PROOF THAT IT IS RIGHT: a slide that nothing seen again contradicts is still in it. Check a long distance with a laser, and lay the walk on the model once there is one.\n"
+          "THE MOVES CAN ALSO BEND A WALK THAT WAS RIGHT, and 2 to 3 ft can be left at the worst place even where 80% agrees: with drift added on purpose, 28 of 90 walks kept over 0.5 ft somewhere, and 10 over 1 ft. Look first at the moves marked not held. Two surfaces less than a foot apart, one seen only early and one only late, may have been drawn together.")
     return P,N,c.get('c'),np.zeros(len(P),'u1'),lowest(P,N),moves
 
 def heading(N):

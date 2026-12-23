@@ -203,6 +203,7 @@ def merge(found):
 
 
 # ---- openings: where the camera looked through a wall
+LONG = 60                                    # seconds: a walk over which a phone can lose its way
 REACH = 4                                    # m, along the camera's axis: how far off a wall may be for its holes to be looked for
 
 
@@ -669,12 +670,14 @@ def run(s, a):
         sys.exit("--house needs --level or --room, and they need --house")
     if a.house and not (a.house / "house.toml").exists():
         sys.exit(f"no house.toml in {a.house}")
-    if a.place and a.turn is not None:
+    if a.place and a.turn is not None and not a.house:
         sys.exit("--place says how it is turned: leave --turn out")
     world = s.world(a.world)
     known, slid = places.load(a.place, s, world) if a.place else None, None
     if known and a.house and not {"x", "y"} <= set(known.held):             # put right by itself, or along its own walls: where it lies in the house is still to be found
         known, slid = None, known
+    if known and a.turn is not None:
+        sys.exit("--place says how it is turned: leave --turn out")
     a.out.mkdir(parents=True, exist_ok=True)
     cloud = fusion.kept(s, world)
     p, n = cloud["p"], cloud["n"]
@@ -711,7 +714,12 @@ def run(s, a):
 
 def say_doubled(s, world):
     """Whether the walk saw its walls twice, in two places. Not where its drift is taken out already"""
-    share = None if s.drift is not None else alone.doubled(drift.looks(s, world, places.Place(0, [0, 0, 0]), rate=.5))
+    if s.drift is not None:
+        return
+    maps = drift.looks(s, world, places.Place(0, [0, 0, 0]), rate=.5)
+    share = alone.doubled(maps)
+    if share is None and maps and maps[-1][0] - maps[0][0] > LONG:
+        print(f"\nNOT KNOWN whether the phone lost its way: this is a long walk, and too few walls were seen again {alone.APART:.0f} seconds later or more to tell. A long distance in it may be off by feet: check one with a laser")
     if share is not None and share < alone.DOUBLE:
         print(f"\nWALLS LIE DOUBLE: of the walls seen again {alone.APART:.0f} seconds later or more, only {100 * share:.0f}% lie where they lay, as the phone lost its way. A face above can be one wall drawn twice: take no size from this. Put the walk right first, "
               "in the background, half a minute or more (onto a model of the house if there is one: missed.py align --help):\n"

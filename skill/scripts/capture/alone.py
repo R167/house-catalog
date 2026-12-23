@@ -4,8 +4,9 @@
 drift.py lays each few seconds of a walk on surfaces that are known. Here none are, so each few seconds are laid on what the others saw, all at once. That a walk
 agrees with itself is less than that it is right: a slide that nothing seen again contradicts stays, and so does a turn or a length that is wrong all along.
 
-Nothing here knows how a house should be. No wall is made square, no floor level, and only surfaces that look the same way and lie nearer than FAR are taken for
-one. So a crooked wall stays crooked, and two alike rooms stay two."""
+Nothing here knows how a house should be: no wall is made square and no floor level. But surfaces that look the same way and lie nearer than FAR can be taken for one.
+Seen together at some time, two such surfaces stay two, as do a wall that is a little crooked and a step. Seen one only early and the other only late, a cupboard and the wall behind it or two walls of
+alike rooms, they may be drawn together, and the walk bent with them. So the moves can also bend a walk that was right."""
 import numpy as np
 
 import drift
@@ -76,7 +77,7 @@ class Walk:
             d, j = cKDTree(np.c_[p[on], n[on] * 1.5]).query(np.c_[p[of], n[of] * 1.5], distance_upper_bound=r * 1.4, workers=-1)
             a, b = of[np.isfinite(d)], on[j[np.isfinite(d)]]
             e = np.einsum("ij,ij->i", p[a] - p[b], n[b])
-            k = (np.einsum("ij,ij->i", n[a], n[b]) > .93) & (abs(e) < r)
+            k = abs(e) < r
             A.append(a[k]); B.append(b[k]); E.append(e[k])
         return *map(np.concatenate, (A, B, E)), p, n
 
