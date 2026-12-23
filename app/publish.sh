@@ -17,7 +17,8 @@ if [ -n "$KEY_PATH$KEY_ID$KEY_ISSUER" ]; then
   KEY=(-authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$KEY_ISSUER")
 fi
 [ -z "$(git status --porcelain .)" ] || { echo "there are changes to the app that are not committed:"; git status --short .; exit 1; }
-if git rev-parse -q --verify "refs/tags/$TAG" > /dev/null; then echo "$TAG is published already: the next one needs a new commit"; exit 1; fi
+DONE=$(git tag -l "app-$VERSION-*" --points-at HEAD)
+[ -z "$DONE" ] || { echo "this commit is published already, as $DONE: the next one needs a new commit"; exit 1; }
 
 mkdir -p build
 ./check.sh > build/check.log 2>&1 || { tail -30 build/check.log; exit 1; }

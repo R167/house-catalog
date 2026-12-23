@@ -9,8 +9,10 @@ DEV=$BUNDLE.dev                           # the one that phone.sh and fakes.sh b
 SKILL=$(setting HOUSE_CAPTURE); SKILL=${SKILL:-../skill}
 [[ $SKILL = /* ]] || SKILL=$PWD/$SKILL
 READER="$SKILL/scripts/capture"
-# Rises with every commit to the repository, also to other parts of it. TestFlight takes each number of a version once.
-BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 1)
+# The day and which build of that day, such as 2026.1223.1. On 5 January 2027 it is 2027.105.1: Apple reads three whole numbers, and each build has to be
+# higher than the last. publish.sh tags what it uploads, and the tags say how many there were today.
+DAY=$(date +%Y.%-m%d)
+BUILD=$DAY.$(( $(git tag -l "app-*-$DAY.*" 2>/dev/null | sed 's/.*\.//' | sort -n | tail -1) + 1 ))
 need() {        # NAME...: stops when one is not set, or still the invented one
   local n v
   for n; do v=$(setting "$n"); case "$v" in ''|*example.com|com.example.*|ABCDE12345|00000000-*) echo "set $n in Config/Local.xcconfig (see Config/Local.xcconfig.example)" >&2; exit 1;; esac; done
