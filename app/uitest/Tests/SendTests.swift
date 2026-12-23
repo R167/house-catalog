@@ -159,7 +159,7 @@ final class SendTests: XCTestCase {
         see("camera: on"); XCTAssertFalse(text("camera: on off").exists)       // neither paused it
         stop.tap(); see("Take photo")
         button("Help").tap(); see("Aim and tap Capture"); shot("43-help-large")
-        button("Settings").tap(); see("About 34 MB per minute"); shot("45-settings-large"); app.navigationBars.buttons.firstMatch.tap(); see("Aim and tap Capture")
+        button("Settings").tap(); see("Photo size"); shot("45-settings-large"); app.navigationBars.buttons.firstMatch.tap(); see("Aim and tap Capture")
         see("camera: on off"); button("Done").tap(); see("camera: on off on")
         button("Captures").tap(); see("Not signed in"); shot("44-list-large"); button("Done").tap()
         see("camera: on off on off on")
@@ -212,7 +212,8 @@ final class SendTests: XCTestCase {
         XCTAssertTrue(a.shows(5) && a.buttons["Open Settings"].exists && a.buttons["Cancel"].exists); shot("51-no-microphone"); a.buttons["Start walk"].tap()
         see("Microphone off. No audio is recorded."); shot("52-walk-without-sound")
         button("Stop").tap(); button("Start walk").tap(); see("Microphone off."); XCTAssertFalse(a.exists)       // said once
-        button("Stop").tap(); button("Help").tap(); app.swipeUp(velocity: .fast); app.swipeUp(velocity: .fast); button("Welcome screen").tap()
+        button("Stop").tap(); button("Help").tap(); button("Settings").tap(); see("About 34 MB per minute"); shot("46-settings"); app.navigationBars.buttons.firstMatch.tap()
+        see("Aim and tap Capture"); app.swipeUp(velocity: .fast); app.swipeUp(velocity: .fast); button("Welcome screen").tap()
         see("Welcome to Room Capture"); XCTAssertFalse(app.buttons["Continue"].exists || springboard.alerts.firstMatch.exists); shot("53-welcome-from-help")
     }
 

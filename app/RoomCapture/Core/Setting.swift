@@ -23,3 +23,19 @@ protocol Choice: RawRepresentable<String>, CaseIterable, Hashable, Sendable {
 extension Choice {
     static func chosen(in defaults: UserDefaults = .standard) -> Self { defaults.string(forKey: key).flatMap(Self.init) ?? atFirst }
 }
+
+/// In which lengths are shown. The files are always in meters.
+enum LengthUnit: String, Choice {
+    case feet, meters
+    static let key = "lengthUnit"
+    static var atFirst: Self { usual(in: .current) }
+    /// What rooms are measured in there. Britain has miles on its roads and meters in its rooms.
+    static func usual(in locale: Locale) -> Self { locale.measurementSystem == .us ? .feet : .meters }
+
+    /// "7 ft 7 in" or "2.31 m".
+    func text(_ meters: Float) -> String {
+        guard self == .feet else { return String(format: "%.2f m", meters) }
+        let inches = Int((meters / 0.0254).rounded())
+        return inches < 12 ? "\(inches) in" : "\(inches / 12) ft \(inches % 12) in"
+    }
+}

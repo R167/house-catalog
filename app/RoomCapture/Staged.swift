@@ -31,7 +31,7 @@ enum Staged {
     static func begin() {
         guard on else { return }
         UIView.setAnimationsEnabled(false)
-        for key in Setting.allCases.map(\.rawValue) + [PhotoSize.key, VideoSize.key] { UserDefaults.standard.removeObject(forKey: key) }
+        for key in Setting.allCases.map(\.rawValue) + [PhotoSize.key, VideoSize.key, LengthUnit.key] { UserDefaults.standard.removeObject(forKey: key) }
         guard let from = env["FRESH"] else { return }
         let fm = FileManager.default
         try? KeychainStore().delete()

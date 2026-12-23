@@ -216,6 +216,21 @@ do {
     }
 }
 
+print("units")
+do {
+    let feet = [0, 0.2, 0.3, 1.8, 1.83, 2.31].map { LengthUnit.feet.text($0) }
+    check("feet and inches, never 12 of them", feet == ["0 in", "8 in", "1 ft 0 in", "5 ft 11 in", "6 ft 0 in", "7 ft 7 in"], "\(feet)")
+    check("meters", LengthUnit.meters.text(2.31) == "2.31 m")
+    let at = ["en_US", "en_GB", "de_DE", "en_US@measure=metric"].map { LengthUnit.usual(in: Locale(identifier: $0)) }
+    check("at first what the region uses, or what the phone is set to", at == [.feet, .meters, .meters, .meters], "\(at)")
+    let name = "coretest.units", d = UserDefaults(suiteName: name)!
+    defer { d.removePersistentDomain(forName: name) }
+    d.set("meters", forKey: "lengthUnit")
+    let picked = LengthUnit.chosen(in: d)
+    d.set("cubits", forKey: "lengthUnit")
+    check("then what was picked, if there is still such a one", picked == .meters && LengthUnit.chosen(in: d) == .atFirst)
+}
+
 print("the compass")
 do {
     let good = HeadingRow(t: 1.5, magnetic: 271.25, accuracy: 12, field: [3.5, -20, -41.25]), bad = HeadingRow(t: 1.75, magnetic: 10, accuracy: -1, field: [0, 0, 90])

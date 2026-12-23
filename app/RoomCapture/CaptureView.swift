@@ -29,6 +29,7 @@ struct CaptureView: View {
     @State private var hint = false                 // during a walk, instead of the info page
     @State private var noSound = false              // the alert before the first walk without the microphone
     @AppStorage("toldNoMicrophone") private var toldNoSound = false
+    @AppStorage(LengthUnit.key) private var unit = LengthUnit.atFirst
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -45,7 +46,7 @@ struct CaptureView: View {
                     if engine.mode == .walk { WalkRow(hint: $hint) }
                     Spacer()
                     SendLine(walking: engine.mode == .walk)
-                    if let d = engine.distance { Text(String(format: "%.2f m", d)).font(.headline.monospacedDigit()).padding(.horizontal, 10).padding(.vertical, 4).background(.black.opacity(0.5), in: .capsule) }
+                    if let d = engine.distance { Text(unit.text(d)).font(.headline.monospacedDigit()).padding(.horizontal, 10).padding(.vertical, 4).background(.black.opacity(0.5), in: .capsule) }
                     if !engine.said.isEmpty { Text(engine.said).font(.callout).lineLimit(2).padding(8).background(.black.opacity(0.5), in: .rect(cornerRadius: 8)) }
                 }
                 .padding(12)
