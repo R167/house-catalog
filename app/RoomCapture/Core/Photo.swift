@@ -33,8 +33,14 @@ enum Photo {
         return jpeg(picture).map { (stem + ".jpg", $0) }
     }
 
+    /// By ImageIO, since Core Image embeds no thumbnail. It is the same encoder: as many bytes and the same picture at the same quality.
     static func heic(_ picture: CIImage) -> Data? {
-        context.heifRepresentation(of: picture, format: .RGBA8, colorSpace: space, options: [quality: CaptureSettings.Photo.heicQuality])
+        let d = NSMutableData()
+        guard let image = context.createCGImage(picture, from: picture.extent, format: .RGBA8, colorSpace: space),
+              let to = CGImageDestinationCreateWithData(d, UTType.heic.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(to, image, [kCGImageDestinationLossyCompressionQuality: CaptureSettings.Photo.heicQuality,
+                                               kCGImageDestinationEmbedThumbnail: CaptureSettings.Photo.embedsThumbnail] as CFDictionary)
+        return CGImageDestinationFinalize(to) ? d as Data : nil
     }
 
     static func jpeg(_ picture: CIImage) -> Data? {

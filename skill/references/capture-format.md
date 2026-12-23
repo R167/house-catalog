@@ -27,7 +27,7 @@ One session is one folder, exported as one `.zip` of the same name that unpacks 
 | `mesh.ply` | binary little-endian. Vertex: `x y z` and `world`; face: indices and `surface` |
 | `planes.json` | planes ARKit detected: `world`, `surface`, `center`, `normal`, `boundary` |
 
-Photos are HEIC, which takes less space than a JPEG with the same detail. `preview.jpg` stays JPEG, so that it opens anywhere.
+Photos are HEIC, which takes less space than a JPEG with the same detail. Each has a thumbnail inside, 320x240 and unturned like the photo; one from another app may have none. `preview.jpg` stays JPEG, so that it opens anywhere.
 
 ## What the reader takes
 

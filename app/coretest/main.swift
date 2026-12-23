@@ -159,8 +159,14 @@ do {
     memset(CVPixelBufferGetBaseAddressOfPlane(b!, 1)!, 128, CVPixelBufferGetBytesPerRowOfPlane(b!, 1) * 240)
     CVPixelBufferUnlockBaseAddress(b!, [])
     let noise = CIImage(cvPixelBuffer: b!), draw = CIContext(), space = CGColorSpace(name: CGColorSpace.sRGB)!, key = kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption
+    func heic(_ q: Double) -> Int {
+        let d = NSMutableData(), to = CGImageDestinationCreateWithData(d, "public.heic" as CFString, 1, nil)!
+        CGImageDestinationAddImage(to, draw.createCGImage(noise, from: noise.extent, format: .RGBA8, colorSpace: space)!,
+                                   [kCGImageDestinationLossyCompressionQuality: q, kCGImageDestinationEmbedThumbnail: CaptureSettings.Photo.embedsThumbnail] as CFDictionary)
+        return CGImageDestinationFinalize(to) ? d.length : 0
+    }
     for (name, made, quality, size) in [
-        ("HEIC", Photo.heic(noise), CaptureSettings.Photo.heicQuality, { draw.heifRepresentation(of: noise, format: .RGBA8, colorSpace: space, options: [key: $0])?.count ?? 0 }),
+        ("HEIC", Photo.heic(noise), CaptureSettings.Photo.heicQuality, heic),
         ("JPEG", Photo.jpeg(noise), CaptureSettings.Photo.jpegQuality, { draw.jpegRepresentation(of: noise, colorSpace: space, options: [key: $0])?.count ?? 0 }),
     ] as [(String, Data?, Double, (Double) -> Int)] {
         let got = made?.count ?? 0, near = [quality - 0.3, quality, 1].map { abs(size($0) - got) }
@@ -193,6 +199,11 @@ do {
     }
     let (sw, sh) = Photo.size(w, h), made = Photo.file("stills/0001", of: pixels)!, seen = look(made.data)
     check("HEIC, whole, and unturned", made.name == "stills/0001.heic" && seen == ("public.heic", [sw, sh], false, [true, false, false, false]), "\(made.name) \(seen)")
+    // Without options ImageIO gives only one that is in the file.
+    let small320 = CGImageSourceCreateThumbnailAtIndex(CGImageSourceCreateWithData(made.data as CFData, nil)!, 0, nil)
+    var corner = [UInt8](repeating: 0, count: 16)
+    if let small320 { corner.withUnsafeMutableBytes { CGContext(data: $0.baseAddress, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!.draw(small320, in: CGRect(x: 0, y: 0, width: 4, height: 4)) } }
+    check("a thumbnail is in it, turned as the photo is", small320?.width == 320 && small320?.height == 240 && [0, 3, 12, 15].map { corner[$0] > 128 } == [true, false, false, false], "\(String(describing: small320))")
     for (what, broken) in [("nothing", nil), ("no picture", Data([1, 2, 3])), ("one of another size", Photo.heic(CIImage(cvPixelBuffer: small())))] as [(String, Data?)] {
         let f = Photo.file("stills/0002", of: pixels, heic: { _ in broken })!, seen = look(f.data)
         check("the encoder gives \(what): the photo is kept as JPEG", f.name == "stills/0002.jpg" && seen == ("public.jpeg", [sw, sh], false, [true, false, false, false]), "\(f.name) \(seen)")

@@ -9,6 +9,8 @@ enum CaptureSettings {
         static let longestPixels = 3264
         /// 0 to 1. Fine print begins to look softer at 0.5; 0.7 keeps clear of that at less than half the bytes of the JPEG, 0.86 saved a quarter.
         static let heicQuality = 0.7
+        /// A small copy inside each HEIC, by which a reader shows many photos fast. iOS makes it 320 pixels long and takes no other size. 10 KB a photo.
+        static let embedsThumbnail = true
         /// 0 to 1. Only where HEIC cannot be made, so it is on the safe side: about 4 MB a photo.
         static let jpegQuality = 0.9
         /// The long side of preview.jpg, by which a capture is recognised. Larger makes the list and the upload slower.
@@ -138,6 +140,7 @@ enum CaptureSettings {
 struct RecordedSettings: Codable, Equatable {
     struct Photo: Codable, Equatable {
         var format = "heic", longest_px = CaptureSettings.Photo.longestPixels, quality = CaptureSettings.Photo.heicQuality, jpeg_quality = CaptureSettings.Photo.jpegQuality
+        var thumbnail = CaptureSettings.Photo.embedsThumbnail
     }
     struct Video: Codable, Equatable {
         var codec = CaptureSettings.Video.codec.rawValue, pictures_per_s = CaptureSettings.Video.picturesPerSecond, bits_per_s = CaptureSettings.Video.bitsPerSecond
