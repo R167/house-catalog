@@ -193,9 +193,10 @@ def test_the_map_of_a_photo_that_was_corrected_later():
     assert np.allclose(m.cam.origin, [.5, 0, 0]) and np.allclose(cam.origin, [.5, 0, 0]) and im.shape == (300, 400, 3) and np.allclose(cam.K, made.LENS)
 
 
-def test_the_picture_of_a_large_photo_is_read_smaller(monkeypatch):
+@pytest.mark.parametrize("form", ["JPEG", "HEIF"])
+def test_the_picture_of_a_large_photo_is_read_smaller(form):
     """a quarter of the size: the lens too, and the middle stays the middle"""
-    m, = fusion.still_maps(made.capture(made.still(boxes=WALL, **{**made.LARGE, "picture": np.zeros((3024, 4032, 3))})), "w-a")
+    m, = fusion.still_maps(made.capture(made.still(boxes=WALL, **{**made.LARGE, "picture": np.zeros((3024, 4032, 3)), "form": form})), "w-a")
     im, cam = m.picture()
     assert im.shape == (1512, 2016, 3) and np.allclose(cam.K, [[1008, 0, 1007.5], [0, 1008, 755.5], [0, 0, 1]])
 

@@ -10,7 +10,7 @@ import re
 import urllib.request
 
 OLD, NEW = 'python_version < "3.12"', 'python_version >= "3.12"'
-WANT = [("manifold3d", "3.5.5", ""), ("numpy", "2.5.5", NEW), ("numpy", "2.4.6", OLD), ("pillow", "13.0.0", ""), ("scipy", "1.18.1", NEW), ("scipy", "1.17.1", OLD),
+WANT = [("manifold3d", "3.5.5", ""), ("numpy", "2.5.5", NEW), ("numpy", "2.4.6", OLD), ("pillow", "13.0.0", ""), ("pillow_heif", "1.9.0", ""), ("scipy", "1.18.1", NEW), ("scipy", "1.17.1", OLD),
         ("shapely", "2.2.0", ""), ("trimesh", "5.2.2", "")]
 TEST = [("iniconfig", "2.3.1", ""), ("packaging", "26.4", ""), ("pluggy", "1.7.0", ""), ("pygments", "2.21.0", ""), ("pytest", "9.2.0", ""), ("pytest-timeout", "2.4.0", ""), ("ruff", "0.17.8", "")]
 OURS = re.compile(r"-(cp31[1-5])-\1-(macosx|manylinux)|-py3-none-(any|macosx|manylinux)")

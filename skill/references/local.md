@@ -58,6 +58,7 @@ connector in any case.
    ```
 
    Claude Code then has the skill in every folder. Any other place works too.
+   After an update of the skill, run the last line again: photos in HEIC need `pillow_heif`, which an older environment does not have.
 
    One more package is optional. With it `walls` takes a quarter of the time. If this fails, go on
    without it: the scripts then do the same in Python, on one processor.

@@ -14,20 +14,22 @@ One session is one folder, exported as one `.zip` of the same name that unpacks 
 | `events.jsonl` | one line per event, see below |
 | `poses.jsonl` | camera path, 10 per second: `t`, `world`, `T`, `tracking` |
 | `frames.jsonl` | walks: one line for every frame of the camera, 60 per second, see "Every frame" |
-| `video/NNN.mov` | walks: what the camera saw, 10 pictures per second, the whole view at 1440x1080, HEVC, about 3 Mbit/s, no sound. The first walks have 30 at 1920x1440 and 12 Mbit/s: go by `size` and `K` in `frames.jsonl`, which belong to the picture as it is in the video |
+| `video/NNN.mov` | walks: what the camera saw, 15 pictures per second, the whole view at 1440x1080, HEVC, no sound. Older walks have 10, and the first ones 30 at 1920x1440. So go by `pts`, `size` and `K` in `frames.jsonl`, which belong to the picture as it is in the video |
 | `depth.bin` | walks: raw depth with confidence, 10 maps per second |
 | `pins.json` | walks: places marked on the way, without a photo: `id`, `t`, `world`, `T`, and `T_refined` as for photos. Absent before 1.2 |
 | `transcript.jsonl` | one finished phrase per line: `t0`, `t1`, `text`, `words` (`t0`, `t1`, `w`, `conf`). Absent if speech recognition was not available |
 | `audio.m4a` | the recording, AAC mono 48 kHz. Absent in a `-photo` session |
 | `preview.jpg` | what to recognise the session by: an upright copy of its photo, or of the first thing marked on a walk. Not for measuring. Shared next to the zip too, as `<session>.jpg` |
-| `stills/NNNN.jpg` | the photo |
+| `stills/NNNN.heic` | the photo, 4032x3024. `.jpg`, a JPEG, in older captures: `photo.file` in the `.json` beside it has the name |
 | `stills/NNNN.json` | everything about that photo |
 | `stills/NNNN.depth` | depth in metres, raw little-endian float32, row-major; size in `depth.shape` = [height, width] |
 | `stills/NNNN.conf` | confidence of each depth value, raw uint8, same shape: 0 low, 1 medium, 2 high |
 | `mesh.ply` | binary little-endian. Vertex: `x y z` and `world`; face: indices and `surface` |
 | `planes.json` | planes ARKit detected: `world`, `surface`, `center`, `normal`, `boundary` |
 
-Photos are JPEG, not HEIC: they open anywhere without a conversion, for about twice the space.
+Photos are HEIC, which takes about half the space of a JPEG. An iPhone's HEIC is a grid of 48 tiles. **Do not open one with `ffmpeg`**: version 7.1, which
+Debian 13 has, writes a single tile of 512x512 and reports no error. The scripts open both kinds, whole, on macOS and Linux (`pillow_heif`). To look at a photo, use what `views` or `crop` writes: JPEG,
+and upright. `preview.jpg` stays a JPEG.
 
 ## What the reader takes
 

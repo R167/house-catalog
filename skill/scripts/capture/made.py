@@ -1,17 +1,30 @@
 """For the tests: a capture of a few files, held in memory. Nothing is written, and what a camera sees is a few boxes.
 
 Metres, y up, as the phone counts them. A camera looks along its -z."""
+import base64
 import io
 import json
+import zlib
 
 import numpy as np
 from PIL import Image
 
+import needs
 import roomcapture as rc
 import synth
 
 Session = rc.Session                                                       # also while a test puts something else in its place
 LENS = [[300., 0, 199.5], [0, 300., 149.5], [0, 0, 1]]                    # of a picture of 400 x 300
+
+# An invented picture of 1024 x 768, red at the upper left, green at the upper right and blue below, that a Mac's own encoder wrote: like the phone's, a grid of tiles of 512 x 512
+TILED = zlib.decompress(base64.b64decode(
+    "eNrVUmtIU1Ec/9/XnNNtplYsetoUpSithUpF0ywyEKMQyoK0u80d2NzlOs0U8qqFUB8sKLPHB82I3iWWrQc0gtK0D4lJpoUzCit6LO0hldk5984e1se+dLjn/p/nf37/3/8AgNHm3ibYrYgHvJzIlpCB1ohOlGvLQKtSFT9d4r"
+    "S6c0FZs+wWhxjQQUC8G8YtowXl27CcahGttoCPwju0UHTMDOg6AbmdcoTDeytSTijWRGxYaZKHM+1FfAL85qT/5mT+5mT/dMo35InIQtSZ6CfASAty5uEgK9/AkLNUJBJEAce6kcC7sIzgXQ4xn3cU4wwaVBLpiXc4ELSDmZRA"
+    "BYJVqUYH9q8+XJHABAhGoksmLUxAxYgojFqtJmRitMsphlx5QT6S7YevI8PDACFMHcY12UyFUqOjJIEhGQz5sgVjPY5FpVLUuEAdS4O0vurKpKxEmlaBdBSnBadR3tyo1rR1hAATEpxjU+WAYivL6SqgFcEoglUEx5XTrGonwY"
+    "wsuRg8RbFKMznI4eLJRNPkGmPDps9heVnhgNgMIeGScoTY7BQsr8qcKPZ92VYqUAFMhBPKKd8nk+rHv6ZY6vyOkBUn01PDCmo7kuuGPH0fM26EC10zxPf2kpLS5CSgUg6dOR11e+8uAMeIudpQuMGLRxXv8Uqt/dXdGAvTFMn1"
+    "VM4nJN38wpjm3QVQVexhD8fuwZyUSaqjj3CInlMcnMWZgWv3aboMXpgeJIV2rpdgbX/YqekA/RejHy/7UlqZ1/DWpTdn4vGUxRpmnWgGWNemPTxXgqX6wBwS6zDsRhl21sm41bqC2nsJBPYA8+n59q7GmLOdG7/Z9m8WoFc6eO"
+    "rlEkvzkkKT9MxaneB/12XYAkyQUXpt8ui9ACMNqrhjJtzL5FKf+on/OEGp26dpMfnw27xl5npT4gFKbwe9HMwB+mFt8O7rEoTUmEM92L2I0c9ZBcC3RT+OGDHF9GgWbji+0gv0Nb82OUWC+GlhQXgYwoIA6AryuJt/cD0h8siA"
+    "DPqzt08YLNK2d9S/ePHqqQ849h9xbTCOftjUl5i/uOPAvakAmoEcrb7+jtzhc3V6pgSUNUnT1OsFTZxP2zIEMDta0j14g9/d5XB6E0CHJYC85j9G/h3meHah"))
 
 
 def look(eye, target, hold=0):
@@ -44,16 +57,19 @@ def seen(K, T, w, h, boxes):
     return np.where(np.isfinite(z), z, np.nan)
 
 
-def still(id="0001", T=np.eye(4), boxes=None, world="w-a", t=1., hold=0, K=LENS, size=(400, 300), grid=(128, 96), picture=None, **more):
-    """The files of one photo. boxes: what its depth sees; picture: an array, where somebody opens it"""
+def still(id="0001", T=np.eye(4), boxes=None, world="w-a", t=1., hold=0, K=LENS, size=(400, 300), grid=(128, 96), picture=None, form="JPEG", **more):
+    """The files of one photo. boxes: what its depth sees; picture: an array, or the bytes of a file, where somebody opens it; form: JPEG or HEIF"""
     T = np.asarray(T, float).tolist()
+    name = f"stills/{id}.{'jpg' if form == 'JPEG' else 'heic'}"
     row = dict(id=id, kind="mark", t=t, world=world, placement_trusted=True, tracking=dict(state="normal"), turn_rps=.1, upright_cw_deg=hold,
-               photo=dict(file=f"stills/{id}.jpg", width=size[0], height=size[1], source="highres", K=np.array(K, float).tolist(), T=T))
-    files = {f"stills/{id}.jpg": b""}
-    if picture is not None:
+               photo=dict(file=name, width=size[0], height=size[1], source="highres", K=np.array(K, float).tolist(), T=T))
+    files = {name: picture if isinstance(picture, bytes) else b""}
+    if picture is not None and not files[name]:
+        if form == "HEIF":
+            needs.heic()
         to = io.BytesIO()
-        Image.fromarray(np.asarray(picture, "u1")).save(to, "JPEG", quality=95)
-        files[f"stills/{id}.jpg"] = to.getvalue()
+        Image.fromarray(np.asarray(picture, "u1")).save(to, form, quality=95)
+        files[name] = to.getvalue()
     if boxes is not None:
         k = small(K, size, *grid)
         z = seen(k, T, *grid, boxes)

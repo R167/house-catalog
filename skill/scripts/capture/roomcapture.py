@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reads a capture session S (the .zip or its folder). Format: references/capture-format.md. Needs numpy and pillow, and ffmpeg for the video.
+"""Reads a capture session S (the .zip or its folder). Format: references/capture-format.md. Needs numpy, pillow, pillow_heif for photos in HEIC, and ffmpeg for the video.
 
 Run this first. It says and draws what the other commands need you to know:
 
@@ -254,12 +254,24 @@ class Still:
 
     def photo(self, small=None):
         """The picture as stored; with `small`, at least so large but quicker to read."""
-        im = Image.open(io.BytesIO(self.s.read(self.row["photo"]["file"])), formats=["JPEG"])
-        if im.size != (self.cam.w, self.cam.h):
+        data = self.s.read(self.row["photo"]["file"])
+        heic = data[4:8] == b"ftyp"                                             # by what it is, not by its name
+        if heic:
+            needs.heic()
+        im = Image.open(io.BytesIO(data), formats=["HEIF" if heic else "JPEG"])
+        if im.size != (self.cam.w, self.cam.h):                                 # nothing is unpacked yet
             raise Broken(f"photo {self.id} is not {self.cam.w} x {self.cam.h}")
-        if small:
-            im.draft("RGB", small)
-        return im.convert("RGB")
+        if not heic:
+            if small:
+                im.draft("RGB", small)
+            return im.convert("RGB")
+        try:
+            im = im.convert("RGB")
+        except (ValueError, RuntimeError, EOFError) as e:                       # libheif's own words
+            raise Broken(f"photo {self.id} cannot be opened: {str(e)[:100]!r}")
+        # As much smaller as draft makes a JPEG: whoever asks for it small counts on its memory.
+        k = next((k for k in (8, 4, 2) if small and min(im.width // small[0], im.height // small[1]) >= k), 1)
+        return im.reduce(k) if k > 1 else im
 
     def inside(self, x, y):
         w, h = round(self.vw * self.scale), round(self.vh * self.scale)
@@ -1097,8 +1109,8 @@ class Session:
         return id or self.main_world()
 
     def still(self, id):
-        """The photo with that id; 12 and 0012.jpg are 0012."""
-        short = os.path.basename(id).removesuffix(".jpg")
+        """The photo with that id; 12, 0012.jpg and 0012.heic are 0012."""
+        short = os.path.basename(id).removesuffix(".jpg").removesuffix(".heic")
         found = next((i for i in (short, short.zfill(4)) if i in self.stills), None)
         if found is None:
             raise SystemExit(self.without.get(short.zfill(4)) or f"the capture has no photo {id!r}; it has {some(self.stills)}")
