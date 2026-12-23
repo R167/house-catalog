@@ -71,7 +71,7 @@ final class Transcriber: @unchecked Sendable {
         var start: CMTime?
         if heardUntil == nil || abs(t - heardUntil!) > 0.15 {
             givenUntil = max(t, givenUntil + 0.001)
-            start = CMTime(seconds: givenUntil, preferredTimescale: 48_000)
+            start = CMTime(seconds: givenUntil, preferredTimescale: Int32(SessionWriter.audioRate))
         }
         heardUntil = t + Double(samples.count) / Double(SessionWriter.audioRate)
         givenUntil += Double(out.frameLength) / out.format.sampleRate

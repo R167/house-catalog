@@ -76,11 +76,11 @@ final class Sender: ObservableObject {
 
     /// In seconds. sendtest has less patience.
     struct Times {
-        var retries: [Double] = [1, 2, 4]           // for a connection that hiccups
-        var pauses: [Double] = [5, 10, 20, 40, 80, 160, 300]       // for a catalog that is down
-        var undo = 6.0, kept = 10.0                 // how long the bar stays
-        var answer = 5.0                            // for the catalog to say whether it can read one that was just deleted
-        var title = 30.0
+        var retries = CaptureSettings.Upload.retrySeconds           // for a connection that hiccups
+        var pauses = CaptureSettings.Upload.downSeconds       // for a catalog that is down
+        var undo = CaptureSettings.Upload.undoSeconds, kept = CaptureSettings.Upload.messageSeconds                 // how long the bar stays
+        var answer = CaptureSettings.Upload.confirmSeconds                            // for the catalog to say whether it can read one that was just deleted
+        var title = CaptureSettings.Upload.titleSeconds
         var naming = TaskPriority.background        // which a busy Mac may leave waiting for long
     }
 
@@ -476,7 +476,7 @@ final class Sender: ObservableObject {
         let more = queue.count > 1
         Task {
             guard await phone.mayAskToNotify() else { return }
-            let long = await Task.detached { ((try? Finalizer.files(in: dir)) ?? []).reduce(0) { $0 + $1.bytes } > Int64(Uploader.part) }.value
+            let long = await Task.detached { ((try? Finalizer.files(in: dir)) ?? []).reduce(0) { $0 + $1.bytes } > Int64(CaptureSettings.Upload.partBytes) }.value
             guard more || long, looking else { asked = false; return }
             await phone.askToNotify()
         }

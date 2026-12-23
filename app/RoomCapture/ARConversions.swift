@@ -87,7 +87,7 @@ extension ARMeshAnchor {
 }
 
 /// Nearest mesh face along a ray.
-func meshHit(_ anchors: [ARMeshAnchor], origin: SIMD3<Float>, direction: SIMD3<Float>, within reach: Float = 8) -> Hit? {
+func meshHit(_ anchors: [ARMeshAnchor], origin: SIMD3<Float>, direction: SIMD3<Float>, within reach: Float = CaptureSettings.Mesh.aimReachMeters) -> Hit? {
     var best: (t: Float, normal: SIMD3<Float>, cls: Int)?
     for a in anchors {
         // Chunks are about a metre across; skip those whose origin is nowhere near the ray.

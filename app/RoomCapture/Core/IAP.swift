@@ -138,7 +138,7 @@ actor IAPClient {
         self.config = config
         self.store = store
         self.now = now
-        http = HTTP.session(config, delegate: HTTP.Guard(config), timeout: 30)
+        http = HTTP.session(config, delegate: HTTP.Guard(config), timeout: CaptureSettings.Upload.signInSeconds)
     }
 
     /// Who is signed in; `refresh` is empty if the registration has ended.

@@ -17,14 +17,12 @@ enum Photo {
         return jpeg(pixels).map { (stem + ".jpg", $0) }
     }
 
-    /// Tried on a Mac with 12 photos of a real walk, dark ones, labels and whole rooms: what can be read in the JPEG can be read at every quality down to 0.5,
-    /// where fine print begins to look softer. 0.7 keeps clear of that, with less than half the bytes of the JPEG; 0.86 saved a quarter.
     static func heic(_ pixels: CVPixelBuffer) -> Data? {
-        context.heifRepresentation(of: CIImage(cvPixelBuffer: pixels), format: .RGBA8, colorSpace: space, options: [quality: 0.7])
+        context.heifRepresentation(of: CIImage(cvPixelBuffer: pixels), format: .RGBA8, colorSpace: space, options: [quality: CaptureSettings.Photo.heicQuality])
     }
 
     static func jpeg(_ pixels: CVPixelBuffer) -> Data? {
-        context.jpegRepresentation(of: CIImage(cvPixelBuffer: pixels), colorSpace: space, options: [quality: 0.9])
+        context.jpegRepresentation(of: CIImage(cvPixelBuffer: pixels), colorSpace: space, options: [quality: CaptureSettings.Photo.jpegQuality])
     }
 
     /// Whether a file of the session, by its name in it, is a photo. Captures from before format 1.4 have only .jpg.

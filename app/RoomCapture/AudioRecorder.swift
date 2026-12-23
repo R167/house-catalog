@@ -1,4 +1,4 @@
-// Microphone to 48 kHz mono samples, each batch stamped with the device clock that ARKit's frames also use.
+// Microphone to mono samples, each batch stamped with the device clock that ARKit's frames also use.
 import AVFoundation
 
 final class AudioRecorder: @unchecked Sendable {
@@ -52,7 +52,7 @@ final class AudioRecorder: @unchecked Sendable {
         guard let out = buffer.converted(by: converter), out.frameLength > 0 else { return }
         let samples = Array(UnsafeBufferPointer(start: out.int16ChannelData![0], count: Int(out.frameLength)))
         let fresh = lock.withLock {
-            let gap = expected.map { abs(t - $0) > 0.1 } ?? true
+            let gap = expected.map { abs(t - $0) > CaptureSettings.Sound.gapSeconds } ?? true
             expected = t + Double(buffer.frameLength) / buffer.format.sampleRate
             return gap
         }

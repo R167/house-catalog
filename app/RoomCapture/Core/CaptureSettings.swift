@@ -1,0 +1,155 @@
+// Every number of a recording and of its upload that somebody may want to turn, in one place. The rest of the app reads them from here and repeats none.
+// Not here: what the file format fixes, the layout of the screens, and what the tests need. A capture says in session.json with which values it was made.
+import AVFoundation
+
+enum CaptureSettings {
+    enum Photo {
+        /// 0 to 1. Fine print begins to look softer at 0.5; 0.7 keeps clear of that at less than half the bytes of the JPEG, 0.86 saved a quarter.
+        static let heicQuality = 0.7
+        /// 0 to 1. Only where HEIC cannot be made, so it is on the safe side: about 4 MB a photo.
+        static let jpegQuality = 0.9
+        /// The long side of preview.jpg, by which a capture is recognised. Larger makes the list and the upload slower.
+        static let previewPixels = 1600
+        /// For ARKit to hand over a large photo. After that the picture of the video is saved instead.
+        static let largePhotoSeconds = 3.0
+        /// A single photo is taken when the phone is still: this long at most, turning less than this. Lower is sharper, and waits more often.
+        static let holdStillSeconds = 3.0, stillRadiansPerSecond: Float = 0.4
+        /// Frames held while large photos wait. ARKit has few, and stops the camera when they run out.
+        static let mostFramesHeld = 3
+    }
+
+    enum Video {
+        /// The phone encodes it in hardware. Another one costs heat, and the reader takes only HEVC and H.264.
+        static let codec = AVVideoCodecType.hevc
+        /// For a still of any moment between the photos. More finds a sharp one more often, and takes more space and heat.
+        static let picturesPerSecond = 15
+        /// Fewer smear lettering. The bits rise and fall with the rate, so each picture stays as good: 34 MB a minute at 15.
+        static let bitsPerPicture = 300_000
+        static let bitsPerSecond = bitsPerPicture * picturesPerSecond
+        /// The height a picture is scaled down to, of the 1440 that the camera gives. Smaller ones blur a switch at 3 m.
+        static let tallestPixels = 1080
+        /// A reader begins at a key picture. Longer is a little smaller, and slower to take a picture out of.
+        static let keyPictureSeconds = 1
+        /// What a kill of the app can cost. Shorter writes more often.
+        static let mostLostSeconds = 2
+        /// Pictures that may wait for the encoder, video and depth together. More hold on to ARKit's few frames, fewer leave out more.
+        static let mostWaiting = 3
+        /// Copies for the encoder, 2.3 MB each.
+        static let mostBuffers = 8
+        /// The encoder belongs to the system, which takes it away at times: so many failures in a row, this far apart, and the walk goes on without video.
+        static let mostFailures = 3, retrySeconds = 1.0
+        /// For the last file to close.
+        static let closeSeconds = 10
+    }
+
+    enum Depth {
+        /// 1.5 MB a minute for each. In the first real walk 5 a second showed 3 to 13 % less of the walls than 10. With video each map goes with a picture,
+        /// so more than `Video.picturesPerSecond` has no effect.
+        static let mapsPerSecond = 10.0
+        /// When the phone is hot or nearly full: enough for the large surfaces.
+        static let fewerMapsPerSecond = 3.0
+        /// Nearer than this the LiDAR says nothing of use.
+        static let nearestMeters: Float = 0.05
+        /// The surface under the crosshair: points this near its middle depth count, the larger of the two, the second as a share of the distance.
+        static let surfaceMeters: Float = 0.03, surfaceShare: Float = 0.04
+        /// The share of points that must agree. Depth on glass is scattered: lower gives places on glass that are wrong.
+        static let agreeingShare: Float = 0.4
+    }
+
+    enum Mesh {
+        /// The mesh, the planes and the corrected places of photos. What a kill of the app can cost; more often takes time from the photos.
+        static let saveEverySeconds = 10.0
+        /// A single photo keeps the mesh this far around it, and not all seen since the app was opened.
+        static let photoReachMeters: Float = 7
+        /// How far away the thing under the crosshair may be.
+        static let aimReachMeters: Float = 8
+    }
+
+    enum Path {
+        /// Places of the camera in poses.jsonl. Every frame has its own in frames.jsonl.
+        static let placesPerSecond = 10.0
+        /// A camera cannot move or turn farther than this plus the speed times the time: ARKit has corrected its map. Lower takes a quick hand for a correction.
+        static let jumpMeters: Float = 0.10, jumpMetersPerSecond: Float = 3, jumpRadians: Float = 0.15, jumpRadiansPerSecond: Float = 8
+        /// After an interruption, for ARKit to find the old place again. Then a new world begins, whose places cannot be compared with the old ones.
+        static let findAgainSeconds = 20.0
+    }
+
+    enum Sound {
+        /// What the microphone gives; the speech recognition gets the same.
+        static let samplesPerSecond = 48_000
+        /// AAC, mono: 0.7 MB a minute. Speech stays clear, also for a second transcription.
+        static let bitsPerSecond = 96_000
+        /// A longer gap starts a new piece, so that the times stay right.
+        static let gapSeconds = 0.1
+        /// After Stop, for the last words to be recognised.
+        static let lastWordsSeconds = 20.0
+    }
+
+    /// Photos that a walk takes by itself: one at the start while there is video, by distance without.
+    enum AutomaticPhotos {
+        static let leastSeconds = 2.0, mostSeconds = 12.0           // between two; after the longer one a small move is enough
+        static let meters: Float = 0.8, radians: Float = 35 * .pi / 180         // since the last one. Less gives more photos that show the same
+        static let steadyRadiansPerSecond: Float = 0.5              // above this a photo would smear
+        static let mostBlurPixels: Float = 2, patienceSeconds = 5.0     // for the one beside the video, and how long to wait for such a moment
+    }
+
+    /// Places that a walk marks without a photo. ARKit corrects its map later, by up to 12 cm in one walk, and only marks tell by how much.
+    enum Pins {
+        static let leastSeconds = 2.0, mostSeconds = 10.0           // between two
+        static let meters: Float = 0.8, radians: Float = 35 * .pi / 180
+    }
+
+    /// When a walk gives something up, to go on at all. Photos are the last to go.
+    enum Limits {
+        /// Free space: a warning and less depth, no video, photos only, and no recording. An hour takes about 3 GB.
+        static let lowBytes: Int64 = 3_000_000_000, noVideoBytes: Int64 = 2_200_000_000, photosOnlyBytes: Int64 = 1_500_000_000, stopBytes: Int64 = 400_000_000
+        /// The size of the capture: less depth, no video, photos only. The catalog takes 4 GiB.
+        static let largeBytes: Int64 = 2_800_000_000, noVideoAboveBytes: Int64 = 3_200_000_000, photosOnlyAboveBytes: Int64 = 3_500_000_000
+        /// Of heat before the video goes too, and of calm before anything comes back. Shorter switches back and forth.
+        static let patienceSeconds = 60.0
+        /// How often space and heat are looked at.
+        static let checkEverySeconds = 5.0
+        /// After Stop, for photos that are still on their way.
+        static let lastPhotosSeconds = 10.0
+    }
+
+    enum Upload {
+        /// The catalog takes parts of 16 MiB, and 256 of them. A smaller file goes in one request.
+        static let partBytes = 16 << 20, mostParts = 256
+        /// Left free while the zip is made, so that a walk can be started at any moment.
+        static let spareBytes: Int64 = 1_000_000_000
+        /// Without an answer: for a request, for the catalog to put the parts together, and for the sign-in.
+        static let requestSeconds = 60.0, joinSeconds = 600.0, signInSeconds = 30.0
+        /// The pauses before each new try after a connection that hiccups, and for a catalog that is down, where the last one repeats.
+        static let retrySeconds: [Double] = [1, 2, 4], downSeconds: [Double] = [5, 10, 20, 40, 80, 160, 300]
+        /// For the catalog to say that it can read a capture before it is deleted here.
+        static let confirmSeconds = 5.0
+        /// How long the way back is shown after deleting, and any other message.
+        static let undoSeconds = 6.0, messageSeconds = 10.0
+        /// For the language model to name a walk.
+        static let titleSeconds = 30.0
+    }
+}
+
+/// What session.json says of them: the ones that shape the files. The names say the unit.
+struct RecordedSettings: Codable, Equatable {
+    struct Photo: Codable, Equatable {
+        var format = "heic", quality = CaptureSettings.Photo.heicQuality, jpeg_quality = CaptureSettings.Photo.jpegQuality
+    }
+    struct Video: Codable, Equatable {
+        var codec = CaptureSettings.Video.codec.rawValue, pictures_per_s = CaptureSettings.Video.picturesPerSecond, bits_per_s = CaptureSettings.Video.bitsPerSecond
+        var tallest_px = CaptureSettings.Video.tallestPixels, key_picture_s = CaptureSettings.Video.keyPictureSeconds
+    }
+    struct Depth: Codable, Equatable { var maps_per_s = CaptureSettings.Depth.mapsPerSecond, fewer_maps_per_s = CaptureSettings.Depth.fewerMapsPerSecond }
+    struct Mesh: Codable, Equatable { var save_every_s = CaptureSettings.Mesh.saveEverySeconds, photo_reach_m = CaptureSettings.Mesh.photoReachMeters }
+    struct Path: Codable, Equatable { var places_per_s = CaptureSettings.Path.placesPerSecond }
+    struct Sound: Codable, Equatable { var samples_per_s = CaptureSettings.Sound.samplesPerSecond, bits_per_s = CaptureSettings.Sound.bitsPerSecond }
+    struct Automatic: Codable, Equatable {
+        var least_s = CaptureSettings.AutomaticPhotos.leastSeconds, most_s = CaptureSettings.AutomaticPhotos.mostSeconds
+        var moved_m = CaptureSettings.AutomaticPhotos.meters, turned_rad = CaptureSettings.AutomaticPhotos.radians
+    }
+    struct Pins: Codable, Equatable {
+        var least_s = CaptureSettings.Pins.leastSeconds, most_s = CaptureSettings.Pins.mostSeconds, moved_m = CaptureSettings.Pins.meters, turned_rad = CaptureSettings.Pins.radians
+    }
+    var photo = Photo(), video = Video(), depth = Depth(), mesh = Mesh(), path = Path(), sound = Sound(), automatic_photos = Automatic(), pins = Pins()
+}

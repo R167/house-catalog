@@ -6,7 +6,7 @@ that do not exist, to try things on.
 
 One session is one folder, exported as one `.zip` of the same name that unpacks to that folder: `2030-01-01_100000-walk`, or `-photo` for a single picture. `scripts/capture/roomcapture.py` reads the zip or the folder.
 
-`session.json` says `format: 1` and `format_minor`, absent before 1.1. In 1.4 photos are HEIC, and walks have 15 pictures of video a second. 1.3 adds `app` to `session.json`: the `version` and `build` of the app that recorded it, absent if unknown. 1.2 adds `pins.json`, and a walk with video has hardly any automatic photos. 1.1 adds `frames.jsonl`, `depth.bin` and `video/` to walks and changes nothing else, so a reader of format 1 works as before.
+`session.json` says `format: 1` and `format_minor`, absent before 1.1. In 1.4 photos are HEIC, walks have 15 pictures of video a second, and `session.json` has `settings`: the values the app recorded with, such as `video.pictures_per_s`, `video.bits_per_s`, `photo.quality` and `depth.maps_per_s`. Heat or a full phone lowers some on the way; `stream_level` in `events.jsonl` says when. 1.3 adds `app` to `session.json`: the `version` and `build` of the app that recorded it, absent if unknown. 1.2 adds `pins.json`, and a walk with video has hardly any automatic photos. 1.1 adds `frames.jsonl`, `depth.bin` and `video/` to walks and changes nothing else, so a reader of format 1 works as before.
 
 | File | Content |
 |---|---|

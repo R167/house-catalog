@@ -70,15 +70,18 @@ final class StreamRecorder: @unchecked Sendable {
         var confidence: CVPixelBuffer?
     }
 
-    /// For a still of any moment between the photos: 34 MB a minute. Few good pictures beat many poor ones. Tried on the first real walk, which had
-    /// 30 a second at full size and 90 MB: smaller pictures blur a switch at 3 m, fewer bits smear lettering. So the bits rise and fall with the rate:
-    /// 300,000 for a picture. Each depth map goes with a picture; at full rate two pictures of three have one.
-    static let videoRate = 15, videoEvery = 1.0 / Double(videoRate), bitRate = 300_000 * videoRate, mostLines = 1080
-
     /// The size a picture is kept at: the whole view, scaled down.
     static func size(of image: CVPixelBuffer) -> [Int] {
-        let w = CVPixelBufferGetWidth(image), h = CVPixelBufferGetHeight(image)
-        return h <= mostLines ? [w, h] : [Int((Double(w * mostLines) / Double(h) / 2).rounded()) * 2, mostLines]
+        let w = CVPixelBufferGetWidth(image), h = CVPixelBufferGetHeight(image), most = CaptureSettings.Video.tallestPixels
+        return h <= most ? [w, h] : [Int((Double(w * most) / Double(h) / 2).rounded()) * 2, most]
+    }
+    /// For the encoder.
+    static func videoSettings(_ size: [Int]) -> [String: Any] {
+        [AVVideoCodecKey: CaptureSettings.Video.codec, AVVideoWidthKey: size[0], AVVideoHeightKey: size[1],
+         AVVideoCompressionPropertiesKey: [
+             AVVideoAverageBitRateKey: CaptureSettings.Video.bitsPerSecond, AVVideoExpectedSourceFrameRateKey: CaptureSettings.Video.picturesPerSecond,
+             AVVideoMaxKeyFrameIntervalDurationKey: CaptureSettings.Video.keyPictureSeconds, AVVideoAllowFrameReorderingKey: false,       // reordering would hold on to pictures
+         ] as [String: Any]]
     }
     /// Intrinsics for the same view at another size; (0,0) is the middle of the first pixel.
     static func scaled(_ K: simd_float3x3, _ x: Float, _ y: Float) -> simd_float3x3 {
@@ -88,14 +91,13 @@ final class StreamRecorder: @unchecked Sendable {
         return k
     }
 
-    static let most = 3                     // frames whose pictures may wait here. ARKit has few of them and stops the camera when they run out.
     static let mostRows = 600               // rows are small: ten seconds of them
 
     /// On the recorder's queue: type, detail, time and world for events.jsonl.
     var onEvent: ((String, String, Double, String) -> Void)?
     /// Once, when a part of the recording has stopped for good.
     var onError: ((String) -> Void)?
-    /// Heat, free bytes, bytes of this session. Asked every five seconds.
+    /// Heat, free bytes, bytes of this session. Asked every few seconds.
     var conditions: () -> (heat: ProcessInfo.ThermalState, free: Int64, used: Int64)
 
     private let dir: URL
@@ -136,7 +138,7 @@ final class StreamRecorder: @unchecked Sendable {
             guard !ended else { return nil }
             guard waitingRows < Self.mostRows else { lost.rows += 1; return nil }
             // A little early counts as due: frames do not come to the microsecond.
-            var v = level.video && f.t - lastVideo >= Self.videoEvery - 0.005
+            var v = level.video && f.t - lastVideo >= 1 / Double(CaptureSettings.Video.picturesPerSecond) - 0.005
             // Depth goes by a timetable, not by the map before: its rate stays right though the pictures it waits for come at another.
             let every = level.depthEvery ?? 0
             var d = f.depth != nil && every > 0 && f.t >= depthDue - 0.008
@@ -144,7 +146,7 @@ final class StreamRecorder: @unchecked Sendable {
             if d, level.video, !v { d = false }
             if d { depthDue = f.t - depthDue < every ? depthDue + every : f.t + every }
             if v || d {
-                if waitingPictures >= Self.most {
+                if waitingPictures >= CaptureSettings.Video.mostWaiting {
                     if v { lost.video += 1; lastVideo = f.t }
                     if d { lost.depth += 1 }
                     (v, d) = (false, false)
@@ -215,7 +217,7 @@ final class StreamRecorder: @unchecked Sendable {
             done.rows += 1
         } catch { fail("frames", error) }
         (lastT, lastWorld) = (row.t, row.world)
-        if row.t - lastCheck >= 5 { lastCheck = row.t; check(row.t) }
+        if row.t - lastCheck >= CaptureSettings.Limits.checkEverySeconds { lastCheck = row.t; check(row.t) }
     }
 
     private func open(_ name: String) throws -> FileHandle {
@@ -268,7 +270,7 @@ final class StreamRecorder: @unchecked Sendable {
             if video == nil {
                 try FileManager.default.createDirectory(at: dir.appendingPathComponent("video"), withIntermediateDirectories: true)
                 // Numbers go on where an earlier file left off, also one that failed.
-                video = try Video(url: dir.appendingPathComponent(String(format: "video/%03d.mov", videos)), index: videos, start: t, like: image, bitRate: Self.bitRate)
+                video = try Video(url: dir.appendingPathComponent(String(format: "video/%03d.mov", videos)), index: videos, start: t, like: image)
                 videos += 1
             }
             guard let pts = try video!.add(image, at: t) else { lock.withLock { lost.video += 1 }; return (nil, nil) }
@@ -278,8 +280,8 @@ final class StreamRecorder: @unchecked Sendable {
             // The encoder belongs to the system, which takes it away at times. Up to its last two seconds the file is good.
             video = nil
             failures += 1
-            retryAt = t + 1
-            if failures >= 3 { videoOver = true; lock.withLock { gaveUp = true }; fail("video", error) } else { onEvent?("video_restarted", error.localizedDescription, t, world) }
+            retryAt = t + CaptureSettings.Video.retrySeconds
+            if failures >= CaptureSettings.Video.mostFailures { videoOver = true; lock.withLock { gaveUp = true }; fail("video", error) } else { onEvent?("video_restarted", error.localizedDescription, t, world) }
             return (nil, nil)
         }
     }
@@ -293,20 +295,13 @@ final class StreamRecorder: @unchecked Sendable {
         let index: Int, start: Double, size: [Int]
         private let writer: AVAssetWriter, input: AVAssetWriterInput, adaptor: AVAssetWriterInputPixelBufferAdaptor
         private var pool: CVPixelBufferPool?, scaler: VTPixelTransferSession?
-        private static let mostBuffers = 8          // 4 MB each
 
-        init(url: URL, index: Int, start: Double, like image: CVPixelBuffer, bitRate: Int) throws {
+        init(url: URL, index: Int, start: Double, like image: CVPixelBuffer) throws {
             (self.index, self.start, size) = (index, start, StreamRecorder.size(of: image))
             try? FileManager.default.removeItem(at: url)
             writer = try AVAssetWriter(outputURL: url, fileType: .mov)
-            writer.movieFragmentInterval = CMTime(value: 2, timescale: 1)       // what a kill can cost
-            input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-                AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: size[0], AVVideoHeightKey: size[1],
-                AVVideoCompressionPropertiesKey: [
-                    AVVideoAverageBitRateKey: bitRate, AVVideoExpectedSourceFrameRateKey: StreamRecorder.videoRate,
-                    AVVideoMaxKeyFrameIntervalDurationKey: 1, AVVideoAllowFrameReorderingKey: false,       // reordering would hold on to pictures
-                ] as [String: Any],
-            ])
+            writer.movieFragmentInterval = CMTime(value: Int64(CaptureSettings.Video.mostLostSeconds), timescale: 1)
+            input = AVAssetWriterInput(mediaType: .video, outputSettings: StreamRecorder.videoSettings(size))
             input.expectsMediaDataInRealTime = true
             input.mediaTimeScale = 1_000_000
             adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
@@ -324,7 +319,7 @@ final class StreamRecorder: @unchecked Sendable {
             guard writer.status == .writing else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
             guard input.isReadyForMoreMediaData else { return nil }
             var copy: CVPixelBuffer?
-            CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(nil, pool!, [kCVPixelBufferPoolAllocationThresholdKey: Self.mostBuffers] as CFDictionary, &copy)
+            CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(nil, pool!, [kCVPixelBufferPoolAllocationThresholdKey: CaptureSettings.Video.mostBuffers] as CFDictionary, &copy)
             guard let copy else { return nil }
             if size == [CVPixelBufferGetWidth(image), CVPixelBufferGetHeight(image)] {
                 guard image.copy(to: copy) else { throw CocoaError(.featureUnsupported) }
@@ -342,7 +337,7 @@ final class StreamRecorder: @unchecked Sendable {
             input.markAsFinished()
             let wait = DispatchSemaphore(value: 0)
             writer.finishWriting { wait.signal() }
-            _ = wait.wait(timeout: .now() + 10)
+            _ = wait.wait(timeout: .now() + .seconds(CaptureSettings.Video.closeSeconds))
         }
     }
 }

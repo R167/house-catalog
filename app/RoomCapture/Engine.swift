@@ -206,7 +206,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         guard mode == .idle, camera.isOn, begin("photo") else { return }
         press.impactOccurred()
         mode = .photo
-        photoDeadline = CACurrentMediaTime() + 3       // give tracking a moment to settle, then take it anyway
+        photoDeadline = CACurrentMediaTime() + CaptureSettings.Photo.holdStillSeconds       // give tracking a moment to settle, then take it anyway
         notice = "Hold still"
     }
 
@@ -284,8 +284,8 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         writer = nil; transcriber = nil; audio = nil; stream = nil; startedAt = nil
         Task { @MainActor in
             if let film { await withCheckedContinuation { c in film.finish { c.resume() } } }
-            await talk?.finish(limit: 20)
-            for _ in 0..<100 where self.late[id, default: 0] > 0 { try? await Task.sleep(for: .milliseconds(100)) }
+            await talk?.finish(limit: CaptureSettings.Sound.lastWordsSeconds)
+            for _ in 0..<Int(CaptureSettings.Limits.lastPhotosSeconds * 10) where self.late[id, default: 0] > 0 { try? await Task.sleep(for: .milliseconds(100)) }
             w.finish(endedAt: t, world: world) { DispatchQueue.main.async { self.finishing.remove(id); if self.mode != .walk, !self.finishing.contains(where: { $0.contains("-walk") }) { self.walking?(false) } } }
         }
     }
@@ -350,7 +350,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
                     DispatchQueue.main.async { if self.writer === w { self.said = p.text } }
                 }
                 feed.connect(t)
-                if self.writer === w { self.transcriber = t } else { await t.finish(limit: 20) }
+                if self.writer === w { self.transcriber = t } else { await t.finish(limit: CaptureSettings.Sound.lastWordsSeconds) }
             } catch { self.log("transcript_unavailable", error.localizedDescription); self.speech = error.localizedDescription }
         }
     }
@@ -363,7 +363,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         guard let w = writer else { return }
         let id = String(format: "%04d", nextID)
         nextID += 1
-        var p = Pending(id: id, kind: kind, frame: pending.count < 3 ? frame : nil, writer: w, t0: t0)
+        var p = Pending(id: id, kind: kind, frame: pending.count < CaptureSettings.Photo.mostFramesHeld ? frame : nil, writer: w, t0: t0)
         if kind != "context" {
             // On disk before the photo is: even a kill in the next instant keeps where and when the button was pressed.
             let hits = (session.centerHits(frame) + depthHit(frame)).filter(\.isUsable)
@@ -396,7 +396,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         session.captureHighResolutionFrame { frame, error in
             DispatchQueue.main.async { done(frame, error?.localizedDescription) }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { done(nil, "no answer in 3 s") }
+        DispatchQueue.main.asyncAfter(deadline: .now() + CaptureSettings.Photo.largePhotoSeconds) { done(nil, "no answer in \(Int(CaptureSettings.Photo.largePhotoSeconds)) s") }
     }
 
     private func depthHit(_ frame: ARFrame) -> [Hit] {
@@ -500,7 +500,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         let eye = frame.camera.transform.columns.3.xyz, world = world, single = mode == .photo || w.dir.lastPathComponent.contains("-photo")
         let chunks = frame.anchors.compactMap { $0 as? ARMeshAnchor }.filter {
             // One photo needs the room it was taken in, not everything seen since the app was opened.
-            dirty.contains($0.identifier) && $0.transform.isFinite && (!single || simd_distance($0.transform.columns.3.xyz, eye) < 7)
+            dirty.contains($0.identifier) && $0.transform.isFinite && (!single || simd_distance($0.transform.columns.3.xyz, eye) < CaptureSettings.Mesh.photoReachMeters)
         }
         dirty = []
         let planes = frame.anchors.compactMap { $0.transform.isFinite ? ($0 as? ARPlaneAnchor)?.row(world: world) : nil }
@@ -548,7 +548,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     func sessionInterruptionEnded(_ session: ARSession) {
         log("interruption_ended", utc: true)
         if mode == .walk {
-            relocalizeBy = CACurrentMediaTime() + 20
+            relocalizeBy = CACurrentMediaTime() + CaptureSettings.Path.findAgainSeconds
             audio?.resume("interruption")
         } else if camera.isOn { newWorld("interruption") }      // else it stays paused until the page is closed
     }
@@ -587,14 +587,14 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
             lastDistance = t
             distance = frame.sceneDepth.flatMap { Self.grid($0, PinholeCamera(frame.camera)).surface?.distance }
         }
-        if t - lastStorage > 5 { lastStorage = t; checkStorage() }
+        if t - lastStorage > CaptureSettings.Limits.checkEverySeconds { lastStorage = t; checkStorage() }
         guard let w = writer else { return }
 
-        if t - lastPath >= 0.1 {
+        if t - lastPath >= 1 / CaptureSettings.Path.placesPerSecond {
             lastPath = t
             w.append(PathRow(t: t - t0, world: world, T: T.rows, tracking: tracking.reason ?? tracking.state), to: "poses.jsonl")
         }
-        if mode == .photo, let by = photoDeadline, (normal && speed.angular < 0.4) || t > by {
+        if mode == .photo, let by = photoDeadline, (normal && speed.angular < CaptureSettings.Photo.stillRadiansPerSecond) || t > by {
             photoDeadline = nil
             notice = ""
             request("photo", frame)
@@ -607,7 +607,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
                 request("context", frame)
             }
             if pins.wants(t: t, T: T, trackingNormal: normal) { pin(T, t) }
-            if t - lastFlush > 10 { flush() }
+            if t - lastFlush > CaptureSettings.Mesh.saveEverySeconds { flush() }
         }
     }
 

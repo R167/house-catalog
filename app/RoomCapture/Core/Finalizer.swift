@@ -174,7 +174,7 @@ enum Finalizer {
         var segments: [SessionInfo.Audio.Segment] = [], frames = 0
         do {
             let out = try AVAudioFile(forWriting: tmp, settings: [
-                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 96_000,
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: CaptureSettings.Sound.bitsPerSecond,
             ], commonFormat: .pcmFormatInt16, interleaved: true)
             defer { out.close() }
             for p in pieces {

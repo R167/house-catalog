@@ -16,6 +16,7 @@ struct SessionInfo: Codable {
     var os: String
     var lidar: Bool
     var app: App?                           // the app that recorded it
+    var settings: RecordedSettings? = .init()       // with which it was recorded; nil before format 1.4
     var video_format: String?
     var locale: String?
     var clock = Clock()

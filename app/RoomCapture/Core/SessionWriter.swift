@@ -87,9 +87,9 @@ final class SessionWriter: @unchecked Sendable {
 
     // MARK: audio
 
-    static let audioRate = 48_000
+    static let audioRate = CaptureSettings.Sound.samplesPerSecond
 
-    /// Appends 48 kHz mono samples. `t` is when the first one was heard; a gap starts a new file.
+    /// Appends mono samples. `t` is when the first one was heard; a gap starts a new file.
     func audio(_ samples: [Int16], t: Double, newSegment: Bool) {
         perform { w in
             if newSegment || w.wav == nil {

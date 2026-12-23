@@ -4,6 +4,7 @@
 import AVFoundation
 import CoreVideo
 import Foundation
+import CoreImage
 import ImageIO
 @testable import Core
 import simd
@@ -134,6 +135,37 @@ do {
     info.app = .init(version: "1.0", build: "7")
     let row = try JSONSerialization.jsonObject(with: SessionWriter.encoder().encode(info)) as? [String: Any]
     check("says which app wrote it", row?["app"] as? [String: String] == ["version": "1.0", "build": "7"])
+}
+
+print("the settings")
+do {
+    let row = try JSONSerialization.jsonObject(with: SessionWriter.encoder().encode(SessionInfo(id: "x-walk", mode: "walk", started_utc: "", device: "", os: "", lidar: true))) as! [String: Any]
+    let said = row["settings"] as? [String: [String: Any]] ?? [:]
+    func says(_ group: String, _ name: String, _ want: Double) -> Bool { (said[group]?[name] as? Double).map { abs($0 - want) < 1e-6 } ?? false }
+    check("a capture says with which it was made", says("video", "pictures_per_s", Double(CaptureSettings.Video.picturesPerSecond)) && says("video", "bits_per_s", Double(CaptureSettings.Video.bitsPerSecond))
+          && says("photo", "quality", CaptureSettings.Photo.heicQuality) && says("depth", "maps_per_s", CaptureSettings.Depth.mapsPerSecond) && says("sound", "bits_per_s", Double(CaptureSettings.Sound.bitsPerSecond))
+          && said["video"]?["codec"] as? String == "hvc1" && said["photo"]?["format"] as? String == "heic", "\(said)")
+    let old = try json.decode(SessionInfo.self, from: text("session.json"))
+    check("one from before says nothing, and is not given today's", old.settings == nil)
+    let film = StreamRecorder.videoSettings([1440, 1080]), inner = film[AVVideoCompressionPropertiesKey] as? [String: Any]
+    check("the video's encoder gets them", film[AVVideoCodecKey] as? AVVideoCodecType == CaptureSettings.Video.codec && inner?[AVVideoAverageBitRateKey] as? Int == CaptureSettings.Video.bitsPerSecond
+          && inner?[AVVideoExpectedSourceFrameRateKey] as? Int == CaptureSettings.Video.picturesPerSecond && inner?[AVVideoMaxKeyFrameIntervalDurationKey] as? Int == CaptureSettings.Video.keyPictureSeconds)
+    // Noise, whose size tells the quality.
+    var b: CVPixelBuffer?, seed: UInt32 = 7
+    CVPixelBufferCreate(nil, 640, 480, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &b)
+    CVPixelBufferLockBaseAddress(b!, [])
+    let Y = CVPixelBufferGetBaseAddressOfPlane(b!, 0)!.assumingMemoryBound(to: UInt8.self)
+    for i in 0..<CVPixelBufferGetBytesPerRowOfPlane(b!, 0) * 480 { seed = seed &* 1_664_525 &+ 1_013_904_223; Y[i] = UInt8(seed >> 24) }
+    memset(CVPixelBufferGetBaseAddressOfPlane(b!, 1)!, 128, CVPixelBufferGetBytesPerRowOfPlane(b!, 1) * 240)
+    CVPixelBufferUnlockBaseAddress(b!, [])
+    let noise = CIImage(cvPixelBuffer: b!), draw = CIContext(), space = CGColorSpace(name: CGColorSpace.sRGB)!, key = kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption
+    for (name, made, quality, size) in [
+        ("HEIC", Photo.heic(b!), CaptureSettings.Photo.heicQuality, { draw.heifRepresentation(of: noise, format: .RGBA8, colorSpace: space, options: [key: $0])?.count ?? 0 }),
+        ("JPEG", Photo.jpeg(b!), CaptureSettings.Photo.jpegQuality, { draw.jpegRepresentation(of: noise, colorSpace: space, options: [key: $0])?.count ?? 0 }),
+    ] as [(String, Data?, Double, (Double) -> Int)] {
+        let got = made?.count ?? 0, near = [quality - 0.3, quality, 1].map { abs(size($0) - got) }
+        check("the \(name) encoder gets its quality", near[1] < near[0] && near[1] < near[2], "\(got), off by \(near)")
+    }
 }
 
 print("the photo files")

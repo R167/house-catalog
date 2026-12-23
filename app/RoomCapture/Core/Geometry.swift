@@ -68,7 +68,7 @@ struct DepthGrid {
         guard x >= 0, y >= 0, x < camera.width, y < camera.height else { return nil }
         let i = y * camera.width + x
         let d = values[i]
-        guard d.isFinite, d > 0.05 else { return nil }
+        guard d.isFinite, d > CaptureSettings.Depth.nearestMeters else { return nil }
         if !confidence.isEmpty, confidence[i] == 0 { return nil }
         return d
     }
@@ -82,7 +82,7 @@ struct DepthGrid {
         for y in cy - 1...cy + 1 { for x in cx - 1...cx + 1 { if let d = at(x, y) { near.append(d) } } }
         guard near.count >= 3 else { return nil }
         let mid = near.sorted()[near.count / 2]
-        let band = max(0.03, 0.04 * mid)
+        let band = max(CaptureSettings.Depth.surfaceMeters, CaptureSettings.Depth.surfaceShare * mid)
         func point(_ x: Int, _ y: Int) -> SIMD3<Float>? {
             guard let d = at(x, y), abs(d - mid) < band else { return nil }
             return camera.unproject([Float(x), Float(y)], depth: d)
@@ -97,7 +97,7 @@ struct DepthGrid {
             }
         }
         // Depth on glass and mirrors is scattered: better no hit here, and let the mesh or a plane answer.
-        guard n >= 3, n > 0.4 * seen else { return nil }
+        guard n >= 3, n > CaptureSettings.Depth.agreeingShare * seen else { return nil }
         let origin = camera.origin, dir = camera.ray(px)
         guard simd_length(normal) > 1e-9 else {
             let p = camera.unproject(px, depth: mid)

@@ -5,10 +5,7 @@ import simd
 /// When the walk takes a photo by itself. With video only once, if nothing was pressed before: in the first walk with video the others showed
 /// nothing that the video did not. Without video the photos are all there is, and come by distance.
 struct ContextPolicy {
-    var minInterval = 2.0, maxInterval = 12.0
-    var distance: Float = 0.8, angle: Float = 35 * .pi / 180
-    var steady: Float = 0.5                         // rad/s: above this a photo would smear
-    var maxBlur: Float = 2, patience = 5.0          // photo pixels for the one beside the video, and s to wait for such a moment
+    private typealias Set = CaptureSettings.AutomaticPhotos
     private(set) var last: (t: Double, T: simd_float4x4)?
     private var any = false, asked: Double?
 
@@ -27,19 +24,19 @@ struct ContextPolicy {
         if let blur {
             guard !any else { return false }
             asked = asked ?? t
-            return blur <= maxBlur || (t - asked! > patience && angularSpeed < steady)
+            return blur <= Set.mostBlurPixels || (t - asked! > Set.patienceSeconds && angularSpeed < Set.steadyRadiansPerSecond)
         }
-        guard let last else { return angularSpeed < steady }
+        guard let last else { return angularSpeed < Set.steadyRadiansPerSecond }
         let dt = t - last.t
-        guard dt >= minInterval else { return false }
+        guard dt >= Set.leastSeconds else { return false }
         let moved = Geometry.distance(T, last.T), turned = Geometry.angle(T, last.T)
-        let due = moved > distance || turned > angle || (dt > maxInterval && (moved > 0.15 || turned > 0.17))
+        let due = moved > Set.meters || turned > Set.radians || (dt > Set.mostSeconds && (moved > 0.15 || turned > 0.17))
         // After a while any picture beats none, even a slightly soft one.
-        return due && angularSpeed < (dt > 2 * minInterval ? 2 * steady : steady)
+        return due && angularSpeed < (dt > 2 * Set.leastSeconds ? 2 : 1) * Set.steadyRadiansPerSecond
     }
 }
 
-/// When a walk marks its place without a photo. ARKit corrects its map later, by up to 12 cm in one walk, and only marks tell by how much.
+/// When a walk marks its place without a photo.
 struct PinPolicy {
     private var last: (t: Double, T: simd_float4x4)?
     mutating func marked(t: Double, T: simd_float4x4) { last = (t, T) }
@@ -47,8 +44,8 @@ struct PinPolicy {
     func wants(t: Double, T: simd_float4x4, trackingNormal: Bool) -> Bool {
         guard trackingNormal else { return false }
         guard let last else { return true }
-        let dt = t - last.t
-        return dt >= 2 && (dt > 10 || Geometry.distance(T, last.T) > 0.8 || Geometry.angle(T, last.T) > 35 * .pi / 180)
+        let dt = t - last.t, set = CaptureSettings.Pins.self
+        return dt >= set.leastSeconds && (dt > set.mostSeconds || Geometry.distance(T, last.T) > set.meters || Geometry.angle(T, last.T) > set.radians)
     }
 }
 
@@ -78,7 +75,7 @@ struct CameraSwitch {
 enum StorageLevel: String {
     case ok, low, critical
     init(freeBytes: Int64) {
-        self = freeBytes < 400_000_000 ? .critical : freeBytes < 3_000_000_000 ? .low : .ok
+        self = freeBytes < CaptureSettings.Limits.stopBytes ? .critical : freeBytes < CaptureSettings.Limits.lowBytes ? .low : .ok
     }
 }
 
@@ -86,7 +83,8 @@ enum StorageLevel: String {
 enum PoseJump {
     static func isJump(_ a: simd_float4x4, _ b: simd_float4x4, dt: Double) -> Bool {
         guard dt > 0, dt < 0.2 else { return false }
-        return Geometry.distance(a, b) > 0.10 + 3 * Float(dt) || Geometry.angle(a, b) > 0.15 + 8 * Float(dt)
+        let set = CaptureSettings.Path.self
+        return Geometry.distance(a, b) > set.jumpMeters + set.jumpMetersPerSecond * Float(dt) || Geometry.angle(a, b) > set.jumpRadians + set.jumpRadiansPerSecond * Float(dt)
     }
 }
 
@@ -94,9 +92,8 @@ enum PoseJump {
 enum StreamLevel: Int {
     case full, lessDepth, noVideo, off
     var video: Bool { self == .full || self == .lessDepth }
-    /// Depth maps a second, 1.5 MB a minute for each. In the first real walk 5 a second showed 3 to 13 % less of the walls than 10.
-    static let depthRate = 10.0
-    var depthEvery: Double? { switch self { case .full: 1 / Self.depthRate; case .lessDepth, .noVideo: 1.0 / 3; case .off: nil } }
+    /// Seconds.
+    var depthEvery: Double? { switch self { case .full: 1 / CaptureSettings.Depth.mapsPerSecond; case .lessDepth, .noVideo: 1 / CaptureSettings.Depth.fewerMapsPerSecond; case .off: nil } }
     var name: String { switch self { case .full: "everything"; case .lessDepth: "less depth"; case .noVideo: "no video, less depth"; case .off: "photos only" } }
 }
 
@@ -104,19 +101,19 @@ enum StreamLevel: Int {
 struct StreamPolicy {
     private(set) var level = StreamLevel.full
     private var hotSince: Double?, betterSince: Double?
-    static let patience = 60.0              // s: of heat before the video goes too, and of calm before anything comes back
+    private typealias Set = CaptureSettings.Limits
 
     /// The new level and why, if it changes.
     mutating func next(t: Double, heat: ProcessInfo.ThermalState, free: Int64, used: Int64) -> (StreamLevel, String)? {
         hotSince = heat == .serious ? hotSince ?? t : nil
-        let hot: StreamLevel = heat == .critical ? .off : heat == .serious ? (t - hotSince! >= Self.patience ? .noVideo : .lessDepth) : .full
-        let room: StreamLevel = free < 1_500_000_000 ? .off : free < 2_200_000_000 ? .noVideo : free < 3_000_000_000 ? .lessDepth : .full
-        let size: StreamLevel = used > 3_500_000_000 ? .off : used > 3_200_000_000 ? .noVideo : used > 2_800_000_000 ? .lessDepth : .full
+        let hot: StreamLevel = heat == .critical ? .off : heat == .serious ? (t - hotSince! >= Set.patienceSeconds ? .noVideo : .lessDepth) : .full
+        let room: StreamLevel = free < Set.photosOnlyBytes ? .off : free < Set.noVideoBytes ? .noVideo : free < Set.lowBytes ? .lessDepth : .full
+        let size: StreamLevel = used > Set.photosOnlyAboveBytes ? .off : used > Set.noVideoAboveBytes ? .noVideo : used > Set.largeBytes ? .lessDepth : .full
         let want = [(hot, "the phone is hot"), (room, "the phone is nearly full"), (size, "the capture is getting large")].max { $0.0.rawValue < $1.0.rawValue }!
         guard want.0 != level else { betterSince = nil; return nil }
         if want.0.rawValue < level.rawValue {
             if betterSince == nil { betterSince = t }
-            guard t - betterSince! >= Self.patience else { return nil }
+            guard t - betterSince! >= Set.patienceSeconds else { return nil }
             (level, betterSince) = (want.0, nil)
             return (level, level == .full ? "all is well again" : want.1)
         }

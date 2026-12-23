@@ -83,6 +83,7 @@ What TestFlight sets:
 | | |
 |---|---|
 | `RoomCapture/` | The app. `Core/` uses no camera and no screen, so it also compiles on the Mac for the tests. |
+| `RoomCapture/Core/CaptureSettings.swift` | Every number of a recording and its upload that you may want to turn: quality, rates, sizes, limits. Each capture says with which it was made. |
 | `Config/` | Settings of the build. |
 | `coretest/`, `sendtest/`, `uitest/` | Tests of the core, of signing in, sending and deleting, and of the screens. |
 | `RoomCapture/Staged.swift` | How the tests start the app in a simulator: as new, with invented captures, on a given screen. |

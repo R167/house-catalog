@@ -51,8 +51,6 @@ enum SendError: Error, Equatable {
 }
 
 final class Uploader: @unchecked Sendable {
-    /// What the catalog takes as one part. A file up to this size goes in one request.
-    static let part = 16 << 20
     static let tag = "new-capture"
     #if FAULTS
     static let zips = FileManager.default.temporaryDirectory.appendingPathComponent("sending-\(ProcessInfo.processInfo.processIdentifier)")     // a Mac may run two tests at once
@@ -66,11 +64,11 @@ final class Uploader: @unchecked Sendable {
     private let waits: [Double]
 
     /// `waits`: seconds before each new try after a lost connection; parts that arrived start it again.
-    init(iap: IAPClient, config: IAPConfig, waits: [Double] = [1, 2, 4, 8, 15]) {
+    init(iap: IAPClient, config: IAPConfig, waits: [Double]) {
         self.iap = iap
         self.config = config
         self.waits = waits
-        http = HTTP.session(config, delegate: HTTP.Guard(config), timeout: 60)
+        http = HTTP.session(config, delegate: HTTP.Guard(config), timeout: CaptureSettings.Upload.requestSeconds)
     }
 
     // MARK: requests
@@ -102,7 +100,7 @@ final class Uploader: @unchecked Sendable {
 
     /// One request, tried again after a lost connection. `sent` gets how many bytes of the body have gone.
     private func call(_ method: String, _ path: String, query: [URLQueryItem] = [], headers: [String: String] = [:], body: Data? = nil,
-                      timeout: TimeInterval = 60, patient: Bool = true, sent: (@Sendable (Int64) -> Void)? = nil) async throws -> (Int, Data) {
+                      timeout: TimeInterval = CaptureSettings.Upload.requestSeconds, patient: Bool = true, sent: (@Sendable (Int64) -> Void)? = nil) async throws -> (Int, Data) {
         var tries = 0, fresh = false
         while true {
             do {
@@ -260,9 +258,6 @@ final class Uploader: @unchecked Sendable {
         }
     }
 
-    /// Left free while packing, so that a walk can be started at any moment.
-    private static let spare: Int64 = 1_000_000_000
-
     private struct Packed: Sendable { var zip: URL; var bytes: Int64; var files: Int; var content: Int64; var sha: String; var key: String; var title: String; var caption: String; var preview: Data }
 
     #if FAULTS
@@ -278,7 +273,7 @@ final class Uploader: @unchecked Sendable {
                 try Finalizer.run(dir)
                 let preview = KeyFrame.make(dir).flatMap { try? Data(contentsOf: $0) } ?? Data()
                 let all = try Finalizer.files(in: dir), content = all.reduce(0) { $0 + $1.bytes }
-                if let free = try dir.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage, free < content + spare { throw CocoaError(.fileWriteOutOfSpace) }
+                if let free = try dir.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage, free < content + CaptureSettings.Upload.spareBytes { throw CocoaError(.fileWriteOutOfSpace) }
                 let zip = try Zip.export(dir, into: zips.appendingPathComponent(id), stamp: stamp(id)) { step(.packing($0 * 0.6)) }
                 #if FAULTS
                 fault?(zip)
@@ -329,9 +324,9 @@ final class Uploader: @unchecked Sendable {
 
     private func store(_ file: URL, bytes: Int64, sha: String, name: String, key: String, meta: [String: Any], filing: @escaping @Sendable () -> Void,
                        sent: @escaping @Sendable (Int64) -> Void) async throws -> Made {
-        if bytes <= Self.part { return try await post(Data(contentsOf: file), name: name, type: "application/zip", key: key, meta: meta, sent: sent) }
-        let count = Int((bytes + Int64(Self.part) - 1) / Int64(Self.part))
-        guard count <= 256 else { throw SendError.refused("This capture is over the catalog\u{2019}s 4 GB limit. Use Share instead.") }
+        if bytes <= CaptureSettings.Upload.partBytes { return try await post(Data(contentsOf: file), name: name, type: "application/zip", key: key, meta: meta, sent: sent) }
+        let count = Int((bytes + Int64(CaptureSettings.Upload.partBytes) - 1) / Int64(CaptureSettings.Upload.partBytes))
+        guard count <= CaptureSettings.Upload.mostParts else { throw SendError.refused("This capture is over the catalog\u{2019}s 4 GB limit. Use Share instead.") }
         let f = try FileHandle(forReadingFrom: file)
         defer { try? f.close() }
         for round in 0..<2 {
@@ -341,7 +336,7 @@ final class Uploader: @unchecked Sendable {
             }
             let arrived = Dictionary(there.parts.map { ($0.part, $0.size) }, uniquingKeysWith: { a, _ in a })
             for n in 0..<count {
-                let start = Int64(n) * Int64(Self.part), size = Int(min(Int64(Self.part), bytes - start))
+                let start = Int64(n) * Int64(CaptureSettings.Upload.partBytes), size = Int(min(Int64(CaptureSettings.Upload.partBytes), bytes - start))
                 if arrived[n] != size {
                     try f.seek(toOffset: UInt64(start))
                     guard let d = try f.read(upToCount: size), d.count == size else { throw SendError.refused("Couldn\u{2019}t read the prepared file. Try again.") }
@@ -353,7 +348,7 @@ final class Uploader: @unchecked Sendable {
             filing()
             let body = try JSONSerialization.data(withJSONObject: ["parts": count, "sha256": sha, "filename": name, "meta": meta] as [String: Any], options: .sortedKeys)
             // The catalog puts the parts together before it answers.
-            let (done, answer) = try await call("POST", "uploads/\(key)", headers: ["Content-Type": "application/json"], body: body, timeout: 600)
+            let (done, answer) = try await call("POST", "uploads/\(key)", headers: ["Content-Type": "application/json"], body: body, timeout: CaptureSettings.Upload.joinSeconds)
             if let s = Self.made(done, answer) { return s }
             // Parts that do not fit together are gone now: once more from the start.
             guard done == 400, round == 0 else { throw SendError.refused(Self.refusal(done, answer)) }

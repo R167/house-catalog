@@ -19,7 +19,7 @@ enum KeyFrame {
               var image = CIImage(contentsOf: dir.appendingPathComponent(s.photo.file)) else { return nil }
         let turn: [Int: CGImagePropertyOrientation] = [90: .right, 180: .down, 270: .left]
         image = image.oriented(turn[s.upright_cw_deg] ?? .up)
-        let k = min(1, 1600 / max(image.extent.width, image.extent.height))
+        let k = min(1, CGFloat(CaptureSettings.Photo.previewPixels) / max(image.extent.width, image.extent.height))
         image = image.transformed(by: .init(scaleX: k, y: k))
         guard let jpeg = context.jpegRepresentation(of: image, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!, options: [:]),
               (try? jpeg.write(to: out, options: .atomic)) != nil else { return nil }
