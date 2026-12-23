@@ -105,6 +105,16 @@ final class SessionWriter: @unchecked Sendable {
 
     // MARK: end
 
+    /// Changes what session.json says.
+    func update(_ change: @escaping (inout SessionInfo) -> Void) {
+        perform { w in
+            let url = w.dir.appendingPathComponent("session.json")
+            var info = try JSONDecoder().decode(SessionInfo.self, from: Data(contentsOf: url))
+            change(&info)
+            try Self.encoder(pretty: true).encode(info).write(to: url, options: .atomic)
+        }
+    }
+
     /// Closes the files and turns the working files into the final layout.
     func finish(endedAt t: Double, world: String, then done: @escaping () -> Void) {
         perform { w in

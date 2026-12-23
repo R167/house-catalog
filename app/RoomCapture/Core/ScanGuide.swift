@@ -1,0 +1,119 @@
+// The live side of ScanCoverage: when it looks, when it rests, what it says, and what it cost. It never holds on to anything of ARKit, and
+// whoever offers a look never waits: when the one before is still being worked on, this one is left out, and counted.
+import Foundation
+import simd
+
+/// One hint at a time, then a pause, so that it does not nag. The time is passed in.
+struct HintPolicy {
+    enum Hint: String { case slow = "Slow down", dark = "Too dark. Turn on a light." }
+    private typealias Set = CaptureSettings.Feedback
+    private(set) var hint: Hint?
+    private(set) var given = 0
+    private var fastSince: Double?, darkSince: Double?, until = -Double.infinity
+
+    /// `light`: ARKit's estimate. `quiet`: something else on the screen asks for attention.
+    mutating func next(t: Double, turning: Float, light: Double?, quiet: Bool) -> Hint? {
+        fastSince = turning > Set.mostRadiansPerSecond ? fastSince ?? t : nil
+        darkSince = light.map { $0 < Set.darkLumens } == true ? darkSince ?? t : nil
+        if hint != nil {
+            if quiet || t >= until { hint = nil; until = t + Set.pauseSeconds }
+        } else if !quiet, t >= until {
+            hint = fastSince.map { t - $0 >= Set.fastSeconds } == true ? .slow : darkSince.map { t - $0 >= Set.darkSeconds } == true ? .dark : nil
+            if hint != nil { until = t + Set.hintSeconds; given += 1 }
+        }
+        return hint
+    }
+}
+
+/// The dots are the first to go when the phone is hot or nearly full, and come back only after it was well for a while.
+struct FeedbackPolicy {
+    private(set) var on = true
+    private var wellSince: Double?
+    mutating func next(t: Double, heat: ProcessInfo.ThermalState, free: Int64) -> Bool {
+        if heat == .serious || heat == .critical || free < CaptureSettings.Feedback.leastFreeBytes { (on, wellSince) = (false, nil); return false }
+        if !on {
+            wellSince = wellSince ?? t
+            on = t - wellSince! >= CaptureSettings.Limits.patienceSeconds
+        }
+        return on
+    }
+}
+
+/// Everything but `work` is called on the main thread.
+final class ScanGuide: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "session.guide", qos: .utility), lock = NSLock()
+    private var busy = false                // under the lock
+    private var coverage = ScanCoverage(), milliseconds: [Float] = []       // on the queue
+    private var policy = FeedbackPolicy(), last = -Double.infinity, offFrom: Double?
+    private var hints = HintPolicy()
+    private var lights: [Float] = []
+    private(set) var log = FeedbackLog()
+    /// Dots for the screen, on the guide's queue; none when it rests.
+    var onDots: (([SIMD4<Float>]) -> Void)?
+
+    /// Whether a look is wanted now. Free space and heat decide first.
+    func wants(t: Double, heat: ProcessInfo.ThermalState, free: Int64) -> Bool {
+        guard t - last >= 1 / CaptureSettings.Feedback.looksPerSecond - 0.005 else { return false }
+        let before = policy.on
+        if !policy.next(t: t, heat: heat, free: free) {
+            last = t
+            if before { offFrom = t; queue.async { [self] in onDots?([]) } }
+            return false
+        }
+        if let from = offFrom { log.off_s += t - from; offFrom = nil }
+        last = t
+        guard !lock.withLock({ busy }) else { log.left_out += 1; return false }
+        return true
+    }
+
+    func take(_ r: ScanReading) {
+        lock.withLock { busy = true }
+        log.looks += 1
+        queue.async { [self] in
+            let begin = DispatchTime.now().uptimeNanoseconds
+            coverage.take(r)
+            onDots?(coverage.drawn())
+            if milliseconds.count < 40_000 { milliseconds.append(Float(DispatchTime.now().uptimeNanoseconds - begin) / 1e6) }       // two hours of them
+            lock.withLock { busy = false }
+        }
+    }
+
+    func hint(t: Double, turning: Float, light: Double?, quiet: Bool) -> HintPolicy.Hint? {
+        if let light, light.isFinite, t >= lightDue, lights.count < 40_000 { lights.append(Float(light)); lightDue = t + 1 }
+        return hints.next(t: t, turning: turning, light: light, quiet: quiet)
+    }
+    private var lightDue = -Double.infinity
+
+    /// Places in the old world mean nothing in the new one.
+    func newWorld() { queue.async { [self] in coverage = ScanCoverage(); onDots?([]) } }
+
+    /// The places that are thin. nil if there are none, or it is not known: the guide rested for a while, or takes too long.
+    func review(then: @escaping (ScanReview?) -> Void) {
+        guard log.off_s == 0, offFrom == nil else { return then(nil) }
+        var answered = false
+        let answer: (ScanReview?) -> Void = { if !answered { answered = true; then($0) } }
+        queue.async { [self] in
+            let r = coverage.review()
+            DispatchQueue.main.async { answer(r) }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + CaptureSettings.Feedback.findSeconds) { answer(nil) }
+    }
+    func answered(_ places: Int, _ answer: String) { (log.places, log.answer) = (places, answer) }
+
+    /// What it was and what it cost, for session.json.
+    func finish(t: Double, then: @escaping (FeedbackLog) -> Void) {
+        if let from = offFrom { log.off_s += t - from; offFrom = nil }
+        log.hints = hints.given
+        let l = lights.sorted()
+        if !l.isEmpty { (log.light_median, log.light_least) = (l[l.count / 2], l[0]) }
+        let log = log
+        queue.async { [self] in
+            var log = log
+            let ms = milliseconds.sorted()
+            if !ms.isEmpty { (log.look_ms_median, log.look_ms_most) = (ms[ms.count / 2], ms[ms.count - 1]) }
+            (log.dots, log.bright) = coverage.counts
+            onDots?([])
+            then(log)
+        }
+    }
+}

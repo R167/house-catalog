@@ -1,7 +1,7 @@
 // The rows written to disk. Field names are the file format; the format description explains them (references/capture-format.md of the skill house-capture).
 import Foundation
 
-let formatVersion = 1, formatMinor = 4
+let formatVersion = 1, formatMinor = 5
 
 struct SessionInfo: Codable {
     var format = formatVersion
@@ -17,6 +17,7 @@ struct SessionInfo: Codable {
     var lidar: Bool
     var app: App?                           // the app that recorded it
     var settings: RecordedSettings? = .init()       // with which it was recorded; nil before format 1.4
+    var feedback: FeedbackLog?              // walks: what the dots and hints cost; nil before format 1.5
     var video_format: String?
     var locale: String?
     var clock = Clock()
@@ -49,6 +50,27 @@ struct SessionInfo: Codable {
         struct Segment: Codable { var at_s: Double; var t: Double; var duration_s: Double }
     }
     struct FileEntry: Codable { var name: String; var bytes: Int64 }
+}
+
+/// The live feedback of a walk. It changed nothing that was recorded; this is to learn what it costs.
+struct FeedbackLog: Codable, Equatable {
+    var battery_start: Float?               // 0 to 1
+    var battery_end: Float?
+    var plugged_in: Bool?                   // at the start or at the end
+    var heat_start: String?                 // nominal, fair, serious, critical
+    var heat_end: String?
+    var looks = 0
+    var left_out = 0                        // the look before was still being worked on
+    var look_ms_median: Float?
+    var look_ms_most: Float?
+    var off_s = 0.0                         // the phone was hot or nearly full
+    var dots = 0
+    var bright = 0
+    var light_median: Float?                // ARKit's estimate, lumens
+    var light_least: Float?
+    var hints = 0
+    var places: Int?                        // on the sheet after Stop; nil: there was none
+    var answer: String?                     // finish, keep_going or none
 }
 
 struct Tracking: Codable, Equatable {

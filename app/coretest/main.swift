@@ -525,6 +525,110 @@ DispatchQueue.global().async {
     kill(shot.processIdentifier, SIGKILL)
 }
 
+print("what a walk has scanned well")
+do {
+    let house = InventedHouse.house, start = Date()
+    /// Dots of the walls in a box of the plan, that show: how many, and the share that is bright.
+    func dots(_ c: ScanCoverage, _ x: ClosedRange<Float>, _ z: ClosedRange<Float>, _ y: ClosedRange<Float> = 0.1...2.3) -> (n: Int, bright: Float) {
+        let d = c.all().filter { x.contains($0.x) && z.contains($0.z) && y.contains($0.y) }
+        return (d.count, d.isEmpty ? 0 : d.reduce(0) { $0 + $1.w } / Float(d.count))
+    }
+    func percent(_ d: (n: Int, bright: Float)) -> String { "\(d.n) dots, \(Int(d.bright * 100)) % bright" }
+
+    // From the door the room behind is seen for a long time, and never walked.
+    let door = ScanCoverage()
+    for n in 0..<45 { door.take(house.look(t: Double(n) / 5, [4.7, 1.45, 4.5], at: [7, 0.6 + 0.8 * sin(Float(n) * 0.5), 4.5 + 1.3 * sin(Float(n) * 0.11)])) }
+    let seen = dots(door, 5.8...8.1, 2.8...6.1)
+    check("a room seen from its door stays faint", seen.n > 60 && seen.bright < 0.05, percent(seen))
+
+    let c = ScanCoverage(), tour = house.tour()
+    var bright = 0, back = false
+    for r in tour { c.take(r); let b = c.counts.bright; back = back || b < bright; bright = b }
+    let large = dots(c, -0.1...4.9, -0.1...6.1), small = dots(c, 5.3...8.1, -0.1...2.8), behind = dots(c, 5.8...8.1, 2.95...6.1)
+    check("a room walked through turns bright", large.n > 500 && large.bright > 0.6 && small.bright > 0.6, "large \(percent(large)); small \(percent(small))")
+    check("and the one behind it does not", behind.n > 30 && behind.bright < 0.1, percent(behind))
+    check("bright never goes back", !back && bright > 500)
+    let pane = dots(c, 1.7...2.8, -0.3...0.3, 1.1...1.9), beside = dots(c, 0.2...1.4, -0.1...0.1, 0.9...2.1)
+    check("scattered glass has no dots, the wall beside it has", pane.n == 0 && beside.n > 15, "\(pane.n) and \(beside.n)")
+    check("nor has the ceiling", dots(c, -1...9, -1...7, 2.35...2.5).n == 0)
+    let floor = c.all().filter { abs($0.y) < 0.02 }, apart = floor.map { p in floor.filter { $0 != p }.map { simd_distance($0, p) }.min() ?? 9 }.min()!
+    check("one every 20 cm", floor.count > 300 && abs(apart - 0.2) < 0.03, "\(apart)")
+
+    // Smooth glass that ARKit names a window.
+    var clear = house; clear.boxes.append(clear.glass[0]); clear.glass = []
+    let named = ScanCoverage(), w = ScanWindow(T: simd_float4x4(rows: [[1, 0, 0, 2.25], [0, 0, 1, 1.5], [0, -1, 0, -0.05], [0, 0, 0, 1]]).inverse.inverse, width: 1.5, height: 1.2)
+    for n in 0..<40 { var r = clear.look(t: Double(n) / 5, [2.2, 1.45, 2], at: [2.2 + sin(Float(n) * 0.3), 1.2, 0]); if n >= 20 { r.windows = [w] }; named.take(r) }
+    check("a window takes its dots away, also late", dots(named, 1.7...2.8, -0.3...0.02, 1.1...1.9).n == 0 && dots(named, 1.6...2.9, -0.3...0.02, 0.3...0.8).n > 10)
+
+    let fast = ScanCoverage()
+    for n in 0..<30 { fast.take(house.look(t: Double(n) / 5, [2, 1.45, 2], at: [2, 0.8, 0], turning: 2)) }
+    check("a phone that turns fast reads nothing", fast.counts.shown == 0)
+
+    let r = c.review()
+    check("after Stop the walls of the room behind are named, and the start", r.map { r in (2...3).contains(r.places.count) && r.places.dropLast().allSatisfy { $0.kind == .wall } && r.places.last!.kind == .start && r.places.map(\.id) == Array(1...r.places.count) } == true, "\(r?.places.map { "\($0.text) \($0.at)" } ?? [])")
+    let more: [SIMD2<Float>] = [[4.6, 4.5], [5.8, 4.5], [5.9, 3.6], [7.3, 3.6], [7.3, 5.3], [5.9, 5.3], [5.8, 4.5], [4.4, 4.5], [3, 3], [1.6, 2], [1, 1]]
+    for r in house.walk(more, from: 200) { c.take(r) }
+    let after = c.review()
+    check("nothing is thin once it was walked too", after == nil, "\(after?.places.map { "\($0.text) \($0.at)" } ?? [])")
+    let brief = ScanCoverage()
+    for r in tour.prefix(40) { brief.take(r) }
+    check("a short walk is not asked about", brief.review() == nil)
+
+    // Past walls that go on for ever.
+    let long = ScanCoverage(mostDots: 2000), near = house.look(t: 0, [2.5, 1.45, 3], at: [0.5, 0.7, 5.5])
+    for n in 0..<80 { var r = near; r.t = Double(n); r.T.columns.3.x += Float(n / 2) * 4; long.take(r) }
+    let level = long.levels[0], reach = level.floorCells.map { level.middle($0).x }
+    check("the memory of a long walk has a limit, and holds what is near", long.dots.count <= 2000 && long.dots.count > 1000 && long.levels.count == 1 && reach.max()! - reach.min()! < CaptureSettings.Feedback.levelMeters && long.drawn().count > 50, "\(long.dots.count) dots after 160 m, \(long.drawn().count) near, \(reach.max()! - reach.min()!) m of floor on \(long.levels.map(\.height))")
+    print(String(format: "       %.2f s for all of these", Date().timeIntervalSince(start)))
+
+    // The time of a look, on the depth of the invented walk that the recorder's tests use too.
+    struct Film: Decodable { struct F: Decodable { var t: Double; var T: [[Float]] }; var K: [[Float]]; var size: [Int]; var depth: [Int]; var frames: [F] }
+    let film = src.deletingLastPathComponent().appendingPathComponent("stream"), f = try json.decode(Film.self, from: Data(contentsOf: film.appendingPathComponent("frames.json")))
+    let depth = try Data(contentsOf: film.appendingPathComponent("depth")), sure = try Data(contentsOf: film.appendingPathComponent("conf")), (dw, dh) = (f.depth[0], f.depth[1])
+    let lens = PinholeCamera(K: matrix3(f.K), T: matrix_identity_float4x4, width: f.size[0], height: f.size[1]).resampled(width: dw, height: dh)
+    let timed = ScanCoverage()
+    var ms: [Double] = []
+    for n in stride(from: 0, to: f.frames.count, by: 6) {
+        let m = min(n / 2, depth.count / (dw * dh * 4) - 1)
+        guard let r = depth.withUnsafeBytes({ d in sure.withUnsafeBytes { c in
+            ScanReading(t: f.frames[n].t, camera: PinholeCamera(K: lens.K, T: matrix(f.frames[n].T), width: dw, height: dh), depth: d.baseAddress! + m * dw * dh * 4, bytesPerRow: dw * 4,
+                        confidence: c.baseAddress! + m * dw * dh, confidenceBytesPerRow: dw, turning: 0, tracked: true) } }) else { continue }
+        let t = DispatchTime.now().uptimeNanoseconds
+        timed.take(r); _ = timed.drawn()
+        ms.append(Double(DispatchTime.now().uptimeNanoseconds - t) / 1e6)
+    }
+    ms.sort()
+    check("looks at recorded depth", ms.count > 20 && timed.counts.shown > 50, String(format: "%d looks, %.2f ms each, %.2f at most; %d dots", ms.count, ms[ms.count / 2], ms.last!, timed.counts.shown))
+}
+
+print("hints")
+do {
+    var h = HintPolicy(), said: [(Double, String)] = [], before: HintPolicy.Hint?
+    func run(_ from: Double, _ to: Double, turning: Float = 0, light: Double? = 800, quiet: Bool = false) {
+        for n in Int(from * 10)..<Int(to * 10) { let t = Double(n) / 10, x = h.next(t: t, turning: turning, light: light, quiet: quiet); if x != before { said.append((t, x?.rawValue ?? "-")); before = x } }
+    }
+    run(0, 0.4, turning: 2); run(0.4, 1)
+    check("a quick turn says nothing", said.isEmpty)
+    run(1, 40, turning: 2)
+    check("half a second of it says so for 4 s, and again 20 s later", said.map(\.0) == [1.5, 5.5, 25.5, 29.5] && said[0].1 == "Slow down", "\(said)")
+    said = []; run(40, 60); run(60, 61.9, light: 50); run(61.9, 62)
+    check("a dark corner says nothing", said.isEmpty)
+    run(62, 65, light: 50); run(65, 70)
+    check("a dark room does, once at a time", said.map(\.0) == [64, 68] && said[0].1.hasPrefix("Too dark"), "\(said)")
+    said = []; run(100, 110, turning: 2, quiet: true); run(110, 111, light: nil)
+    check("nothing beside another message", said.isEmpty)
+    var p = FeedbackPolicy()
+    let much = Int64(20_000_000_000)
+    check("heat and little space end the dots before anything recorded", p.next(t: 0, heat: .fair, free: much) && !p.next(t: 5, heat: .serious, free: much) && !p.next(t: 10, heat: .fair, free: much) && !p.next(t: 69, heat: .nominal, free: much) && p.next(t: 70, heat: .nominal, free: much)
+          && !p.next(t: 71, heat: .nominal, free: CaptureSettings.Feedback.leastFreeBytes - 1) && CaptureSettings.Feedback.leastFreeBytes > CaptureSettings.Limits.lowBytes)
+    let g = ScanGuide()
+    check("a guide wants five looks a second", (0..<60).filter { g.wants(t: Double($0) / 60, heat: .nominal, free: much) }.count == 5)
+    var asked: ScanReview??
+    _ = g.wants(t: 2, heat: .serious, free: much)
+    g.review { asked = .some($0) }
+    check("after a rest nothing is asked: what it missed would look thin", asked == .some(nil))
+}
+
 for killed in [false, true] {
     let id = killed ? "2030-01-01_100000-killed" : "2030-01-01_100000-walk"
     try? FileManager.default.removeItem(at: out.appendingPathComponent(id))
@@ -532,6 +636,7 @@ for killed in [false, true] {
     info.clock.started_uptime = 1000
     let w = try SessionWriter(root: out, info: info)
     w.onError = { check("writer error: \($0)", false) }
+    w.update { $0.feedback = FeedbackLog(battery_start: 0.8, battery_end: 0.75, looks: 5) }
     for l in try lines("events.jsonl") { w.append(try json.decode(Event.self, from: l), to: "events.jsonl") }
     for l in try lines("poses.jsonl") { w.append(try json.decode(PathRow.self, from: l), to: "poses.jsonl") }
     for l in try lines("transcript.jsonl") { w.append(try json.decode(Phrase.self, from: l), to: "transcript.jsonl") }
@@ -610,6 +715,7 @@ for killed in [false, true] {
     let pins = try json.decode([PinRow].self, from: Data(contentsOf: dir.appendingPathComponent("pins.json")))
     check("pins are kept with their correction", pins.map(\.id) == ["p0001", "p0002"] && pins[0].T_refined != nil && pins[0].T_refined! != pins[0].T && pins[1].T_refined == nil)
     let done = try json.decode(SessionInfo.self, from: Data(contentsOf: dir.appendingPathComponent("session.json")))
+    check("what the feedback cost is kept", done.feedback?.battery_end == 0.75 && done.feedback?.looks == 5 && done.device == "synthetic")
     check("end is known", done.ended_cleanly == !killed && abs((done.ended_t ?? 0) - 75) < 5.2, "\(done.ended_t ?? -1) \(done.ended_utc ?? "")")
     let seg = done.audio?.segments ?? []
     check("audio joined", seg.count == 2 && abs(seg[0].duration_s - 10) < 0.01 && seg[1].t == 30 && abs(seg[1].at_s - 10) < 0.01)
