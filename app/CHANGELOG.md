@@ -6,6 +6,8 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.0 (2026.1223.1)] - 2026-12-23
+
 ### Added
 
 - While you walk, dots appear on what is scanned. A bright dot means that spot is done; a faint one means go closer or look longer.
@@ -80,7 +82,8 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Tap Capture, or press a volume button, to save a photo of a thing and its exact place. You can also take a single photo without a walk.
 - Share a capture, or send it to your house catalog after signing in.
 
-[unreleased]: https://github.com/R167/house-catalog/compare/app-1.0-218...HEAD
+[unreleased]: https://github.com/R167/house-catalog/compare/app-1.0-2026.1223.1...HEAD
+[1.0 (2026.1223.1)]: https://github.com/R167/house-catalog/compare/app-1.0-218...app-1.0-2026.1223.1
 [1.0 (218)]: https://github.com/R167/house-catalog/compare/app-1.0-33...app-1.0-218
 [1.0 (33)]: https://github.com/R167/house-catalog/compare/app-1.0-31...app-1.0-33
 [1.0 (31)]: https://github.com/R167/house-catalog/compare/app-1.0-30...app-1.0-31
