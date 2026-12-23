@@ -5,7 +5,7 @@ How a cloud is made:
   2. Points are averaged in small cells, a near and square view counting for more than a far and slanted one.
   3. What later or earlier maps look straight through was not really there, or moved: it goes. So does what stands alone.
 """
-import collections, contextlib, fcntl, hashlib, os, stat, sys, tempfile, time, zipfile, zlib
+import collections, contextlib, fcntl, hashlib, os, shutil, stat, sys, tempfile, time, zipfile, zlib
 import numpy as np
 from PIL import Image
 
@@ -33,7 +33,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CODE = "fusion.py", "roomcapture.py", "place.py", "checked.py", "video.py"      # what a cloud goes through: the maps and cameras, where a drift moves them, which rows count, the pictures
 WAIT = 1800                                 # seconds that a command waits for others to be done
 KEPT = "cloud-", "floors-", "walk-", "left-"      # how the names begin of what the shared folder holds: nothing else in it is touched
-OLD, MOST, DAY = 7 * 86400, 20e9, 86400     # what nobody used for so many seconds goes, and what was used longest ago where all of it is more than so many bytes
+OLD, MOST, FREE = 7 * 86400, 5e9, 4         # what nobody used for so many seconds goes; and what was used longest ago, where all is more than so many bytes or than a part of the free disk, 1/4
+HOUR, DAY = 3600, 86400
 TURNING = 1.5                               # rad/s: faster than this, map and pose no longer fit
 
 
@@ -900,7 +901,8 @@ def folders(s):
 
 def shared():
     """One folder for all commands and agents of a user. The names in it go by the content of a walk, never by its name or place."""
-    return os.path.abspath(os.path.expanduser(os.environ.get("HOUSE_CAPTURE_CACHE") or "~/.cache/house-capture"))
+    caches = "~/Library/Caches" if sys.platform == "darwin" else os.environ.get("XDG_CACHE_HOME") or "~/.cache"      # Time Machine leaves the first out
+    return os.path.abspath(os.path.expanduser(os.environ.get("HOUSE_CAPTURE_CACHE") or os.path.join(caches, "house-capture")))
 
 
 def used(path):
@@ -910,19 +912,20 @@ def used(path):
 
 
 def tidy(folder, now=None):
-    """Deletes what is OLD, and what was used longest ago until the rest is under MOST. Never a walk that still lies in somebody's own folder, as that would free nothing,
-    nor, for a day, what cannot be made again here: a walk, what an agent left, and a file that is being written.
+    """Deletes what is OLD, and what was used longest ago until the rest is under MOST, or under less where the disk is nearly full. Never a walk that still lies in
+    somebody's own folder, as that would free nothing; nor what was used within the hour, as a command may be at it; nor, for a day, what an agent left or a file that is being written.
     Locks stay: they are empty, and one that goes while somebody waits for it locks nothing."""
-    now, total, found = now or time.time(), 0, []
+    now, total, found, most = now or time.time(), 0, [], MOST
     with contextlib.suppress(OSError):
         for name in os.listdir(folder):
             if name.startswith(KEPT) and not name.endswith(".lock"):
                 with contextlib.suppress(OSError):                          # another command may have deleted it
                     found.append((os.lstat(os.path.join(folder, name)), name))
+        most = min(MOST, shutil.disk_usage(folder).free / FREE)
     for st, name in sorted((f for f in found if stat.S_ISREG(f[0].st_mode)), key=lambda f: -f[0].st_mtime):
         age, total = now - st.st_mtime, total + st.st_size
-        needed = st.st_nlink > 1 or age < DAY and (name.startswith(("walk-", "left-")) or name.endswith(".new"))
-        if not needed and (age > OLD or total > MOST):
+        needed = st.st_nlink > 1 or age < (DAY if name.startswith("left-") or name.endswith(".new") else HOUR)
+        if not needed and (age > OLD or total > most):
             with contextlib.suppress(OSError):
                 os.unlink(os.path.join(folder, name))
                 total -= st.st_size

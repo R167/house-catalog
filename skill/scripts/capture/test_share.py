@@ -55,6 +55,14 @@ def test_who_waited_takes_the_walk_that_the_other_downloaded(curl, tmp_path, mon
     assert len(curl.ran) == 1
 
 
+def test_on_another_disk_the_walk_is_copied(curl, tmp_path, monkeypatch):
+    def link(*_):
+        raise OSError(18, "Cross-device link")
+    monkeypatch.setattr(share.os, "link", link)
+    share.fetch(SHA, words(tmp_path / "a.zip"), len)
+    assert os.listdir(tmp_path) == ["a.zip"] and not (tmp_path / "a.zip").is_symlink() and (tmp_path / "a.zip").read_bytes() == WALK
+
+
 @pytest.mark.parametrize("brings, ends, why", [(b"half", 0, "checksum"), (WALK, 22, "call house_download again"), (b"", 18, "same command again"), (b"half", "late", "not done after")])
 def test_nothing_is_kept_of_a_download_that_failed(curl, tmp_path, brings, ends, why):
     curl.brings, curl.ends = brings, ends

@@ -75,8 +75,8 @@ def fetch(sha, command, say=print):
         fusion.used(stored)
         try:
             os.link(stored, mine)
-        except OSError:                                                     # it is on another disk
-            os.symlink(stored, mine)
+        except OSError:                                                     # it is on another disk. A link there would break when the walk goes here
+            _write(mine, lambda new: shutil.copyfile(stored, new))
     fusion.tidy(folder)
     say(f"{mine}: " + (f"downloaded before and used again: {stored}" if before else f"downloaded, and kept for others: {stored}"))
 

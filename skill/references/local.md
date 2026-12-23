@@ -138,7 +138,8 @@ not exist, to try them on.
 
 ### Agents on one walk
 
-All agents of a user on one computer share `~/.cache/house-capture`, or the folder that `HOUSE_CAPTURE_CACHE` names.
+All agents of a user on one computer share one folder: `~/Library/Caches/house-capture` on a Mac,
+`~/.cache/house-capture` elsewhere (under `XDG_CACHE_HOME` if that is set), or the one that `HOUSE_CAPTURE_CACHE` names.
 What lies there goes by the content of the walk, so the name and the folder of your zip do not matter.
 
 - **The walk and its cloud** come from there by themselves: a command says `used again` and the path. If another agent is
@@ -156,7 +157,8 @@ What lies there goes by the content of the walk, so the name and the folder of y
 - **Do not save all points of a walk** as a pickle or npz in your own folder: that is gigabytes. Reading
   every depth map again (`fusion.stream_maps`) takes about 10 s for a walk of 8 minutes. Keep the numbers that you got from them.
 
-What nobody used for 7 days is deleted there, and before that what was used longest ago, if all of it is over 20 GB. You may delete the folder at any time;
+What nobody used for 7 days is deleted there, and before that what was used longest ago, if all of it is over 5 GB
+or over a quarter of the free disk. What was used within the hour stays. You may delete the folder at any time;
 only what was left with `leave` cannot be made again from the walk.
 
 ## From the catalog's model to a local one

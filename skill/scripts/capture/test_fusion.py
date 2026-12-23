@@ -676,15 +676,36 @@ def test_one_cloud_for_the_same_walk_in_another_folder_under_another_name(walk, 
 
 
 def test_what_nobody_used_goes(tmp_path, monkeypatch):
-    """by its age, and then the oldest until the rest fits; not a walk, or what an agent left, on the same day, nor a walk that somebody still has"""
+    """by its age, and then the oldest until the rest fits; not what an agent left on the same day, nor a walk that somebody still has"""
     now, hour = 1e9, 3600
     monkeypatch.setattr(fusion, "MOST", 25)
+    monkeypatch.setattr(fusion.shutil, "disk_usage", lambda _: types.SimpleNamespace(free=1000))
     for name, age in {"cloud-new.npz": 1, "cloud-late.npz": 2, "cloud-early.npz": 3, "floors-old.npz": 200, "left-a.npz": 20, "walk-a.zip": 23, "walk-had.zip": 900, "walk-old.zip": 200, "cloud-old.npz.lock": 900, "notes": 900}.items():
         (tmp_path / name).write_bytes(bytes(10))
         os.utime(tmp_path / name, (now - age * hour,) * 2)
     os.link(tmp_path / "walk-had.zip", tmp_path / "mine")
     fusion.tidy(tmp_path, now)
-    assert sorted(os.listdir(tmp_path)) == ["cloud-late.npz", "cloud-new.npz", "cloud-old.npz.lock", "left-a.npz", "mine", "notes", "walk-a.zip", "walk-had.zip"]
+    assert sorted(os.listdir(tmp_path)) == ["cloud-late.npz", "cloud-new.npz", "cloud-old.npz.lock", "left-a.npz", "mine", "notes", "walk-had.zip"]
+
+
+@pytest.mark.parametrize("free, stay", [(1000, ["cloud-1.npz", "cloud-2.npz", "cloud-9.npz"]), (100, ["cloud-1.npz", "cloud-2.npz"]), (0, ["cloud-1.npz"])])
+def test_less_is_kept_on_a_disk_that_is_nearly_full(tmp_path, monkeypatch, free, stay):
+    """three files of 10 bytes, and a quarter of what is free may stay; one that was used half an hour ago does, as a command may be at it"""
+    monkeypatch.setattr(fusion.shutil, "disk_usage", lambda _: types.SimpleNamespace(free=free))
+    for name, hours in {"cloud-1.npz": .5, "cloud-2.npz": 2, "cloud-9.npz": 9}.items():
+        (tmp_path / name).write_bytes(bytes(10))
+        os.utime(tmp_path / name, (1e9 - hours * 3600,) * 2)
+    fusion.tidy(tmp_path, 1e9)
+    assert sorted(os.listdir(tmp_path)) == stay
+
+
+@pytest.mark.parametrize("system, env, folder", [("darwin", {"XDG_CACHE_HOME": "/x"}, "/me/Library/Caches/house-capture"), ("linux", {}, "/me/.cache/house-capture"),
+                                                 ("linux", {"XDG_CACHE_HOME": "/x"}, "/x/house-capture"), ("darwin", {"HOUSE_CAPTURE_CACHE": "/own"}, "/own")])
+def test_where_the_shared_folder_is(monkeypatch, system, env, folder):
+    for name, v in {"HOME": "/me", "XDG_CACHE_HOME": "", "HOUSE_CAPTURE_CACHE": "", **env}.items():
+        monkeypatch.setenv(name, v)
+    monkeypatch.setattr(fusion.sys, "platform", system)
+    assert fusion.shared() == folder
 
 
 def test_the_cloud_is_made_under_a_lock(walk, monkeypatch):

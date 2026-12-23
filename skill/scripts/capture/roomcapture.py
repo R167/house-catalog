@@ -42,7 +42,7 @@ The parts of a model, by name, material and how far each reaches: model/look.py 
 
 Slow ones, for each minute of the walk: depth about 15 s, fuse color 7 s, start, walls and fuse 4 s, and on one processor or a busy computer more. Run them in the background
 and go on with something else. walls and fuse share one cloud, which is kept for every later command and every other
-agent in HOUSE_CAPTURE_CACHE, or else ~/.cache/house-capture: the second of them takes seconds. The rest takes a second or few.
+agent in one shared folder (references/local.md, "Agents on one walk"): the second of them takes seconds. The rest takes a second or few.
 
 For agents that share a walk:
 
