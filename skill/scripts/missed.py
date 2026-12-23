@@ -56,6 +56,7 @@ def clouds(files):
             c.P,c.N,c.C=ply(f); c.src=np.zeros(len(c.P),'u1')
             print(f"{c.name}: not placed in the house. Feet, z up: x is the file's x, y is minus its z, z is its y (the file is in metres, y up). 0 is where the phone began, not the floor, and walls need not run along x or y. It spans {spans(c.P)}")
         else:
+            import share; share.check(f)
             try: z=np.load(f); c.P,c.N,c.src=z['P'],z['N'],z['src']; c.C=z['C'] if 'C' in z else None; c.held=str(z['held']) if 'held' in z else 'xyz'
             except (OSError,ValueError,KeyError,IndexError,EOFError): stop(f'{f} is no placed walk: make one with missed.py align')
         yield c

@@ -137,6 +137,46 @@ def test_a_photo_of_another_size_than_it_says_is_refused():
         s.stills["0001"].photo()
 
 
+# ---- photos in HEIC
+
+TILES = dict(form="HEIF", size=(1024, 768), K=[[800., 0, 511.5], [0, 800., 383.5], [0, 0, 1]])
+
+
+@pytest.mark.parametrize("hold, size, corners", [(0, (1024, 768), "RGBB"), (90, (768, 1024), "BRBG"), (180, (1024, 768), "BBGR"), (270, (768, 1024), "GBRB")])
+def test_a_photo_in_tiles_is_opened_whole_and_turned(hold, size, corners):
+    """upper left, upper right, lower left, lower right. Whoever opens only the first tile sees red alone"""
+    im = made.capture(made.still(hold=hold, picture=made.TILED, **TILES)).stills["0001"].view()
+    w, h = im.size
+    assert im.size == size and "".join("RGB"[int(np.argmax(im.getpixel((x, y))))] for y in (40, h - 40) for x in (40, w - 40)) == corners
+
+
+def test_a_capture_says_the_same_with_photos_of_either_kind(tmp_path, monkeypatch):
+    """its files, by themselves: the views, the sheet and the colours of the cloud"""
+    y, x = np.mgrid[:300, :400]
+    picture, got = np.stack([x * .6, y * .8, 128 + 90 * np.sin(x / 25) * np.cos(y / 25)], -1), []
+    monkeypatch.setattr(rc, "write_sheets", lambda out, pictures: got[-1].extend(np.asarray(im, int) for im, _ in pictures))
+    for form in ("JPEG", "HEIF"):
+        s = made.capture(made.still(boxes=[([-9, -9, -3], [9, 9, -2])], hold=90, picture=picture, form=form))
+        got.append([s.cloud("w-a")[1].astype(int)])
+        rc.write_views(s, str(tmp_path / form), True)
+        got[-1].append(np.asarray(Image.open(tmp_path / form / "0001.jpg"), int))
+        assert s.still("0001.heic").id == s.still("0001.jpg").id == "0001" and s.problems == []
+    assert len(got[0]) == len(got[1]) == 3
+    for a, b in zip(*got):
+        assert a.shape == b.shape and abs(a - b).mean() < 3 and np.percentile(abs(a - b), 99) < 12
+
+
+@pytest.mark.parametrize("data", [made.TILED[:700], made.TILED[:200], made.TILED[:40]])
+def test_a_cut_off_photo_in_heic_is_refused(data):
+    with pytest.raises((Broken, OSError), match="cannot"):
+        made.capture(made.still(picture=data, **TILES)).stills["0001"].photo()
+
+
+def test_a_photo_in_heic_of_another_size_than_it_says_is_refused():
+    with pytest.raises(Broken, match="is not 400 x 300"):
+        made.capture(made.still(picture=made.TILED, form="HEIF")).stills["0001"].photo()
+
+
 def test_speech_goes_to_the_mark_that_it_is_around():
     word = lambda t, w: dict(t0=t, t1=t + .2, w=w)
     s = made.capture(events_jsonl=[dict(t=t, type="press", still=f"000{i}") for i, t in ((1, 10), (2, 14), (3, 50))],

@@ -165,13 +165,16 @@ def test_what_walls_found_is_kept_until_the_walk_or_the_code_is_another(tmp_path
     monkeypatch.setattr(fusion, "name_of", lambda s, world, *code: "-".join([*name, world]))
     s = made.capture()
     s.path = str(tmp_path / "walk.zip")
+    monkeypatch.setenv("HOUSE_CAPTURE_CACHE", str(tmp_path / "shared"))
     assert slope.kept(s, "w") is None
     p, _ = floor(lambda x: .0175 * x)
     slope.keep(s, "w", [p[:, [0, 2, 1]]])
     one, = slope.kept(s, "w")
     assert one.fall == pytest.approx(.134, abs=.004) and one.at[:, 1].max() == pytest.approx(2.975) and slope.kept(s, "other") is None
     slope.keep(s, "w", [])
-    assert slope.kept(s, "w") == [] and len(list((tmp_path / "walk.cache").iterdir())) == 1
+    assert slope.kept(s, "w") == [] and len(list((tmp_path / "shared").iterdir())) == 1
+    s.path = str(tmp_path / "other" / "mine.zip")
+    assert slope.kept(s, "w") == []                                         # another agent's copy of the walk
     name[0] = "b"
     assert slope.kept(s, "w") is None
 

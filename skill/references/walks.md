@@ -2,7 +2,9 @@
 
 For the agent that has one capture. The main session gives it the capture's
 code, its scratch folder, which other captures are being processed now, and who
-owns which records where rooms overlap.
+owns which records where rooms overlap. If several agents work on this one capture, it also gives the
+zip, the folder of `start` and the shared folder: use those, and run `left` before you make
+anything that takes long ([local.md](local.md), "Agents on one walk").
 
 Read first: the instructions of the House Catalog connector, and [looking.md](looking.md).
 For the depth or the video also [local.md](local.md) and [capture-format.md](capture-format.md).
@@ -14,8 +16,8 @@ For the depth or the video also [local.md](local.md) and [capture-format.md](cap
   sizes and heights in a photo.
 - `catalog_search` and `catalog_get` read records, `catalog_apply` writes them. Its
   argument `mark` ties the mark to the record and adds the photo.
-- `house_download` with the walk's code: the zip, for its depth and video. Compare
-  its checksum.
+- `house_download` with the walk's code: the zip, for its depth and video. Run its curl command
+  through `roomcapture.py fetch`, which downloads a walk once for all agents and compares its checksum.
 - Reader of the zip: `scripts/capture/roomcapture.py` of the toolkit. "Start here"
   below is its first command; `--help` lists the rest. `ask` takes many questions in one call ("Its place in
   the house"): the 3D point behind a pixel (`point`), what is in a box (`box`), parts of

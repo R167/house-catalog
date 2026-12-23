@@ -110,6 +110,8 @@ def _fields_in(v):
 
 def load(path, s=None, world=None):
     """The place in a file. With a capture it has to be that of the same one, and of the world that is asked about."""
+    import share
+    share.check(path)
     try:
         with open(path, "rb") as f:
             start = f.read(2)

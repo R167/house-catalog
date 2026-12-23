@@ -5,7 +5,7 @@ How a cloud is made:
   2. Points are averaged in small cells, a near and square view counting for more than a far and slanted one.
   3. What later or earlier maps look straight through was not really there, or moved: it goes. So does what stands alone.
 """
-import collections, contextlib, fcntl, hashlib, os, stat, sys, tempfile, time, zipfile, zlib
+import collections, contextlib, fcntl, hashlib, os, shutil, stat, sys, tempfile, time, zipfile, zlib
 import numpy as np
 from PIL import Image
 
@@ -32,6 +32,9 @@ STRETCH, ROW, POINT = 550, 350, 160         # bytes of memory, as measured: for 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CODE = "fusion.py", "roomcapture.py", "place.py", "checked.py", "video.py"      # what a cloud goes through: the maps and cameras, where a drift moves them, which rows count, the pictures
 WAIT = 1800                                 # seconds that a command waits for others to be done
+KEPT = "cloud-", "floors-", "walk-", "left-", "note-"      # how the names begin of what the shared folder holds: nothing else in it is touched
+OLD, MOST, FREE = 7 * 86400, 5e9, 4         # what nobody used for so many seconds goes; and what was used longest ago, where all is more than so many bytes or than a part of the free disk, 1/4
+HOUR, DAY = 3600, 86400
 TURNING = 1.5                               # rad/s: faster than this, map and pose no longer fit
 
 
@@ -891,9 +894,52 @@ def turn(say):
             os.close(f)
 
 
+def folders(s):
+    """Where what is made of a walk is kept: the shared folder, or beside the capture where that one cannot be written to"""
+    return shared(), os.path.splitext(s.path)[0] + ".cache"
+
+
+def shared():
+    """One folder for all commands and agents of a user. The names in it go by the content of a walk, never by its name or place."""
+    caches = "~/Library/Caches" if sys.platform == "darwin" else os.environ.get("XDG_CACHE_HOME") or "~/.cache"      # Time Machine leaves the first out
+    return os.path.abspath(os.path.expanduser(os.environ.get("HOUSE_CAPTURE_CACHE") or os.path.join(caches, "house-capture")))
+
+
+def used(path):
+    """Notes that a kept file was used now: tidy goes by it"""
+    with contextlib.suppress(OSError):
+        os.utime(path)
+
+
+def tidy(folder, now=None):
+    """Deletes what is OLD, and what was used longest ago until the rest is under MOST, or under less where the disk is nearly full. A walk that still lies in
+    somebody's own folder does not count, as deleting it would free nothing. Never what was used within the hour, as a command may be at it; nor, for a day, what an agent left or a file that is being written.
+    A note on what an agent left goes only by its age, which is that of the result: without it nobody would know that the result was replaced.
+    Locks stay: they are empty, and one that goes while somebody waits for it locks nothing."""
+    now, total, found, most = now or time.time(), 0, [], MOST
+    with contextlib.suppress(OSError):
+        for name in os.listdir(folder):
+            if name.startswith(KEPT) and not name.endswith(".lock"):
+                with contextlib.suppress(OSError):                          # another command may have deleted it
+                    found.append((os.lstat(os.path.join(folder, name)), name))
+        most = min(MOST, shutil.disk_usage(folder).free / FREE)
+    for st, name in sorted((f for f in found if stat.S_ISREG(f[0].st_mode) and f[0].st_nlink == 1), key=lambda f: -f[0].st_mtime):
+        age, total = now - st.st_mtime, total + st.st_size
+        needed = age < (DAY if name.startswith("left-") or name.endswith(".new") else HOUR)
+        if not needed and (age > OLD or total > most and not name.startswith("note-")):
+            with contextlib.suppress(OSError):
+                os.unlink(os.path.join(folder, name))
+                total -= st.st_size
+
+
+def locked(path):
+    """The open file whose lock is that of `path`"""
+    return os.fdopen(os.open(path + ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600), "r+")
+
+
 def private(folder):
     """Makes the folder, for its user alone. A link is refused, and a folder of somebody else: the names in it are known, so they could put a file or a link there first.
-    One of its user's own that others may write to, as earlier versions left it, is closed to them, and the clouds in it go, as anybody may have put them there."""
+    One of its user's own that others may write to, as earlier versions left it, is closed to them, and what is kept in it goes, as anybody may have put them there."""
     os.makedirs(folder, 0o700, exist_ok=True)
     why = "it is a link to somewhere else" if os.path.islink(folder) else None
     at = None if why else os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
@@ -905,7 +951,7 @@ def private(folder):
         if os.fstat(at).st_mode & 0o022:
             os.fchmod(at, 0o700)
             for name in os.listdir(at):
-                if name.startswith(("cloud-", "floors-")) and not stat.S_ISDIR(os.lstat(name, dir_fd=at).st_mode):
+                if name.startswith(KEPT) and not stat.S_ISDIR(os.lstat(name, dir_fd=at).st_mode):
                     os.unlink(name, dir_fd=at)
     finally:
         if at is not None:
@@ -925,11 +971,10 @@ def name_of(s, asked, *more):
 
 
 def kept(s, world=None, stills=False, rate=None, say=print, colours=False):
-    """What fuse gives, without its cameras. It is made once and kept beside the capture, for every command and every process that asks for the same one.
+    """What fuse gives, without its cameras. It is made once and kept in the shared folder, for every command and every agent that asks for the same one.
     Its colours, c, are half of the work, and next to nobody looks at them: they are there only when somebody has asked for them."""
     world = world or s.main_world()
-    folder = os.path.splitext(s.path)[0] + ".cache"
-    path = os.path.join(folder, f"cloud-{name_of(s, (world, stills, rate))}.npz")
+    name, lock = f"cloud-{name_of(s, (world, stills, rate))}.npz", None
 
     def read():
         try:
@@ -938,13 +983,20 @@ def kept(s, world=None, stills=False, rate=None, say=print, colours=False):
         except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
             return None
         checked.place(c["p"])
-        say(f"{len(c['p'])} points, from {path}")
+        used(path)
+        say(f"{len(c['p'])} points, made before and used again: {path}")
         return c
-    try:
-        private(folder)
-        lock = os.fdopen(os.open(path + ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600), "r+")
-    except OSError as e:
-        say(f"the cloud is not kept in {folder}: {e.strerror}")
+    for folder in folders(s):
+        path = os.path.join(folder, name)
+        try:
+            private(folder)
+            if (c := read()) is not None:                                   # also where this command may only read
+                return c
+            lock = locked(path)
+            break
+        except OSError as e:
+            say(f"the cloud is not kept in {folder}: {e.strerror}")
+    if lock is None:
         with turn(say):
             return fuse(s, world, stills=stills, rate=rate, say=say, colours=colours)
     with lock:                                                              # closing it, also by a crash, lets the next one in
@@ -963,6 +1015,7 @@ def kept(s, world=None, stills=False, rate=None, say=print, colours=False):
                     with os.fdopen(os.open(new, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600), "wb") as f:
                         np.savez(f, **c)
                     os.replace(new, path)                                  # never half a file under its name
+                    tidy(folder)
                 except OSError as e:
                     say(f"the cloud is not kept: {e.strerror}: {path}")
                 finally:                                                   # also where the program is told to end

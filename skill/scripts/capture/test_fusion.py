@@ -193,9 +193,10 @@ def test_the_map_of_a_photo_that_was_corrected_later():
     assert np.allclose(m.cam.origin, [.5, 0, 0]) and np.allclose(cam.origin, [.5, 0, 0]) and im.shape == (300, 400, 3) and np.allclose(cam.K, made.LENS)
 
 
-def test_the_picture_of_a_large_photo_is_read_smaller(monkeypatch):
+@pytest.mark.parametrize("form", ["JPEG", "HEIF"])
+def test_the_picture_of_a_large_photo_is_read_smaller(form):
     """a quarter of the size: the lens too, and the middle stays the middle"""
-    m, = fusion.still_maps(made.capture(made.still(boxes=WALL, **{**made.LARGE, "picture": np.zeros((3024, 4032, 3))})), "w-a")
+    m, = fusion.still_maps(made.capture(made.still(boxes=WALL, **{**made.LARGE, "picture": np.zeros((3024, 4032, 3)), "form": form})), "w-a")
     im, cam = m.picture()
     assert im.shape == (1512, 2016, 3) and np.allclose(cam.K, [[1008, 0, 1007.5], [0, 1008, 755.5], [0, 0, 1]])
 
@@ -569,7 +570,7 @@ def test_the_file_of_a_cloud_without_colours(tmp_path):
 
 @pytest.fixture
 def walk(tmp_path, monkeypatch):
-    """A capture beside whose place the cloud is kept. walk.made: how often the cloud was put together"""
+    """A capture whose cloud is kept. walk.made: how often the cloud was put together"""
     s = made.capture()
     s.path, s.made = str(tmp_path / "walk.zip"), []
 
@@ -578,7 +579,8 @@ def walk(tmp_path, monkeypatch):
         return dict(p=np.ones((1, 3)), n=np.ones((1, 3)), maps=np.ones(1), **({"c": np.ones((1, 3), "u1")} if more["colours"] else {}))
     monkeypatch.setattr(fusion, "fuse", fuse)
     monkeypatch.setattr(fusion, "turn", lambda say: contextlib.nullcontext())
-    s.folder = tmp_path / "walk.cache"
+    s.folder = tmp_path / "shared"
+    monkeypatch.setenv("HOUSE_CAPTURE_CACHE", str(s.folder))
     return s
 
 
@@ -650,6 +652,7 @@ def test_a_lock_that_is_a_link_is_not_opened(walk, tmp_path):
     mine.write_text("mine")
     lock.unlink()
     lock.symlink_to(mine)
+    next(walk.folder.glob("*.npz")).unlink()
     fusion.kept(walk, say=len)
     assert len(walk.made) == 2 and mine.read_text() == "mine"
 
@@ -660,6 +663,71 @@ def test_nothing_is_kept_in_a_folder_that_is_a_link(walk, tmp_path):
     said = []
     fusion.kept(walk, say=said.append)
     assert len(walk.made) == 1 and not list((tmp_path / "elsewhere").iterdir()) and "not kept" in said[0]
+    fusion.kept(walk, say=said.append)                                     # it is beside the capture instead
+    assert len(walk.made) == 1 and list((tmp_path / "walk.cache").glob("*.npz"))
+
+
+def test_one_cloud_for_the_same_walk_in_another_folder_under_another_name(walk, tmp_path):
+    """and the second command says which file it took"""
+    fusion.kept(walk, say=len)
+    walk.path, said = str(tmp_path / "other" / "mine.zip"), []
+    fusion.kept(walk, say=said.append)
+    file, = walk.folder.glob("*.npz")
+    assert len(walk.made) == 1 and len(said) == 1 and "used again" in said[0] and str(file) in said[0]
+
+
+def test_what_nobody_used_goes(tmp_path, monkeypatch):
+    """by its age, and then the oldest until the rest fits; not what an agent left on the same day, nor a walk that somebody still has"""
+    now, hour = 1e9, 3600
+    monkeypatch.setattr(fusion, "MOST", 25)
+    monkeypatch.setattr(fusion.shutil, "disk_usage", lambda _: types.SimpleNamespace(free=1000))      # and a walk that somebody has takes no room from the others
+    for name, age in {"cloud-new.npz": 1, "cloud-late.npz": 2, "cloud-early.npz": 3, "floors-old.npz": 200, "left-a.npz": 20, "walk-a.zip": 23, "walk-had.zip": 900, "walk-has.zip": 1, "note-a": 20, "walk-old.zip": 200, "cloud-old.npz.lock": 900, "notes": 900}.items():
+        (tmp_path / name).write_bytes(bytes(10))
+        os.utime(tmp_path / name, (now - age * hour,) * 2)
+    os.link(tmp_path / "walk-had.zip", tmp_path / "mine")
+    os.link(tmp_path / "walk-has.zip", tmp_path / "mine-too")
+    fusion.tidy(tmp_path, now)
+    assert sorted(os.listdir(tmp_path)) == ["cloud-late.npz", "cloud-new.npz", "cloud-old.npz.lock", "left-a.npz", "mine", "mine-too", "note-a", "notes", "walk-had.zip", "walk-has.zip"]
+
+
+def test_a_week_without_use_is_enough(tmp_path):
+    """also where there is room for all"""
+    for name, days in {"cloud-6.npz": 6, "cloud-8.npz": 8, "left-8.npz": 8, "note-8": 8}.items():
+        (tmp_path / name).write_text("")
+        os.utime(tmp_path / name, (1e9 - days * 86400,) * 2)
+    fusion.tidy(tmp_path, 1e9)
+    assert os.listdir(tmp_path) == ["cloud-6.npz"]
+
+
+def test_a_cloud_that_is_used_stays_and_a_new_one_makes_room(walk):
+    fusion.kept(walk, say=len)
+    first, = walk.folder.glob("*.npz")
+    os.utime(first, (1, 1))
+    fusion.kept(walk, say=len)
+    assert first.stat().st_mtime > 1
+    os.utime(first, (1, 1))
+    fusion.kept(walk, say=len, rate=5)
+    assert not first.exists() and len(list(walk.folder.glob("*.npz"))) == 1
+
+
+@pytest.mark.parametrize("free, stay", [(1000, ["cloud-1.npz", "cloud-2.npz", "cloud-9.npz"]), (100, ["cloud-1.npz", "cloud-2.npz"]), (0, ["cloud-1.npz"])])
+def test_less_is_kept_on_a_disk_that_is_nearly_full(tmp_path, monkeypatch, free, stay):
+    """three files of 10 bytes, and a quarter of what is free may stay; one that was used half an hour ago does, as a command may be at it"""
+    monkeypatch.setattr(fusion.shutil, "disk_usage", lambda _: types.SimpleNamespace(free=free))
+    for name, hours in {"cloud-1.npz": .5, "cloud-2.npz": 2, "cloud-9.npz": 9}.items():
+        (tmp_path / name).write_bytes(bytes(10))
+        os.utime(tmp_path / name, (1e9 - hours * 3600,) * 2)
+    fusion.tidy(tmp_path, 1e9)
+    assert sorted(os.listdir(tmp_path)) == stay
+
+
+@pytest.mark.parametrize("system, env, folder", [("darwin", {"XDG_CACHE_HOME": "/x"}, "/me/Library/Caches/house-capture"), ("linux", {}, "/me/.cache/house-capture"),
+                                                 ("linux", {"XDG_CACHE_HOME": "/x"}, "/x/house-capture"), ("darwin", {"HOUSE_CAPTURE_CACHE": "/own"}, "/own")])
+def test_where_the_shared_folder_is(monkeypatch, system, env, folder):
+    for name, v in {"HOME": "/me", "XDG_CACHE_HOME": "", "HOUSE_CAPTURE_CACHE": "", **env}.items():
+        monkeypatch.setenv(name, v)
+    monkeypatch.setattr(fusion.sys, "platform", system)
+    assert fusion.shared() == folder
 
 
 def test_the_cloud_is_made_under_a_lock(walk, monkeypatch):

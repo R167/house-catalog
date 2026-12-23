@@ -23,6 +23,16 @@ def packages(*names):
                      % (what, venv, python, os.path.join(SKILL, "requirements.txt")))
 
 
+def heic():
+    """Teaches pillow to open HEIC, which is asked for by the first such photo: an environment from before photos were HEIC still reads every older capture."""
+    try:
+        import pillow_heif
+    except ImportError as e:
+        raise SystemExit("%s. The photos of this capture are HEIC, and an ffmpeg such as 7.1 takes only one tile out of them. Install the package that opens them whole:\n  '%s' -m pip install --only-binary :all: --require-hashes -r '%s'"
+                         % (e, sys.executable, os.path.join(SKILL, "requirements.txt"))) from None
+    pillow_heif.register_heif_opener(thumbnails=False)
+
+
 def _text(path):
     try:
         with open(path) as f:

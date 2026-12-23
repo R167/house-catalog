@@ -61,6 +61,17 @@ def test_each_picture_is_the_one_that_was_asked_for(film):
     assert problems == []
 
 
+def test_pictures_whose_times_are_no_whole_microseconds(tmp_path):
+    """fifteen a second, as walks have them"""
+    if not shutil.which("ffmpeg"):
+        pytest.skip("no ffmpeg")
+    path, problems = tmp_path / "a.mov", []
+    subprocess.run([*(a.replace("r=10", "r=15").replace("7*N", "4*N") for a in DRAWN), "-g", "15", str(path)], check=True, timeout=20)
+    at = video.times(f"file:{path}")
+    assert np.allclose(at, np.arange(45) * SECOND / 15, atol=1)
+    assert [(i, round(((rgb.mean() * 219 / 255 + 16) - 20) / 4)) for i, rgb in video.pictures(f"file:{path}", at, [0, 1, 14, 15, 16, 44], 64, 48, problems)] == [(i, i) for i in (0, 1, 14, 15, 16, 44)] and problems == []
+
+
 def test_a_broken_picture_moves_none_of_those_after_it(tmp_path):
     """Every picture is a key picture here, so that each shows its own number whatever is broken before it."""
     if not shutil.which("ffmpeg"):

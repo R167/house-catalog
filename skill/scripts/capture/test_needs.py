@@ -18,6 +18,13 @@ def test_without_an_environment_it_says_how_to_make_one(monkeypatch, tmp_path):
     assert "no_such_package" in str(e.value) and f"-m venv '{tmp_path}/venv'" in str(e.value) and "requirements.txt" in str(e.value)
 
 
+def test_without_what_opens_heic_it_says_how_to_get_it(monkeypatch):
+    monkeypatch.setitem(needs.sys.modules, "pillow_heif", None)                 # as an environment from before has it
+    with pytest.raises(SystemExit) as e:
+        needs.heic()
+    assert "HEIC" in str(e.value) and needs.sys.executable in str(e.value) and "requirements.txt" in str(e.value)
+
+
 def test_with_one_it_starts_again_in_it(monkeypatch, tmp_path):
     """needs an empty file where that Python would be, as it looks whether there is one"""
     python = tmp_path / "venv" / "bin" / "python"

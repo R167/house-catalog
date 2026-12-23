@@ -239,41 +239,47 @@ def looks(s, world, points, ways, rate=2):
             yield points(p[::4] @ m.T[:3, :3].T + m.T[:3, 3]), ways(n[::4] @ m.T[:3, :3].T)
 
 
-# ---- kept beside the capture
+# ---- kept in the shared folder
 
-def _path(s, world):
-    return os.path.join(os.path.splitext(s.path)[0] + ".cache", f"floors-{fusion.name_of(s, world, 'slope.py', 'upright.py', 'walls.py')}.npz")
+def _name(s, world):
+    return f"floors-{fusion.name_of(s, world, 'slope.py', 'upright.py', 'walls.py')}.npz"
 
 
 def keep(s, world, floors):
     """Keeps the floors that are not level, also that there are none. floors: of each its pieces in the capture's axes, y up. Where that cannot be written it is not kept"""
-    path = _path(s, world)
-    new = f"{path}.{os.getpid()}.new"
-    with contextlib.suppress(OSError):
-        fusion.private(os.path.dirname(path))
-        try:
-            with os.fdopen(os.open(new, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600), "wb") as f:
-                np.savez(f, many=len(floors), **{f"floor{i}": p for i, p in enumerate(floors)})
-            os.replace(new, path)
-        finally:
-            with contextlib.suppress(OSError):
-                os.remove(new)
+    name = _name(s, world)
+    for folder in fusion.folders(s):
+        path = os.path.join(folder, name)
+        new = f"{path}.{os.getpid()}.new"
+        with contextlib.suppress(OSError):
+            fusion.private(folder)
+            try:
+                with os.fdopen(os.open(new, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600), "wb") as f:
+                    np.savez(f, many=len(floors), **{f"floor{i}": p for i, p in enumerate(floors)})
+                os.replace(new, path)
+            finally:
+                with contextlib.suppress(OSError):
+                    os.remove(new)
+            return
 
 
 def kept(s, world):
     """The floors that `walls` found not level, x and z of the capture as their plan; None where it has not looked"""
-    path = _path(s, world)
-    if not os.path.exists(path):
-        return None
-    try:
-        fusion.private(os.path.dirname(path))
-        with np.load(path, allow_pickle=False) as z:
-            found = [z[f"floor{i}"] for i in range(int(z["many"]))]
-    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
-        return None
-    if not all(p.ndim == 2 and p.shape[1] == 3 and len(p) > 2 and np.isfinite(p).all() for p in found):
-        return None
-    return [Slope(p[:, [0, 2]], p[:, 1]) for p in found]
+    name = _name(s, world)
+    for folder in fusion.folders(s):
+        path = os.path.join(folder, name)
+        if not os.path.exists(path):
+            continue
+        try:
+            fusion.private(folder)
+            with np.load(path, allow_pickle=False) as z:
+                found = [z[f"floor{i}"] for i in range(int(z["many"]))]
+        except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
+            continue
+        if all(p.ndim == 2 and p.shape[1] == 3 and len(p) > 2 and np.isfinite(p).all() for p in found):
+            fusion.used(path)
+            return [Slope(p[:, [0, 2]], p[:, 1]) for p in found]
+    return None
 
 
 def around(stream, world, t):

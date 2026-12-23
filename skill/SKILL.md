@@ -132,6 +132,11 @@ command in the foreground stops all of your work until it ends.
 - Run a slow step once and keep its files. Ask the cloud that you have, and do not fuse
   the walk again.
 
+**Several agents on one walk: prepare it once, then hand out the pieces.** The main session
+downloads the walk with `fetch`, runs `start`, and places it with `missed.py align` if the pieces need
+its place in the house. It leaves that `walk.npz` with `leave`. Each brief then names the zip, the
+folder of `start`, and the shared folder. See [references/local.md](references/local.md), "Agents on one walk".
+
 **At once, from the start**
 - each capture
 - the two blind transcriptions

@@ -58,6 +58,7 @@ connector in any case.
    ```
 
    Claude Code then has the skill in every folder. Any other place works too.
+   After an update of the skill, run the last line again: photos in HEIC need `pillow_heif`, which an older environment does not have.
 
    One more package is optional. With it `walls` takes a quarter of the time. If this fails, go on
    without it: the scripts then do the same in Python, on one processor.
@@ -84,7 +85,14 @@ over the old one. If a `requirements` file changed, run its `pip` line again.
 ## From a walk to its walls
 
 1. `house_captures` lists the walks. `house_download` with the code of one, such as CP-3,
-   gives the curl command for its zip. The scripts read the zip as it is.
+   gives the curl command for its zip. Put `fetch` and the `sha256` of the same answer before it, and the zip to make
+   in place of FILE. If any agent on this computer downloaded that walk before, it is there at once.
+
+   ```bash
+   $PY -I $SKILL/scripts/capture/roomcapture.py fetch SHA256 curl -gfsS -H 'Authorization: ...' -o 'CP-3.zip' 'https://...'
+   ```
+
+   The scripts read the zip as it is.
 2. ```bash
    $PY -I $SKILL/scripts/capture/roomcapture.py start CP-3.zip cp-3
    ```
@@ -120,14 +128,39 @@ container: with little memory or one processor it makes the photos and the walls
 puts the place together in smaller parts, which takes longer, and the walls are the same: 1 GB was enough for the longest.
 When too many of these commands are at work for the memory, the next one says that it waits.
 
-`walls` and `fuse` make one cloud of the walk. It is kept in `CAPTURE.cache` beside the zip, for
-every later command; that folder may be deleted. A changed zip gets a new cloud. `depth` has a coarser cloud
+`walls` and `fuse` make one cloud of the walk. It is kept in the shared folder (below) for every later command
+and every other agent. A changed zip gets a new cloud. `depth` has a coarser cloud
 of its own, with what the phone was not sure of, and takes its axes from the first: run alone, it makes that too.
 
 `start` makes the photos and the walls at the same time, and says what it is at while it works.
 
 `scripts/capture/synth.py OUT/2030-01-01_100000-walk` makes the walk of a house that does
 not exist, to try them on.
+
+### Agents on one walk
+
+All agents of a user on one computer share one folder: `~/Library/Caches/house-capture` on a Mac,
+`~/.cache/house-capture` elsewhere (under `XDG_CACHE_HOME` if that is set), or the one that `HOUSE_CAPTURE_CACHE` names.
+What lies there goes by the content of the walk, so the name and the folder of your zip do not matter.
+
+- **The walk and its cloud** come from there by themselves: a command says `used again` and the path. If another agent is
+  downloading the walk or making the cloud right now, yours says that it waits, and takes the result.
+- **A result that others need**, such as the place of the walk after `align --drift`, you leave there, with what it was made from:
+
+  ```bash
+  R=$SKILL/scripts/capture/roomcapture.py
+  $PY -I $R leave CP-3.zip walk.npz 'place in the house, drift put right' --from house.glb
+  $PY -I $R left CP-3.zip                    # what others left: look here before you make your own
+  ```
+
+  Use the path that `left` prints, as `--place` or as a WALK.npz. When somebody leaves a newer one of the same name, the
+  commands refuse the old one and name the new one. When a file of `--from` has changed, they say `OUTDATED`: ask who left it.
+- **Do not save all points of a walk** as a pickle or npz in your own folder: that is gigabytes. Reading
+  every depth map again (`fusion.stream_maps`) takes about 10 s for a walk of 8 minutes. Keep the numbers that you got from them.
+
+What nobody used for 7 days is deleted there, and before that what was used longest ago, if all of it is over 5 GB
+or over a quarter of the free disk. What was used within the hour stays. You may delete the folder at any time;
+only what was left with `leave` cannot be made again from the walk.
 
 ## From the catalog's model to a local one
 

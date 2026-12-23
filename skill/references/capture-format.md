@@ -14,21 +14,24 @@ One session is one folder, exported as one `.zip` of the same name that unpacks 
 | `events.jsonl` | one line per event, see below |
 | `poses.jsonl` | camera path, 10 per second: `t`, `world`, `T`, `tracking` |
 | `frames.jsonl` | walks: one line for every frame of the camera, 60 per second, see "Every frame" |
-| `video/NNN.mov` | walks: what the camera saw, 15 pictures per second, the whole view at 1440x1080, HEVC, about 4.5 Mbit/s, no sound. Before 1.4: 10 and 3 Mbit/s. The first walks have 30 at 1920x1440 and 12 Mbit/s: go by `size` and `K` in `frames.jsonl`, which belong to the picture as it is in the video |
+| `video/NNN.mov` | walks: what the camera saw, 15 pictures per second, the whole view at 1440x1080, HEVC, about 4.5 Mbit/s, no sound. Before 1.4: 10 and 3 Mbit/s. The first walks have 30 at 1920x1440 and 12 Mbit/s. So go by `pts`, `size` and `K` in `frames.jsonl`, which belong to the picture as it is in the video |
 | `depth.bin` | walks: raw depth with confidence, 10 maps per second, each at the time of a picture of the video |
 | `heading.jsonl` | walks: the compass, 4 lines per second, see "The compass". Absent before 1.4 and on a device without one |
 | `pins.json` | walks: places marked on the way, without a photo: `id`, `t`, `world`, `T`, and `T_refined` as for photos. Absent before 1.2 |
 | `transcript.jsonl` | one finished phrase per line: `t0`, `t1`, `text`, `words` (`t0`, `t1`, `w`, `conf`). Absent if speech recognition was not available |
 | `audio.m4a` | the recording, AAC mono 48 kHz. Absent in a `-photo` session |
 | `preview.jpg` | what to recognise the session by: an upright copy of its photo, or of the first thing marked on a walk. Not for measuring. Shared next to the zip too, as `<session>.jpg` |
-| `stills/NNNN.heic` | the photo. `.jpg` before 1.4, and where the phone could not make HEIC: go by `photo.file` in its JSON |
+| `stills/NNNN.heic` | the photo, 3264x2448. Before 1.4: `.jpg`, a JPEG, 4032x3024. A JPEG also where the phone could not make HEIC: `photo.file` in the `.json` beside it has the name |
 | `stills/NNNN.json` | everything about that photo |
 | `stills/NNNN.depth` | depth in metres, raw little-endian float32, row-major; size in `depth.shape` = [height, width] |
 | `stills/NNNN.conf` | confidence of each depth value, raw uint8, same shape: 0 low, 1 medium, 2 high |
 | `mesh.ply` | binary little-endian. Vertex: `x y z` and `world`; face: indices and `surface` |
 | `planes.json` | planes ARKit detected: `world`, `surface`, `center`, `normal`, `boundary` |
 
-Photos are HEIC, which takes less space than a JPEG with the same detail. Each has a thumbnail inside, 320x240 and unturned like the photo; one from another app may have none. `preview.jpg` stays JPEG, so that it opens anywhere.
+Photos are HEIC, which takes less than half the space of the JPEGs before 1.4. Each has a thumbnail inside, 320x240 and unturned like the photo; one from another app may have none.
+An iPhone's HEIC is a grid of tiles. **Do not open one with `ffmpeg`**: version 7.1, which
+Debian 13 has, writes a single tile of 512x512 and reports no error. The scripts open both kinds, whole, on macOS and Linux (`pillow_heif`). To look at a photo, use what `views` or `crop` writes: JPEG,
+and upright. `preview.jpg` stays a JPEG, so that it opens anywhere.
 
 ## What the reader takes
 
@@ -127,7 +130,7 @@ st = s.still("0012")                       # s.stills is a dict: id -> photo
 x, y = st.to_stored(600, 800)              # from a pixel of the upright picture to one of the stored
 o, d = st.cam.origin, st.cam.ray(x, y)     # metres, +y up
 px, py, far = st.cam.project([[0, 0, -2]]) # stored pixels; st.to_view(px, py) turns them back
-c = fusion.fuse(s, world)                  # c["p"], c["n"], c["c"]: points, directions, colours
+c = fusion.kept(s, world)                  # c["p"], c["n"]: points, directions; the cloud that all agents share. With colours=True also c["c"]
 v = fusion.Stream(s)                       # v.rows: every frame; v.camera(row), v.depth(row), v.pictures(rows)
 ```
 
