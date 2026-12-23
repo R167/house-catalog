@@ -3,15 +3,15 @@ import Foundation
 
 /// Main thread only. `later` does something after so many seconds; it is passed in, so that the checks do not wait.
 final class StopQuestion {
-    typealias Found = (ScanReview?) -> Void
-    private let later: (Double, @escaping () -> Void) -> Void, show: (ScanReview) -> Void, finish: () -> Void
-    private(set) var review: ScanReview?
+    typealias Found = (ScanMap?) -> Void
+    private let later: (Double, @escaping () -> Void) -> Void, show: (ScanMap) -> Void, finish: () -> Void
+    private(set) var map: ScanMap?
     private(set) var open = false           // Stop was tapped, and the walk goes on until there is an answer
     private var asked = 0
 
-    init(later: @escaping (Double, @escaping () -> Void) -> Void, show: @escaping (ScanReview) -> Void, finish: @escaping () -> Void) { (self.later, self.show, self.finish) = (later, show, finish) }
+    init(later: @escaping (Double, @escaping () -> Void) -> Void, show: @escaping (ScanMap) -> Void, finish: @escaping () -> Void) { (self.later, self.show, self.finish) = (later, show, finish) }
 
-    /// `find` looks for thin places, and may never answer. Without it the walk ends now.
+    /// `find` makes the map, and may never answer. Without it the walk ends now.
     func stop(find: ((@escaping Found) -> Void)?) {
         guard !open else { return }
         guard let find else { return finish() }
@@ -21,17 +21,17 @@ final class StopQuestion {
         later(CaptureSettings.Feedback.findSeconds) { [weak self] in self?.found(nil, n) }
     }
 
-    private func found(_ r: ScanReview?, _ n: Int) {
-        guard open, n == asked, review == nil else { return }
+    private func found(_ r: ScanMap?, _ n: Int) {
+        guard open, n == asked, map == nil else { return }
         guard let r else { return end() }
-        review = r
+        map = r
         show(r)
         later(CaptureSettings.Feedback.answerSeconds) { [weak self] in if let self, n == asked { end() } }
     }
 
     func keepGoing() { close() }
-    /// Finish was tapped, the time is up, or the app went to the background.
+    /// Done was tapped, the time is up, or the app went to the background.
     func end() { if open { close(); finish() } }
     /// The walk ended another way.
-    func close() { (open, review) = (false, nil) }
+    func close() { (open, map) = (false, nil) }
 }

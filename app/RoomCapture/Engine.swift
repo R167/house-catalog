@@ -35,7 +35,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     @Published private(set) var microphoneOff = false       // refused: walks are recorded without sound
     @Published private(set) var paused = false      // a call, or another app: ARKit gives no frames
     @Published private(set) var hint = ""
-    @Published private(set) var review: ScanReview? // after Stop, while the walk still records: what to go back to
+    @Published private(set) var map: ScanMap?     // after Stop, while the walk still records
     @Published var finishing: Set<String> = []      // sessions still being wrapped up
     /// Told before a walk begins, and once it is saved: nothing else may take the disk, the memory or the radio then.
     @MainActor var walking: ((Bool) -> Void)?
@@ -91,7 +91,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     private(set) var guide: ScanGuide?                   // walks only
     /// From Stop on. Its calls come on the main thread.
     private lazy var stopping = StopQuestion(later: { s, run in DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: run) },
-        show: { [weak self] r in self?.review = r; self?.hint = ""; self?.guide?.answered(r.places.count, "none") },
+        show: { [weak self] m in self?.map = m; self?.hint = ""; self?.guide?.answered("none") },
         finish: { [weak self] in MainActor.assumeIsolated { self?.finishWalk() } })
     private var free = Int64.max, windows: [ScanWindow] = [], windowsDue = 0.0
     private var locale: Locale?
@@ -214,7 +214,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     // MARK: buttons
 
     /// The big button: a photo when idle, Capture while walking.
-    @MainActor func bigButton() { review != nil ? () : mode == .idle ? takePhoto() : mode == .walk ? mark() : () }
+    @MainActor func bigButton() { map != nil ? () : mode == .idle ? takePhoto() : mode == .walk ? mark() : () }
 
     func takePhoto() {
         guard mode == .idle, camera.isOn, begin("photo") else { return }
@@ -247,35 +247,31 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         request("mark", frame)
     }
 
-    /// Stops at once. With `asksAfterStop`, and if something is thin, it asks first and records on.
+    /// Stops at once. With the map turned on in Settings it shows that first and records on.
     @MainActor func stopWalk() {
         guard mode == .walk, !stopping.open else { return }
         press.impactOccurred()
-        var asks = CaptureSettings.Feedback.asksAfterStop
-        #if DEBUG && targetEnvironment(simulator)
-        asks = asks || Staged.env["ASKS"] != nil
-        #endif
-        stopping.stop(find: asks ? guide?.review : nil)
+        stopping.stop(find: Setting.map.isOn ? guide?.map : nil)
     }
 
     /// The two buttons of the sheet.
     @MainActor func keepGoing() {
-        guard let review else { return }
-        guide?.answered(review.places.count, "keep_going")
-        self.review = nil
+        guard map != nil else { return }
+        guide?.answered("keep_going")
+        map = nil
         stopping.keepGoing()
     }
     @MainActor func finishNow() {
-        guard let review else { return }
+        guard map != nil else { return }
         press.impactOccurred()
-        guide?.answered(review.places.count, "finish")
+        guide?.answered("done")
         stopping.end()
     }
 
     @MainActor private func finishWalk() {
         guard mode == .walk else { return }
         stopping.close()
-        (review, hint, paused) = (nil, "", false)
+        (map, hint, paused) = (nil, "", false)
         Awake.keep("walk", false)
         mode = .idle
         audio?.stop()
@@ -301,7 +297,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         info.clock.started_uptime = t0
         if let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
            let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String { info.app = .init(version: v, build: b) }
-        if kind == "walk" { info.feedback = .init(battery_start: Self.battery, plugged_in: Self.pluggedIn, heat_start: ProcessInfo.processInfo.thermalState.name) }
+        if kind == "walk" { info.feedback = .init(battery_start: Self.battery, plugged_in: Self.pluggedIn, heat_start: ProcessInfo.processInfo.thermalState.name, map: Setting.map.isOn) }
         info.video_format = session.configuration.map { "\(Int($0.videoFormat.imageResolution.width))x\(Int($0.videoFormat.imageResolution.height))@\($0.videoFormat.framesPerSecond)" }
         do {
             let w = try SessionWriter(root: Self.root, info: info)
@@ -328,7 +324,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         finishing.insert(id)
         if let guide {
             // The writer's queue, and so before session.json is finished: it only waits for the look that is being worked on.
-            let end = (Self.battery, Self.pluggedIn, ProcessInfo.processInfo.thermalState.name), told = DispatchSemaphore(value: 0)
+            let end = (Self.battery, Self.pluggedIn, ProcessInfo.processInfo.thermalState.name), shows = Setting.map.isOn, told = DispatchSemaphore(value: 0)
             var log: FeedbackLog?
             guide.finish(t: CACurrentMediaTime()) { log = $0; told.signal() }
             w.update { info in
@@ -336,6 +332,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
                 guard told.wait(timeout: .now() + 1) == .success, var l = log else { return }
                 (l.battery_start, l.heat_start, l.battery_end, l.heat_end) = (start?.battery_start, start?.heat_start, end.0, end.2)
                 l.plugged_in = start?.plugged_in == true || end.1
+                l.map = shows
                 info.feedback = l
             }
         }
@@ -392,7 +389,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     private func guide(_ frame: ARFrame) {
         guard let guide else { return }
         let t = frame.timestamp, normal = tracking.state == "normal"
-        let said = guide.hint(t: t, turning: speed.angular, light: (frame.lightEstimate?.ambientIntensity).map(Double.init), quiet: !normal || review != nil)?.rawValue ?? ""
+        let said = guide.hint(t: t, turning: speed.angular, light: (frame.lightEstimate?.ambientIntensity).map(Double.init), quiet: !normal || map != nil)?.rawValue ?? ""
         if said != hint { hint = said }
         guard guide.wants(t: t, heat: ProcessInfo.processInfo.thermalState, free: free) else { return }
         if t >= windowsDue { windowsDue = t + 1; windows = frame.anchors.compactMap { ($0 as? ARPlaneAnchor).flatMap(ScanWindow.init) } }

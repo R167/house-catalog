@@ -1,7 +1,7 @@
 // The rows written to disk. Field names are the file format; the format description explains them (references/capture-format.md of the skill house-capture).
 import Foundation
 
-let formatVersion = 1, formatMinor = 5
+let formatVersion = 1, formatMinor = 6
 
 struct SessionInfo: Codable {
     var format = formatVersion
@@ -69,8 +69,8 @@ struct FeedbackLog: Codable, Equatable {
     var light_median: Float?                // ARKit's estimate, lumens
     var light_least: Float?
     var hints = 0
-    var places: Int?                        // on the sheet after Stop; nil: there was none
-    var answer: String?                     // finish, keep_going or none
+    var map: Bool?                          // the setting to show one after Stop
+    var answer: String?                     // to it: done, keep_going or none; nil: there was no map
 }
 
 struct Tracking: Codable, Equatable {

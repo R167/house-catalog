@@ -6,7 +6,7 @@ that do not exist, to try things on.
 
 One session is one folder, exported as one `.zip` of the same name that unpacks to that folder: `2030-01-01_100000-walk`, or `-photo` for a single picture. `scripts/capture/roomcapture.py` reads the zip or the folder.
 
-`session.json` says `format: 1` and `format_minor`, absent before 1.1. 1.5 adds `feedback` to the `session.json` of a walk, see "What the feedback cost". In 1.4 photos are HEIC of 3264x2448 instead of JPEG of 4032x3024 (go by `photo.width`, `photo.height` and `photo.K`, which belong to the file), walks have 15 pictures of video a second and `heading.jsonl`, and `session.json` has `settings`: the values the app recorded with, such as `video.pictures_per_s`, `video.bits_per_s`, `photo.quality` and `depth.maps_per_s`. Heat or a full phone lowers some on the way; `stream_level` in `events.jsonl` says when. 1.3 adds `app` to `session.json`: the `version` and `build` of the app that recorded it, absent if unknown. 1.2 adds `pins.json`, and a walk with video has hardly any automatic photos. 1.1 adds `frames.jsonl`, `depth.bin` and `video/` to walks and changes nothing else, so a reader of format 1 works as before.
+`session.json` says `format: 1` and `format_minor`, absent before 1.1. 1.6 adds `feedback.map`, and 1.5 `feedback` to the `session.json` of a walk, see "What the feedback cost". In 1.4 photos are HEIC of 3264x2448 instead of JPEG of 4032x3024 (go by `photo.width`, `photo.height` and `photo.K`, which belong to the file), walks have 15 pictures of video a second and `heading.jsonl`, and `session.json` has `settings`: the values the app recorded with, such as `video.pictures_per_s`, `video.bits_per_s`, `photo.quality` and `depth.maps_per_s`. Heat or a full phone lowers some on the way; `stream_level` in `events.jsonl` says when. 1.3 adds `app` to `session.json`: the `version` and `build` of the app that recorded it, absent if unknown. 1.2 adds `pins.json`, and a walk with video has hardly any automatic photos. 1.1 adds `frames.jsonl`, `depth.bin` and `video/` to walks and changes nothing else, so a reader of format 1 works as before.
 
 | File | Content |
 |---|---|
@@ -113,14 +113,14 @@ The top of the phone is **-x of the camera** (`T`), so with the phone upright it
 
 ## What the feedback cost
 
-While it records, a walk shows dots on what was scanned well, and hints. None of that is recorded, and nothing recorded depends on it. `feedback` in `session.json` says what it cost. Any of it may be absent; a walk that was cut short has only what was known at its start.
+While it records, a walk shows dots on what was scanned well, and hints, and after Stop a map if that is on in Settings. None of that is recorded, and nothing recorded depends on it. `feedback` in `session.json` says what it cost. Any of it may be absent; a walk that was cut short has only what was known at its start.
 
 - `battery_start`, `battery_end`: 0 to 1, in steps of 0.05 or 0.01. `plugged_in`: at the start or the end. `heat_start`, `heat_end`: `nominal`, `fair`, `serious`, `critical`.
 - `looks`: how often the app worked on a depth map, five times a second at most. `left_out`: how often it was still busy with the one before. `look_ms_median`, `look_ms_most`: milliseconds for one.
 - `off_s`: seconds without, because the phone was hot or nearly full.
 - `dots`, `bright`: how many showed at the end, and how many of them as scanned well.
 - `light_median`, `light_least`: ARKit's estimate of the light, one a second; 1000 is a well lit room.
-- `hints`: how many were shown. `places`: how many places the sheet after Stop named, absent without one, as in all builds so far. `answer`: `finish` or `keep_going`, the last tap on it; `none` when the walk finished without.
+- `hints`: how many were shown. `map`: whether the map after Stop was on in Settings. `answer`: the last tap on it, `done` or `keep_going`, and `none` when the walk ended without; absent when no map was shown, as after a short walk or a new world.
 
 ## Events
 

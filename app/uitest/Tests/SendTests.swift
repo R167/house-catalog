@@ -167,21 +167,25 @@ final class SendTests: XCTestCase {
         see("camera: on off on off on off on"); see("Take photo")
     }
 
-    /// A walk that is thin in one room. Stop stops at once; where it asks, the walk goes on until Finish, or until the app is left.
-    func testThinWalk() {
+    /// Stop stops at once. With the map turned on in Settings it shows that first, and the walk goes on until Done, or until the app is left.
+    func testMap() {
+        let title = "Did you get everything here?"
         start("walk", ["HOUSE": "1", "MAY": "1"])
-        see("Recording"); button("Stop").tap(); see("Take photo"); XCTAssertFalse(text("places to go back to").exists)
-        start("walk", ["HOUSE": "1", "MAY": "1", "ASKS": "1"])
-        see("Recording"); XCTAssertTrue(app.buttons["Capture"].shows(20))
-        button("Stop").tap()
-        see("places to go back to"); see("Walk along this wall"); see("Return to where you started"); shot("60-places")
+        see("Recording"); button("Stop").tap(); see("Take photo"); XCTAssertFalse(text(title).exists)
+        button("Help").tap(); button("Settings").tap()
+        let map = app.switches["Show a map after each walk"]; XCTAssertTrue(map.shows(5) && map.value as? String == "0"); shot("60-settings")
+        map.switches.firstMatch.tap(); XCTAssertEqual(map.value as? String, "1")
+        app.navigationBars["Settings"].buttons.firstMatch.tap(); button("Done").tap()
+        button("Start walk").tap(); see("Recording"); XCTAssertTrue(app.buttons["Capture"].shows(20))
+        button("Stop").tap(); see(title)
         XCTAssertTrue(text("Recording").exists && !app.buttons["Stop"].exists && !app.buttons["Capture"].isHittable)
-        button("Keep going").tap(); gone("places to go back to"); XCTAssertTrue(app.buttons["Capture"].isHittable); shot("61-dots")
-        button("Stop").tap(); see("places to go back to"); button("Finish").tap()
-        see("Take photo"); gone("places to go back to"); XCTAssertFalse(app.buttons["Stop"].exists)
-        button("Start walk").tap(); see("Recording"); button("Stop").tap(); see("places to go back to")
+        XCTAssertTrue(app.otherElements["Map of this walk"].exists || app.images["Map of this walk"].exists || text("Map of this walk").exists); shot("61-map")
+        button("Keep going").tap(); gone(title); XCTAssertTrue(app.buttons["Capture"].isHittable); shot("62-dots")
+        button("Stop").tap(); see(title); button("Done").tap()
+        see("Take photo"); gone(title); XCTAssertFalse(app.buttons["Stop"].exists)
+        button("Start walk").tap(); see("Recording"); button("Stop").tap(); see(title)
         XCUIDevice.shared.press(.home); XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended); app.activate()
-        see("Take photo"); gone("places to go back to"); XCTAssertFalse(app.buttons["Stop"].exists)
+        see("Take photo"); gone(title); XCTAssertFalse(app.buttons["Stop"].exists)
     }
 
     /// The system's question for `what`, which has to be the only one there is.

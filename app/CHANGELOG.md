@@ -6,6 +6,12 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- A new Settings screen, in Help. Turn on "Show a map after each walk" to see the walls, the floor and your path when you tap Stop, then keep going or finish. It is off at first.
+- A hint to point at a wall or floor nearby, when nothing near was scanned for a few seconds.
+- Help says how to split a house into several walks.
+
 ## [1.0 (2026.1223.1)] - 2026-12-23
 
 ### Added
