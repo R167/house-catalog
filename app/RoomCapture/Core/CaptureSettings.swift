@@ -5,7 +5,7 @@ import AVFoundation
 enum CaptureSettings {
     enum Photo {
         /// The long side of a saved photo: 3264 x 2448, 8 MP, of the 4032 x 3024 that the camera gives. A smaller one stays as it is. In 14 walks nothing
-        /// that could be read at 12 MP was lost, and a measure moved by 1 mm at most. Larger takes more space, smaller loses fine print at some point.
+        /// that could be read at 12 MP was lost, and a measure moved by 1.3 mm at most. Larger takes more space, smaller loses fine print at some point.
         static let longestPixels = 3264
         /// 0 to 1. Fine print begins to look softer at 0.5; 0.7 keeps clear of that at less than half the bytes of the JPEG, 0.86 saved a quarter.
         static let heicQuality = 0.7
