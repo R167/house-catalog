@@ -17,11 +17,10 @@ enum Photo {
         return jpeg(pixels).map { (stem + ".jpg", $0) }
     }
 
-    /// Tried on a Mac, on invented labels, clean and with noise, and on a landscape: 0.86 differs from the picture of the sensor no more than the JPEG below,
-    /// for 6 to 35 % fewer bytes, and letters 8 pixels high and more read as well. Of those of 7, hard to read in any case, a clean label loses a few.
-    /// At 0.9 the file is larger than the JPEG.
+    /// Tried on a Mac with 12 photos of a real walk, dark ones, labels and whole rooms: what can be read in the JPEG can be read at every quality down to 0.5,
+    /// where fine print begins to look softer. 0.7 keeps clear of that, with less than half the bytes of the JPEG; 0.86 saved a quarter.
     static func heic(_ pixels: CVPixelBuffer) -> Data? {
-        context.heifRepresentation(of: CIImage(cvPixelBuffer: pixels), format: .RGBA8, colorSpace: space, options: [quality: 0.86])
+        context.heifRepresentation(of: CIImage(cvPixelBuffer: pixels), format: .RGBA8, colorSpace: space, options: [quality: 0.7])
     }
 
     static func jpeg(_ pixels: CVPixelBuffer) -> Data? {
