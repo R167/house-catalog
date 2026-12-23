@@ -6,7 +6,7 @@ that do not exist, to try things on.
 
 One session is one folder, exported as one `.zip` of the same name that unpacks to that folder: `2030-01-01_100000-walk`, or `-photo` for a single picture. `scripts/capture/roomcapture.py` reads the zip or the folder.
 
-`session.json` says `format: 1` and `format_minor`, absent before 1.1. In 1.4 photos are HEIC of 3264x2448 instead of JPEG of 4032x3024 (go by `photo.width`, `photo.height` and `photo.K`, which belong to the file), walks have 15 pictures of video a second, and `session.json` has `settings`: the values the app recorded with, such as `video.pictures_per_s`, `video.bits_per_s`, `photo.quality` and `depth.maps_per_s`. Heat or a full phone lowers some on the way; `stream_level` in `events.jsonl` says when. 1.3 adds `app` to `session.json`: the `version` and `build` of the app that recorded it, absent if unknown. 1.2 adds `pins.json`, and a walk with video has hardly any automatic photos. 1.1 adds `frames.jsonl`, `depth.bin` and `video/` to walks and changes nothing else, so a reader of format 1 works as before.
+`session.json` says `format: 1` and `format_minor`, absent before 1.1. In 1.4 photos are HEIC of 3264x2448 instead of JPEG of 4032x3024 (go by `photo.width`, `photo.height` and `photo.K`, which belong to the file), walks have 15 pictures of video a second and `heading.jsonl`, and `session.json` has `settings`: the values the app recorded with, such as `video.pictures_per_s`, `video.bits_per_s`, `photo.quality` and `depth.maps_per_s`. Heat or a full phone lowers some on the way; `stream_level` in `events.jsonl` says when. 1.3 adds `app` to `session.json`: the `version` and `build` of the app that recorded it, absent if unknown. 1.2 adds `pins.json`, and a walk with video has hardly any automatic photos. 1.1 adds `frames.jsonl`, `depth.bin` and `video/` to walks and changes nothing else, so a reader of format 1 works as before.
 
 | File | Content |
 |---|---|
@@ -16,6 +16,7 @@ One session is one folder, exported as one `.zip` of the same name that unpacks 
 | `frames.jsonl` | walks: one line for every frame of the camera, 60 per second, see "Every frame" |
 | `video/NNN.mov` | walks: what the camera saw, 15 pictures per second, the whole view at 1440x1080, HEVC, about 4.5 Mbit/s, no sound. Before 1.4: 10 and 3 Mbit/s. The first walks have 30 at 1920x1440 and 12 Mbit/s: go by `size` and `K` in `frames.jsonl`, which belong to the picture as it is in the video |
 | `depth.bin` | walks: raw depth with confidence, 10 maps per second, each at the time of a picture of the video |
+| `heading.jsonl` | walks: the compass, 4 lines per second, see "The compass". Absent before 1.4 and on a device without one |
 | `pins.json` | walks: places marked on the way, without a photo: `id`, `t`, `world`, `T`, and `T_refined` as for photos. Absent before 1.2 |
 | `transcript.jsonl` | one finished phrase per line: `t0`, `t1`, `text`, `words` (`t0`, `t1`, `w`, `conf`). Absent if speech recognition was not available |
 | `audio.m4a` | the recording, AAC mono 48 kHz. Absent in a `-photo` session |
@@ -97,9 +98,19 @@ A second video begins after an interruption or an error of the encoder. Under he
 
 `roomcapture.py start` goes through a whole capture, `roomcapture.py depth` shows what the depth holds and what it leaves open, `roomcapture.py fuse` puts all depth together into one cloud, `roomcapture.py frames` takes pictures out of the video. All need `ffmpeg` for the video.
 
+## The compass
+
+`heading.jsonl`, only a hint and never the truth: steel, wiring and appliances turn a compass indoors by tens of degrees, and differently in every spot. Nothing in the capture was turned by it. To find north, take many readings from all over the walk and see whether they agree.
+
+- `magnetic_deg`: where the **top of the phone** points, clockwise from **magnetic** north, whichever way the phone is held. The app knows no place, so there is no true north: add the declination of the place yourself.
+- `accuracy_deg`: how far off that may be, by the phone's own account. Negative, with `valid: false`: do not use it.
+- `field_ut`: what the magnetometer said, in microtesla, on the axes of the phone held upright: x right, y to its top, z out of the screen to the person.
+
+The top of the phone is **-x of the camera** (`T`), so with the phone upright it points at the ceiling, and `magnetic_deg` says little. `field_ut` holds however the phone is tilted: with `R` the rotation in `T` of the line of `frames.jsonl` nearest in `t`, `R @ [-y, x, z]` is the field in the world, and its part without the +y of the world points to magnetic north. In a clean field its length is 25 to 65.
+
 ## Events
 
-`t`, `type`, `world`, and where they apply `detail`, `still`, `hit`, `T`. Types: `world_begin`, `tracking`, `press`, `still`, `interrupted`, `interruption_ended`, `relocalized`, `pose_jump`, `pin`, `highres_failed`, `session_failed`, `audio_interrupted`, `audio_resumed`, `audio_failed`, `transcript_unavailable`, `stream_level`, `stream_failed`, `stream_end`, `video_restarted`, `session_end`.
+`t`, `type`, `world`, and where they apply `detail`, `still`, `hit`, `T`. Types: `world_begin`, `tracking`, `press`, `still`, `interrupted`, `interruption_ended`, `relocalized`, `pose_jump`, `pin`, `highres_failed`, `session_failed`, `audio_interrupted`, `audio_resumed`, `audio_failed`, `transcript_unavailable`, `stream_level`, `stream_failed`, `stream_end`, `video_restarted`, `compass_failed`, `session_end`.
 
 A `press` without a matching still means the app died before the photo was saved; its hit is still good.
 

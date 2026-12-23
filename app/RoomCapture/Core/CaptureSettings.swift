@@ -79,6 +79,11 @@ enum CaptureSettings {
         static let findAgainSeconds = 20.0
     }
 
+    enum Compass {
+        /// Lines in heading.jsonl, 0.1 MB in ten minutes. The compass itself is slow; more tell little that is new.
+        static let readingsPerSecond = 4.0
+    }
+
     enum Sound {
         /// What the microphone gives; the speech recognition gets the same.
         static let samplesPerSecond = 48_000
@@ -149,6 +154,7 @@ struct RecordedSettings: Codable, Equatable {
     struct Depth: Codable, Equatable { var maps_per_s = CaptureSettings.Depth.mapsPerSecond, fewer_maps_per_s = CaptureSettings.Depth.fewerMapsPerSecond }
     struct Mesh: Codable, Equatable { var save_every_s = CaptureSettings.Mesh.saveEverySeconds, photo_reach_m = CaptureSettings.Mesh.photoReachMeters }
     struct Path: Codable, Equatable { var places_per_s = CaptureSettings.Path.placesPerSecond }
+    struct Compass: Codable, Equatable { var readings_per_s = CaptureSettings.Compass.readingsPerSecond }
     struct Sound: Codable, Equatable { var samples_per_s = CaptureSettings.Sound.samplesPerSecond, bits_per_s = CaptureSettings.Sound.bitsPerSecond }
     struct Automatic: Codable, Equatable {
         var least_s = CaptureSettings.AutomaticPhotos.leastSeconds, most_s = CaptureSettings.AutomaticPhotos.mostSeconds
@@ -157,5 +163,5 @@ struct RecordedSettings: Codable, Equatable {
     struct Pins: Codable, Equatable {
         var least_s = CaptureSettings.Pins.leastSeconds, most_s = CaptureSettings.Pins.mostSeconds, moved_m = CaptureSettings.Pins.meters, turned_rad = CaptureSettings.Pins.radians
     }
-    var photo = Photo(), video = Video(), depth = Depth(), mesh = Mesh(), path = Path(), sound = Sound(), automatic_photos = Automatic(), pins = Pins()
+    var photo = Photo(), video = Video(), depth = Depth(), mesh = Mesh(), path = Path(), compass: Compass? = Compass(), sound = Sound(), automatic_photos = Automatic(), pins = Pins()
 }

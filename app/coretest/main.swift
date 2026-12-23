@@ -174,6 +174,20 @@ do {
     }
 }
 
+print("the compass")
+do {
+    let good = HeadingRow(t: 1.5, magnetic: 271.25, accuracy: 12, field: [3.5, -20, -41.25]), bad = HeadingRow(t: 1.75, magnetic: 10, accuracy: -1, field: [0, 0, 90])
+    let line = String(decoding: try SessionWriter.line(good)!, as: UTF8.self)
+    check("its line", line == #"{"accuracy_deg":12,"field_ut":[3.5,-20,-41.25],"magnetic_deg":271.25,"t":1.5,"valid":true}"#, line)
+    check("one that the phone calls invalid is kept, and marked", !bad.valid && bad.accuracy_deg == -1 && (try? SessionWriter.line(bad)) != nil)
+    let now = Date(timeIntervalSince1970: 1_900_000_000)
+    func time(_ ago: Double) -> Double { HeadingRow.time(of: now.addingTimeInterval(-ago), now: now, uptime: 1010, start: 1000) }
+    check("on the capture's own clock; a stamp that cannot be counts as now", abs(time(0.25) - 9.75) < 1e-6 && time(-3) == 10 && time(9000) == 10)
+    var pace = HeadingRow.Pace()
+    let taken = (0..<600).count { pace.takes(Double($0) / 60) }
+    check("as often as the settings say", abs(Double(taken) - 10 * CaptureSettings.Compass.readingsPerSecond) <= 1, "\(taken) in 10 s")
+}
+
 print("the photo files")
 do {
     let fm = FileManager.default, dir = fm.temporaryDirectory.appendingPathComponent("photo-\(UUID().uuidString)")
@@ -521,6 +535,7 @@ for killed in [false, true] {
     for l in try lines("events.jsonl") { w.append(try json.decode(Event.self, from: l), to: "events.jsonl") }
     for l in try lines("poses.jsonl") { w.append(try json.decode(PathRow.self, from: l), to: "poses.jsonl") }
     for l in try lines("transcript.jsonl") { w.append(try json.decode(Phrase.self, from: l), to: "transcript.jsonl") }
+    for n in 0..<20 { w.append(HeadingRow(t: Double(n) / 4, magnetic: 90, accuracy: n == 3 ? -1 : 15, field: [1, 20, -40]), to: "heading.jsonl") }
     var anchors: [String: [AnchorRow]] = [:]
     for (s, jpg, depth, conf) in stills {
         var s = s

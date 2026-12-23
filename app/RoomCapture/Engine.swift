@@ -82,6 +82,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     private var writer: SessionWriter?
     private var t0 = 0.0                            // uptime at t = 0
     private var audio: AudioRecorder?
+    private var compass: Compass?                   // walks only
     private var stream: StreamRecorder?             // walks only
     private var locale: Locale?
     private var policy = ContextPolicy(), pins = PinPolicy(), nextPin = 1
@@ -221,6 +222,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         mode = .walk
         Awake.keep("walk", true)
         startStream()
+        startCompass()
         startAudio()
     }
 
@@ -279,6 +281,8 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         defer { settleCamera() }                    // after the last flush, which needs the camera's frame
         guard let w = writer else { return }
         let id = w.dir.lastPathComponent, t = now(), world = world, talk = transcriber, film = stream
+        compass?.stop()
+        compass = nil
         flush()
         finishing.insert(id)
         writer = nil; transcriber = nil; audio = nil; stream = nil; startedAt = nil
@@ -320,6 +324,13 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         s.onEvent = { type, detail, t, world in w.append(Event(t: t, type: type, world: world, detail: detail), to: "events.jsonl") }
         s.onError = { [weak self] m in DispatchQueue.main.async { self?.problem = "Photos and audio are saved, but some video and depth is missing: \(m)" } }
         stream = s
+    }
+
+    // MARK: compass
+
+    private func startCompass() {
+        guard let w = writer else { return }
+        compass = Compass(start: t0, onReading: { w.append($0, to: "heading.jsonl") }, onEnd: { [weak self] in self?.log("compass_failed", $0) })
     }
 
     // MARK: audio and speech

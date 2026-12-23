@@ -173,6 +173,36 @@ struct AnchorRow: Codable { var still: String; var T: [[Float]] }      // `still
 /// One row of pins.json.
 struct PinRow: Codable { var id: String; var t: Double; var world: String; var T: [[Float]]; var T_refined: [[Float]]? }
 
+/// One line of heading.jsonl: a hint, since metal and wiring indoors turn a compass.
+struct HeadingRow: Codable, Equatable {
+    var t: Double
+    var magnetic_deg: Double                // of the top of the phone, clockwise from magnetic north
+    var accuracy_deg: Double                // how far off it may be, by the phone's own account; negative: not valid
+    var valid: Bool
+    var field_ut: [Double]                  // microtesla, on the axes of the phone held upright: x right, y to its top, z out of the screen
+
+    init(t: Double, magnetic: Double, accuracy: Double, field: [Double]) {
+        (self.t, magnetic_deg, accuracy_deg, valid, field_ut) = (t, magnetic, accuracy, accuracy >= 0, field)
+    }
+
+    /// The compass stamps with the time of day, everything else goes by the clock since the start of the phone. An impossible stamp counts as now.
+    static func time(of stamp: Date, now: Date, uptime: Double, start: Double) -> Double {
+        let age = now.timeIntervalSince(stamp)
+        return uptime - (0...5 ~= age ? age : 0) - start
+    }
+
+    /// Lets through as many as the settings say. They come faster while the phone turns.
+    struct Pace {
+        private var due = -Double.infinity
+        mutating func takes(_ t: Double) -> Bool {
+            let every = 1 / CaptureSettings.Compass.readingsPerSecond
+            guard t >= due - 0.01 else { return false }
+            due = t - due < every ? due + every : t + every
+            return true
+        }
+    }
+}
+
 struct Word: Codable { var t0: Double; var t1: Double; var w: String; var conf: Double? }
 struct Phrase: Codable { var t0: Double; var t1: Double; var text: String; var words: [Word] }
 struct AudioRow: Codable { var file: String; var sample: Int; var t: Double; var rate: Int }
