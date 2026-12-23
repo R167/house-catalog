@@ -42,6 +42,16 @@ class Check(unittest.TestCase):
         turned = dict(self.box, tris=self.box["tris"][:, ::-1], normals=-self.box["normals"])
         self.assertIn("inside out", *check.unsound([turned]))
 
+    def test_openings_over_a_raised_floor(self):
+        """a window under a foot tall is sound as long as the floor behind it leaves nearly all of it free"""
+        wall = dict(self.box, name="walls_far_off")
+        said = lambda sill, head, floor: list(check.blocked([wall], [dict(slug="window", p0_ft=[0, 0], p1_ft=[3, 0], z_base_ft=0, sill_ft=sill, head_ft=head, connects=["room"])], [dict(slug="room", floor_z_ft=floor)]))
+        self.assertEqual([said(6, 6.7, 0), said(6, 6.7, 5.9), said(2, 5, 3), said(0, 6.8, 0)], [[]] * 4)
+        self.assertEqual(said(2, 5, 4.2), ["window: only 0.8 ft of its 3.0 are over the floor behind it"])
+        self.assertEqual(said(6, 6.7, 6.3), ["window: only 0.4 ft of its 0.7 are over the floor behind it"])
+        self.assertEqual(said(6, 6.7, 7), ["window: only 0.0 ft of its 0.7 are over the floor behind it"])
+        self.assertEqual(len(said(6, 6, 0)), 1)                             # no height at all
+
 
 if __name__ == "__main__":
     unittest.main()

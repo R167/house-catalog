@@ -119,9 +119,10 @@ def blocked(parts, openings, places):
         p, q = np.array([*o["p0_ft"], 0.]), np.array([*o["p1_ft"], 0.])
         across = np.array([p[1] - q[1], q[0] - p[0], 0]) / np.linalg.norm(q - p)
         low, high, hits = o["z_base_ft"] + max(o["sill_ft"], .02), o["z_base_ft"] + o["head_ft"], 0
+        tall = high - low
         low = max(low, *(floor[r] + .02 for r in o["connects"] if r in floor), -1e9)
-        if high - low < 1:
-            yield f"{o['slug']}: less than a foot of it is over the floor behind it"
+        if high - low < 1 and high - low <= .9 * tall:                      # a window under a foot tall is sound where the floor hides nothing of it
+            yield f"{o['slug']}: only {max(0, high - low):.1f} ft of its {tall:.1f} are over the floor behind it"
             continue
         h = np.cross(across, e2)
         det = (e1 * h).sum(1)
