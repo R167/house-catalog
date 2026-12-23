@@ -27,6 +27,17 @@ def test_the_filter_goes_by_the_time_from_where_ffmpeg_begins():
     assert video.chosen(FILM, [0, 29]) == r"select=between(t\,0.000000\,0.050000)+between(t\,2.850000\,3.900000)"
 
 
+def test_ffmpeg_takes_the_filter_of_many_pictures_apart():
+    """Every other one of 202 is 101 stretches, one more than ffmpeg takes in a row. It is ffmpeg that says what it takes"""
+    if not shutil.which("ffmpeg"):
+        pytest.skip("no ffmpeg")
+    wanted = video.chosen(np.arange(202) * SECOND // 10, list(range(0, 202, 2)))
+    run = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "nullsrc=s=16x16:r=10:d=20.2", "-vf", wanted, "-fps_mode", "passthrough", "-f", "framecrc", "-"],
+                         capture_output=True, text=True, timeout=20)
+    assert run.returncode == 0, run.stderr[-200:]
+    assert sum(not line.startswith("#") for line in run.stdout.splitlines()) == 101
+
+
 def test_patience_grows_with_the_work_and_ends():
     assert 30 < video.patience(FILM, [0, 1]) < video.patience(FILM, [0, 29]) < 60
     assert video.patience(FILM, [0, 400_000]) == 300

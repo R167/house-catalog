@@ -591,6 +591,18 @@ def test_each_cloud_is_made_once(walk):
     assert sorted(p.suffix for p in walk.folder.iterdir()) == [".lock"] * 4 + [".npz"] * 4          # and nothing half is left
 
 
+def test_a_cloud_whose_colours_did_not_all_come_is_not_kept(walk, monkeypatch):
+    whole = fusion.fuse
+
+    def fuse(s, world=None, **more):
+        s.problems.append("pictures cannot be read")
+        return whole(s, world, **more)
+    monkeypatch.setattr(fusion, "fuse", fuse)
+    for colours in (True, True, False, False):                             # without colours no picture is missing from it
+        fusion.kept(walk, say=len, colours=colours)
+    assert len(walk.made) == 3
+
+
 @pytest.mark.parametrize("other", [dict(turn=.1), dict(move=[0, .1, 0]), dict(drift=[[0, 0, 0, 0, 0], [9., 0, .1, 0, 0]]), dict(world="w-b")])
 def test_a_walk_that_was_laid_back_another_way_has_another_cloud(walk, other):
     """also where only the moves are others, or the world whose cameras they move"""

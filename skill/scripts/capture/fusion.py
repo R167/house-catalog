@@ -1006,9 +1006,13 @@ def kept(s, world=None, stills=False, rate=None, say=print, colours=False):
                 taken([lock], say, "another command that puts the same walk together")
                 new = path + ".new"                                        # one name under the lock: what is there was left by a killed command
             if (c := read()) is None:
+                told = colours and len(s.problems)
                 with turn(say):
                     c = fuse(s, world, stills=stills, rate=rate, say=say, where=folder, colours=colours)
                 c = {"p": c["p"].astype("f4"), "n": c["n"].astype("f4"), "maps": c["maps"].astype("<u2"), **{k: c[k] for k in c if k == "c"}}
+                if colours and len(s.problems) > told:                      # black where no picture came: kept, it would be used again without a word
+                    say("the cloud is not kept, as not all of it could be read (see PROBLEM): the next run makes it again")
+                    return c
                 try:
                     with contextlib.suppress(FileNotFoundError):
                         os.remove(new)

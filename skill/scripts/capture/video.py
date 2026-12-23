@@ -61,7 +61,15 @@ def chosen(at, piece):
             runs[-1][1] = i
         else:
             runs.append([i, i])
-    return "select=" + "+".join(rf"between(t\,{edge(at, a) - start:.6f}\,{edge(at, b + 1) - start:.6f})" for a, b in runs)
+    return "select=" + either([rf"between(t\,{edge(at, a) - start:.6f}\,{edge(at, b + 1) - start:.6f})" for a, b in runs])
+
+
+def either(terms):
+    """The sum of the terms, in halves of halves: ffmpeg refuses an expression that is more than 100 deep, as a sum of 101 terms in a row is"""
+    if len(terms) < 3:
+        return "+".join(terms)
+    half = len(terms) // 2
+    return f"({either(terms[:half])})+({either(terms[half:])})"
 
 
 def patience(at, piece):
