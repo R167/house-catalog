@@ -23,24 +23,24 @@ final class SendTests: XCTestCase {
         let done = expectation(description: q)
         var said = ""
         URLSession.shared.dataTask(with: URL(string: "http://127.0.0.1:\(Self.env["CONTROL"] ?? "")/\(q.isEmpty ? "" : "set?" + q)")!) { d, _, e in XCTAssertNil(e); said = String(decoding: d ?? Data(), as: UTF8.self); done.fulfill() }.resume()
-        wait(for: [done], timeout: 10)
+        wait(for: [done], timeout: 30)
         return said
     }
     func shot(_ name: String) { let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); a.name = name; a.lifetime = .keepAlways; add(a) }
     /// What the screen and the stand-ins had, for a failure.
     func fail(_ why: String, _ line: UInt) { shot("missing"); XCTFail(why + " stand-ins: " + control() + "\n" + app.debugDescription, line: line) }
     func text(_ text: String) -> XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch }
-    func see(_ t: String, _ seconds: Double = 15, line: UInt = #line) { if !text(t).shows(seconds) { fail("no \u{201C}\(t)\u{201D}", line) } }
-    func gone(_ t: String, _ seconds: Double = 15, line: UInt = #line) { if !text(t).goes(seconds) { fail("still \u{201C}\(t)\u{201D}", line) } }
+    func see(_ t: String, _ seconds: Double = 30, line: UInt = #line) { if !text(t).shows(seconds) { fail("no \u{201C}\(t)\u{201D}", line) } }
+    func gone(_ t: String, _ seconds: Double = 30, line: UInt = #line) { if !text(t).goes(seconds) { fail("still \u{201C}\(t)\u{201D}", line) } }
     func button(_ label: String, line: UInt = #line) -> XCUIElement {
         let b = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
-        if !b.shows(15) { fail("no button \u{201C}\(label)\u{201D}", line) }
+        if !b.shows(30) { fail("no button \u{201C}\(label)\u{201D}", line) }
         return b
     }
     /// By its picture, which keeps the date in its label when the capture has a name.
     func row(_ title: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "View " + title)).firstMatch }
     func delete(_ title: String, line: UInt = #line) {
-        if !row(title).shows(10) { fail("no row \(title)", line) }
+        if !row(title).shows(30) { fail("no row \(title)", line) }
         row(title).swipeLeft(); app.buttons["Delete"].firstMatch.tap()
     }
 
@@ -48,6 +48,8 @@ final class SendTests: XCTestCase {
     func start(_ show: String = "list", fresh: Bool = true, _ more: [String: String] = ["MAY": "1"]) {
         if fresh { control("reset=1") }
         app.launchEnvironment = ["FAKES": Self.env["PORT"] ?? "", "SHOW": show].merging(fresh ? ["FRESH": Self.env["CAPTURE"] ?? ""] : [:]) { $1 }.merging(more) { $1 }
+        // launch() would end a running one too, but on a busy Mac it then sometimes looks for that one's process, which is gone, and fails.
+        if app.state != .notRunning { app.terminate() }
         app.launch()
     }
     let largest = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
@@ -57,10 +59,18 @@ final class SendTests: XCTestCase {
         let go = springboard.buttons["Continue"], end = Date().addingTimeInterval(60)
         while !until.exists {
             if Date() > end { return fail("no page", line) }
-            if go.exists { go.tap(); _ = go.goes(10) } else { _ = until.shows(0.2) }
+            if go.exists { go.tap(); _ = go.goes(30) } else { _ = until.shows(0.2) }
         }
     }
     func register(line: UInt = #line) { let b = app.webViews.buttons["Register"]; openPage(b, line: line); b.tap() }
+
+    /// Holds the photo button until that shows. A busy Mac may take a hold for a tap, so then it is held longer.
+    func hold(_ until: XCUIElement, line: UInt = #line) {
+        for s in [1.0, 5, 20] { button("Take photo", line: line).press(forDuration: s); if until.shows(30) { return } }
+        fail("no hold", line)
+    }
+    /// A list only has the rows that are near the screen.
+    func scroll(_ t: String, line: UInt = #line) { for _ in 0..<8 where !text(t).exists { app.swipeUp() }; see(t, line: line) }
 
     override func setUp() { continueAfterFailure = false }
 
@@ -69,13 +79,14 @@ final class SendTests: XCTestCase {
     func testSend() {
         start()
         see("Not signed in"); see("3 not uploaded."); see("tap Register to connect this app"); shot("01-signed-out")
-        control("speed=1000000")                    // slow enough that it is still on its way when the page has closed
+        control("speed=20000")                      // slow enough that it is still on its way when the page has closed
         button("Upload Walk").tap(); register()
-        see("Uploading 1 of 1", 30); see("Uploading, ")
+        see("Uploading 1 of 1", 30); see("Uploading to Example House, ")
         shot("02-uploading")
-        control("speed=0"); see("Uploaded, CP-1", 30); see("2 not uploaded"); shot("03-two-left")
+        control("speed=0"); see("Uploaded to Example House, CP-1", 30); see("2 not uploaded"); see("Upload to, Example House"); shot("03-two-left")
 
-        control("down=1&sites=2")
+        control("sites=2"); button("Done").tap(); button("Captures, 2 not uploaded").tap(); see("Upload to, Choose a house")
+        control("down=1")
         button("Upload all 2").tap()
         see("The catalog isn\u{2019}t responding (503). Retrying while the app is open."); see("Waiting for the catalog"); shot("04-waiting")
         button("Done").tap(); see("Waiting for the catalog. 2 not uploaded"); shot("05-camera-waiting")
@@ -83,7 +94,7 @@ final class SendTests: XCTestCase {
         button("Stop").tap(); gone("Upload paused during the walk")
         control("down=0")
         button("Captures, 2 not uploaded").tap()
-        see("Choose a house", 30); shot("07-which-house"); button("Example Cabin").tap()
+        see("To skip this question, set a default house in Settings.", 30); shot("07-which-house"); button("Example Cabin").tap()
         see("All 3 uploaded", 30); see("Uploaded to Example Cabin, CP-3"); shot("08-all-sent")
 
         control("unread=CP-1&part=CP-2")
@@ -103,18 +114,45 @@ final class SendTests: XCTestCase {
         see("Not signed in"); see("CP-4")
     }
 
+    /// Two houses: the default is set in Settings, the upload screen shows it and takes another one for once. Then no Wi-Fi, a default that is gone.
+    func testHouses() {
+        start(); control("sites=2")
+        button("Sign in").tap(); register(); see("you@example.com", 30)
+        see("Upload to, Choose a house"); shot("70-no-default")
+        button("3 not uploaded").tap(); button("Default house").tap()
+        see("Uploads"); button("Default house").tap(); button("Example House").tap()
+        see("You can choose another house when you upload."); shot("71-settings")
+        app.navigationBars.buttons.firstMatch.tap(); app.navigationBars.buttons.firstMatch.tap()
+        see("Upload to, Example House"); shot("72-default")
+        button("Upload to").tap(); shot("73-choice"); button("Example Cabin").tap()
+        see("Upload to, Example Cabin, For these uploads only. Default: Example House"); shot("74-other-house")
+        control("speed=20000"); button("Upload Walk").tap(); see("Uploading to Example Cabin"); shot("75-uploading")
+        control("speed=0"); see("Uploaded to Example Cabin, CP-1", 30)
+
+        app.terminate(); start(fresh: false, ["MAY": "1", "CELLULAR": "1"])
+        see("Upload to, Example House")
+        button("2 not uploaded").tap(); button("Default house").tap()
+        let only = app.switches["Upload on Wi-Fi only"]
+        XCTAssertTrue(only.shows(30)); only.switches.firstMatch.tap()
+        app.navigationBars.buttons.firstMatch.tap(); app.navigationBars.buttons.firstMatch.tap()
+        button("Upload all 2").tap(); see("Waiting for Wi-Fi. Keep the app open"); see("Waiting for Wi-Fi. Goes to Example House."); shot("76-waiting-for-wifi")
+        button("Stop").tap()
+        control("sites=3"); button("Done").tap(); button("Captures").tap()
+        see("Example House is no longer shared with you."); shot("77-default-gone")
+    }
+
     /// Delete asks nothing and can be undone; a walk has a name, and it can be changed. Then the page of the login cannot answer by itself: a
     /// code to copy. And nobody gave this phone a grant.
     func testDeleteThenCode() {
         start(); control("allow=0")
         button("Walk, ").tap()
         let name = app.alerts.textFields.firstMatch
-        XCTAssertTrue(name.shows(5)); name.tap(); name.typeText(" and lamp"); app.alerts.buttons["Save"].tap()
+        XCTAssertTrue(name.shows(30)); name.tap(); name.typeText(" and lamp"); app.alerts.buttons["Save"].tap()
         see("and lamp"); delete("Walk"); see("Walk deleted"); see("2 not uploaded."); XCTAssertEqual(app.alerts.count + app.sheets.count, 0); XCTAssertFalse(row("Walk").exists); shot("30-walk-deleted")
         button("Undo").tap(); see("3 not uploaded."); see("and lamp"); XCTAssertFalse(app.buttons["Undo"].exists)
         see("You said: "); button("Add note").tap(); see("What you said")
         let note = app.descendants(matching: .any).matching(NSPredicate(format: "placeholderValue == 'What is it, and where?'")).firstMatch
-        XCTAssertTrue(note.shows(5)); note.tap(); note.typeText("Outlet left of the kitchen sink. It is dead."); shot("31-note"); button("Save").tap()
+        XCTAssertTrue(note.shows(30)); note.tap(); note.typeText("Outlet left of the kitchen sink. It is dead."); shot("31-note"); button("Save").tap()
         see("Note: Outlet left of the kitchen sink"); shot("32-note-in-the-list")
 
         button("Sign in").tap()
@@ -124,18 +162,18 @@ final class SendTests: XCTestCase {
         button("Sign in with a code").tap(); button("Open sign-in page").tap(); register()
         see("Paste this code")                                  // not photographed: the code is on it
         let code = app.webViews.staticTexts.matching(NSPredicate(format: "label MATCHES '[A-Za-z0-9_-]{43}'")).firstMatch
-        XCTAssertTrue(code.shows(10)); let typed = code.label
+        XCTAssertTrue(code.shows(30)); let typed = code.label
         app.buttons["Close"].firstMatch.tap()
         let field = app.secureTextFields.firstMatch
-        XCTAssertTrue(field.shows(10)); field.tap(); field.typeText(typed); shot("21-code-typed")
+        XCTAssertTrue(field.shows(30)); field.tap(); field.typeText(typed); shot("21-code-typed")
         app.collectionViews.buttons.matching(NSPredicate(format: "label == 'Sign in'")).allElementsBoundByIndex.last!.tap()
-        see("Ask the house owner for access.", 20); shot("22-not-in")
+        see("Ask the house owner for access."); shot("22-not-in")
         button("3 not uploaded").tap(); button("Check again").tap(); see("Access not granted yet")
         button("Details").tap(); see("agent:user:you@example.com:iphone:room-capture:*"); shot("23-ask-the-owner")
         control("allow=2"); button("Check again").tap(); see("isn\u{2019}t allowed to use the catalog yet"); shot("24-allow-it-yourself")
         app.navigationBars.buttons.firstMatch.tap(); see("3 not uploaded"); shot("25-allow-in-the-list")
         app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Allow access'")).firstMatch.tap()
-        XCTAssertTrue(XCUIApplication(bundleIdentifier: "com.apple.mobilesafari").wait(for: .runningForeground, timeout: 15))
+        XCTAssertTrue(XCUIApplication(bundleIdentifier: "com.apple.mobilesafari").wait(for: .runningForeground, timeout: 30))
         control("allow=1"); app.activate(); gone("Allow access")
     }
 
@@ -149,30 +187,30 @@ final class SendTests: XCTestCase {
         XCTAssertLessThanOrEqual(last.frame.maxY, go.frame.minY); XCTAssertTrue(go.isHittable); shot("57-welcome-large-end"); go.tap()
         see("Take photo"); shot("40-camera-large")
         button("Start walk").tap()
-        XCTAssertTrue(app.buttons["Capture"].shows(20)); shot("41-walk-large")       // not \u{201C}Captures\u{201D}
+        XCTAssertTrue(app.buttons["Capture"].shows(30)); shot("41-walk-large")       // not \u{201C}Captures\u{201D}
         let folder = button("Captures"), hint = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'ignore that one'")).firstMatch
         XCTAssertFalse(folder.isEnabled); folder.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
         button("Help").tap()
-        XCTAssertTrue(hint.shows(3)); shot("42-walk-hint-large")
+        XCTAssertTrue(hint.shows(30)); shot("42-walk-hint-large")
         let stop = button("Stop"), here = app.buttons["Capture"], aim = app.coordinate(withNormalizedOffset: .zero).withOffset(.init(dx: app.frame.midX, dy: (stop.frame.minY - 20 + here.frame.minY - 12) / 2))
         XCTAssertTrue(stop.isHittable && here.isHittable)
         XCTAssertGreaterThanOrEqual(here.frame.height, 60); XCTAssertGreaterThan(here.frame.minY - stop.frame.maxY, 200)
         XCTAssertFalse(hint.frame.intersects(stop.frame) || hint.frame.intersects(here.frame))
         XCTAssertFalse(hint.frame.insetBy(dx: -30, dy: -30).contains(aim.screenPoint), "\(hint.frame) \(aim.screenPoint)")
-        button("Hide help").tap(); XCTAssertTrue(hint.goes(5))
+        button("Hide help").tap(); XCTAssertTrue(hint.goes(30))
         see("camera: on"); XCTAssertFalse(text("camera: on off").exists)       // neither paused it
         stop.tap(); see("Take photo")
         button("Help").tap(); see("Aim and tap Capture"); shot("43-help-large")
-        button("Settings").tap(); see("Photo size"); shot("45-settings-large"); app.navigationBars.buttons.firstMatch.tap(); see("Aim and tap Capture")
+        button("Settings").tap(); see("Default house"); shot("45-settings-top-large"); scroll("Photo size"); shot("45-settings-large"); app.navigationBars.buttons.firstMatch.tap(); see("Aim and tap Capture")
         see("camera: on off"); button("Done").tap(); see("camera: on off on")
         button("Captures").tap(); see("Not signed in"); shot("44-list-large"); button("Done").tap()
         see("camera: on off on off on")
-        // A tap has no sound; holding has, until the finger goes.
-        button("Take photo").tap(); see("off on photo"); see("Take photo"); XCTAssertFalse(text("photo sound").exists)
-        button("Take photo").press(forDuration: 1); see("photo photo sound quiet"); see("Take photo")
+        // Holding has sound, until the finger goes. That a tap has none is a matter of 0.3 s, and tested in coretest/.
+        button("Take photo").tap(); see("off on photo"); see("Take photo")
+        hold(text("photo sound quiet")); see("Take photo")
         // Left and opened again.
-        XCUIDevice.shared.press(.home); XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.state != .runningForeground); app.activate()
-        see("camera: on off on off on photo photo sound quiet off on"); see("Take photo")
+        XCUIDevice.shared.press(.home); XCTAssertTrue(app.wait(for: .runningBackground, timeout: 30) || app.state != .runningForeground); app.activate()
+        see("sound quiet off on"); see("Take photo")
         start("talk", ["MAY": "1"]); see("Let go when"); shot("45-held-large")
         app.launchArguments = []; start("talk", ["MAY": "1"]); see("Let go when"); shot("46-held")
         start("idle", ["MAY": "1"]); see("Take photo"); shot("47-photo-button")
@@ -184,10 +222,10 @@ final class SendTests: XCTestCase {
         start("walk", ["HOUSE": "1", "MAY": "1"])
         see("Recording"); button("Stop").tap(); see("Take photo"); XCTAssertFalse(text(title).exists)
         button("Help").tap(); button("Settings").tap()
-        let map = app.switches["Show a map after each walk"]; XCTAssertTrue(map.shows(5) && map.value as? String == "0"); shot("60-settings")
+        let map = app.switches["Show a map after each walk"]; XCTAssertTrue(map.shows(30) && map.value as? String == "0"); shot("60-settings")
         map.switches.firstMatch.tap(); XCTAssertEqual(map.value as? String, "1")
         app.navigationBars["Settings"].buttons.firstMatch.tap(); button("Done").tap()
-        button("Start walk").tap(); see("Recording"); XCTAssertTrue(app.buttons["Capture"].shows(20))
+        button("Start walk").tap(); see("Recording"); XCTAssertTrue(app.buttons["Capture"].shows(30))
         button("Stop").tap(); see(title)
         XCTAssertTrue(text("Recording").exists && !app.buttons["Stop"].exists && !app.buttons["Capture"].isHittable)
         XCTAssertTrue(app.otherElements["Map of this walk"].exists || app.images["Map of this walk"].exists || text("Map of this walk").exists); shot("61-map")
@@ -195,16 +233,16 @@ final class SendTests: XCTestCase {
         button("Stop").tap(); see(title); button("Done").tap()
         see("Take photo"); gone(title); XCTAssertFalse(app.buttons["Stop"].exists)
         button("Start walk").tap(); see("Recording"); button("Stop").tap(); see(title)
-        XCUIDevice.shared.press(.home); XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended); app.activate()
+        XCUIDevice.shared.press(.home); XCTAssertTrue(app.wait(for: .runningBackground, timeout: 30) || app.state == .runningBackgroundSuspended); app.activate()
         see("Take photo"); gone(title); XCTAssertFalse(app.buttons["Stop"].exists)
     }
 
     /// The system's question for `what`, which has to be the only one there is.
     func answer(_ what: String, _ allow: Bool, line: UInt = #line) {
         let a = springboard.alerts.matching(NSPredicate(format: "label CONTAINS[c] %@", what)).firstMatch
-        if !a.shows(20) { fail("no question for the \(what)", line) }
+        if !a.shows(30) { fail("no question for the \(what)", line) }
         a.buttons[allow ? "Allow" : "Don\u{2019}t Allow"].firstMatch.tap()
-        XCTAssertTrue(a.goes(10), line: line)
+        XCTAssertTrue(a.goes(30), line: line)
     }
     func welcome(_ name: String, _ more: [String: String] = [:]) {
         start("idle", ["CAMERA": "1"].merging(more) { $1 })
@@ -221,17 +259,15 @@ final class SendTests: XCTestCase {
         button("Continue").tap()
         answer("camera", true); answer("microphone", false)
         see("Take photo"); see("camera: on"); XCTAssertFalse(app.buttons["Continue"].exists)
-        for n in 1...2 {                                        // held: the photo is taken, and it says once why there is no sound
-            button("Take photo").press(forDuration: 1); see("on" + String(repeating: " photo", count: n)); see("Take photo")
-            let a = app.alerts["Microphone access is off"]
-            if n == 1 { XCTAssertTrue(a.shows(5)); shot("58-photo-without-sound"); a.buttons["OK"].tap(); XCTAssertTrue(a.goes(5)) } else { XCTAssertFalse(a.exists) }
-        }
-        button("Start walk").tap()
+        // Held: the photo is taken, and it says once why there is no sound.
         let a = app.alerts["Microphone access is off"]
-        XCTAssertTrue(a.shows(5) && a.buttons["Open Settings"].exists && a.buttons["Cancel"].exists); shot("51-no-microphone"); a.buttons["Start walk"].tap()
+        hold(a); see("photo"); shot("58-photo-without-sound"); a.buttons["OK"].tap(); XCTAssertTrue(a.goes(30))
+        button("Take photo").press(forDuration: 1); see("photo photo"); see("Take photo"); XCTAssertFalse(a.exists)
+        button("Start walk").tap()
+        XCTAssertTrue(a.shows(30) && a.buttons["Open Settings"].exists && a.buttons["Cancel"].exists); shot("51-no-microphone"); a.buttons["Start walk"].tap()
         see("Microphone off. No audio is recorded."); shot("52-walk-without-sound")
         button("Stop").tap(); button("Start walk").tap(); see("Microphone off."); XCTAssertFalse(a.exists)       // said once
-        button("Stop").tap(); button("Help").tap(); button("Settings").tap(); see("About 34 MB per minute"); shot("46-settings"); app.navigationBars.buttons.firstMatch.tap()
+        button("Stop").tap(); button("Help").tap(); button("Settings").tap(); see("Uploads"); shot("48-settings-top"); scroll("About 34 MB per minute"); scroll("Units"); shot("49-settings-end"); app.navigationBars.buttons.firstMatch.tap()
         see("Aim and tap Capture"); app.swipeUp(velocity: .fast); app.swipeUp(velocity: .fast); button("Welcome screen").tap()
         see("Welcome to Room Capture"); XCTAssertFalse(app.buttons["Continue"].exists || springboard.alerts.firstMatch.exists); shot("53-welcome-from-help")
     }
@@ -252,7 +288,7 @@ final class SendTests: XCTestCase {
             if n % 2 == 0 { app.terminate(); start(fresh: false) }
             button("Sign in").tap(); register()
             let t = Date()
-            see("you@example.com", 20)
+            see("you@example.com")
             print("sign-in \(n): \(String(format: "%.1f", Date().timeIntervalSince(t))) s after Register")
             button("3 not uploaded").tap(); app.swipeUp(); button("Sign out").tap(); see("Sign out?")
             app.buttons.matching(identifier: "Sign out").allElementsBoundByIndex.last!.tap(); see("Not signed in")

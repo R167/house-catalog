@@ -1,5 +1,6 @@
 // The phone, as the sender in Core/ sees it: folders, the Keychain, the sign-in page, notifications, and time after the app was left.
 import AuthenticationServices
+import Network
 import UIKit
 import UserNotifications
 
@@ -11,6 +12,21 @@ import UserNotifications
     var slowReader: Bool { UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning }
     private var page: ASWebAuthenticationSession?
     private let anchor = Anchor()
+
+    private let net = NWPathMonitor()
+    /// A personal hotspot is somebody's cellular data, and iOS calls it expensive.
+    func watchNetwork(_ changed: @escaping @MainActor (Bool, Bool) -> Void) {
+        net.pathUpdateHandler = { p in
+            let up = p.status == .satisfied
+            #if DEBUG && targetEnvironment(simulator)
+            let free = Staged.env["CELLULAR"] == nil
+            #else
+            let free = !p.isExpensive && !p.usesInterfaceType(.cellular)
+            #endif
+            MainActor.assumeIsolated { changed(up, up && free) }
+        }
+        net.start(queue: .main)
+    }
 
     func open(_ url: URL, closed: @escaping () -> Void) {
         // The system's own sheet: it shares Safari's sign-in, and the app sees neither what is typed nor the page.

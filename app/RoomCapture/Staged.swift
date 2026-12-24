@@ -11,12 +11,16 @@ import UIKit
 ///   MAY=1          the camera and the microphone are allowed, whatever iOS says; ASK=1: neither was asked for yet, and Continue on
 ///                  the welcome screen allows both without iOS
 ///   HOUSE=1        a walk is one through the invented house of Core/, with its dots; one room is only seen from its door
+///   CELLULAR=1     as if there were no Wi-Fi
 ///   CAMERA=1       shows every start and stop of the camera
 enum Staged {
     static let env = ProcessInfo.processInfo.environment
     static let on = env["FAKES"] != nil
 
     @MainActor static var asked = false
+    /// The app's own limits that a test has to be quicker than, for a Mac that is busy: how much longer they are.
+    static var patience: Double { on ? 30 : 1 }
+    static let times = Sender.Times(undo: 180, kept: 180, answer: 60)
 
     static func config() -> IAPConfig {
         var c = IAPConfig()

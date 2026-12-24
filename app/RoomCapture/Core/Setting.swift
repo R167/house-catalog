@@ -4,10 +4,11 @@ import Foundation
 /// The raw value is the key that it is kept under, so it never changes.
 enum Setting: String, CaseIterable {
     case map = "mapAfterWalk"               // whether Stop shows the map
+    case wifiOnly = "uploadOnWiFiOnly"      // the sender has to hear of a change: Sender.networkChanged
 
     var isOnAtFirst: Bool {
         switch self {
-        case .map: false
+        case .map, .wifiOnly: false
         }
     }
     /// Read it at the moment it matters, so that a change needs no restart.

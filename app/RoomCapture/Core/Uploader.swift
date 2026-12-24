@@ -62,9 +62,11 @@ final class Uploader: @unchecked Sendable {
     private let config: IAPConfig
     private let http: URLSession
     private let waits: [Double]
+    private let onlyWiFi: @Sendable () -> Bool
 
     /// `waits`: seconds before each new try after a lost connection; parts that arrived start it again.
-    init(iap: IAPClient, config: IAPConfig, waits: [Double]) {
+    init(iap: IAPClient, config: IAPConfig, waits: [Double], onlyWiFi: @escaping @Sendable () -> Bool = { false }) {
+        self.onlyWiFi = onlyWiFi
         self.iap = iap
         self.config = config
         self.waits = waits
@@ -106,6 +108,8 @@ final class Uploader: @unchecked Sendable {
             do {
                 var r = URLRequest(url: url(path, query), timeoutInterval: timeout)
                 r.httpMethod = method
+                // The sender stops as soon as the network changes; this is for the moment before it hears of it.
+                if body != nil, onlyWiFi() { (r.allowsCellularAccess, r.allowsExpensiveNetworkAccess) = (false, false) }
                 for (k, v) in headers { r.setValue(v, forHTTPHeaderField: k) }
                 r = try await iap.authorize(r)
                 let (data, resp) = body == nil ? try await http.data(for: r) : try await http.upload(for: r, from: body!, delegate: Progress(sent))

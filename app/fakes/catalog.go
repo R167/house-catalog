@@ -62,7 +62,7 @@ var places = []entity{
 func (f *fakes) seen() []entity {
 	out := []entity{}
 	for _, e := range slices.Concat(places, f.entities) {
-		if e.Site == "site_a" && f.sites > 0 || e.Site == "site_b" && f.sites > 1 {
+		if e.Site == "site_a" && (f.sites == 1 || f.sites == 2) || e.Site == "site_b" && f.sites > 1 {
 			out = append(out, e)
 		}
 	}

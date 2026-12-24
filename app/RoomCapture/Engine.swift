@@ -90,7 +90,12 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     private var stream: StreamRecorder?             // walks only
     private(set) var guide: ScanGuide?                   // walks only
     /// From Stop on. Its calls come on the main thread.
-    private lazy var stopping = StopQuestion(later: { s, run in DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: run) },
+    private lazy var stopping = StopQuestion(later: { s, run in
+            #if DEBUG && targetEnvironment(simulator)
+            let s = s * Staged.patience
+            #endif
+            DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: run)
+        },
         show: { [weak self] m in self?.map = m; self?.hint = ""; self?.guide?.answered("none") },
         finish: { [weak self] in MainActor.assumeIsolated { self?.finishWalk() } })
     /// A single photo: when it is over, and the sound while its button is held.

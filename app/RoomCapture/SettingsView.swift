@@ -7,6 +7,7 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            UploadSettings()
             Section {
                 SettingSwitch("Show a map after each walk", .map)
             } header: { Text("Walks") } footer: { Text("See what you scanned, and go back for what you missed.") }

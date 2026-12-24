@@ -35,6 +35,9 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
 
     init(_ base: URL, _ store: CredentialStore, _ defaults: MemoryDefaults = MemoryDefaults([:])) { (self.base, self.store, self.defaults) = (base, store, defaults) }
 
+    private var network: (@MainActor (Bool, Bool) -> Void)?
+    var wifi = true { didSet { network?(true, wifi) } }              // else cellular
+    func watchNetwork(_ changed: @escaping @MainActor (Bool, Bool) -> Void) { network = changed; changed(true, wifi) }
     func open(_ page: URL, closed: @escaping () -> Void) {
         pages += 1
         let person = person
@@ -73,7 +76,7 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
 /// The app after an installation, with three captures.
 @MainActor final class App {
     static let photo1 = "2030-01-01_100000-photo", photo3 = "2030-01-03_091500-photo", walk = "2030-01-02_113000-walk"
-    static var times = Sender.Times(retries: [0.05], pauses: [0.1], undo: 0.6, kept: 0.6, answer: 2, title: 5, naming: .high)
+    static var times = Sender.Times(retries: [0.05], pauses: [0.1], undo: 0.6, kept: 0.6, answer: 20, title: 20, naming: .high)
     private static var dirs = 0
     private(set) var phone: TestPhone, sender: Sender
     let before: [String: String]
@@ -99,6 +102,7 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
         try FileManager.default.moveItem(at: old.0.base, to: new.base)
         old.1.stop(); old.0.forget()
         try meanwhile(new)
+        new.wifi = old.0.wifi
         (phone, sender) = (new, Sender(phone: new, config: config, times: Self.times))
         sender.looking = true
     }
@@ -126,7 +130,7 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
 }
 
 /// Waits for it, no longer than needed.
-@MainActor func until(_ what: String, _ seconds: Double = 10, line: Int = #line, _ yes: @MainActor () async -> Bool) async {
+@MainActor func until(_ what: String, _ seconds: Double = 30, line: Int = #line, _ yes: @MainActor () async -> Bool) async {
     let end = Date().addingTimeInterval(seconds)
     while await !yes() { if Date() > end { return check(what, false, "line \(line): not within \(seconds) s") }; try? await Task.sleep(for: .milliseconds(5)) }
     check(what, true)
@@ -230,7 +234,7 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
     do {
         let a = try await App(capture)
         await a.signIn()
-        try await control("speed=4000000")
+        try await control("speed=500000")
         a.sendAll()
         await until("on its way") { if case .sending(let p) = a.sender.step { p > 0.02 && a.sender.going } else { false } }
         check("it asks once whether it may tell", a.phone.asked == 1)
@@ -240,7 +244,7 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
         await until("the new one has read the sign-in") { a.sender.account.ready }
         await idle()
         check("really none", try await codes().isEmpty && a.sender.notSent == 3 && !a.phone.awake && a.sender.hold == .restart)
-        try await control("speed=4000000")
+        try await control("speed=500000")
         a.sender.goOn()
         await until("a tap goes on") { if case .sending(let p) = a.sender.step { p > 0.02 && a.sender.going } else { false } }
         try await control("revoke=1&speed=0")
@@ -257,7 +261,7 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
     do {
         let a = try await App(capture)
         await a.signIn()
-        try await control("speed=4000000")
+        try await control("speed=500000")
         a.send(photo1, photo3)
         await until("on its way") { if case .sending(let p) = a.sender.step { p > 0.02 && a.sender.going } else { false } }
         a.sender.walk(true)
@@ -276,7 +280,7 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
     do {
         let a = try await App(capture)
         await a.signIn()
-        try await control("speed=2000000")
+        try await control("speed=500000")
         a.send(walk)
         await until("on its way") { if case .sending(let p) = a.sender.step { p > 0.02 && a.sender.going } else { false } }
         check("it has time to go on with", a.phone.running == 1)
@@ -293,7 +297,7 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
     do {
         let a = try await App(capture)
         await a.signIn()
-        try await control("speed=2000000")
+        try await control("speed=500000")
         a.phone.refuses = true
         let asked = a.phone.times
         a.send(walk)
@@ -313,7 +317,7 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
     do {
         let a = try await App(capture)
         await a.signIn()
-        try await control("speed=4000000")
+        try await control("speed=500000")
         a.send(photo1, walk)
         await until("on its way") { if case .sending(let p) = a.sender.step { p > 0.02 && a.sender.going } else { false } }
         check("one that waits to be sent cannot be deleted", a.sender.delete(walk) == false && a.sender.bar?.kind == .failed && a.sender.ids.count == 3)
@@ -335,7 +339,7 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
     do {
         let a = try await App(capture)
         await a.signIn()
-        try await control("speed=4000000")
+        try await control("speed=500000")
         a.send(photo1)
         await until("on its way") { if case .sending(let p) = a.sender.step { p > 0.02 && a.sender.going } else { false } }
         a.sender.stop()
@@ -474,29 +478,174 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
         a.end(all)
     }
 
-    print("the app: two houses")
+    // The rule of all of these: a capture goes to the house that was chosen for it, or waits.
+    func pick(_ a: App, _ id: String) { a.sender.choose(a.sender.sites.first { $0.id == id }!) }
+    func byDefault(_ a: App, _ id: String?) { a.sender.setDefault(id.flatMap { id in a.sender.sites.first { $0.id == id } }) }
+
+    print("the app: two houses, and no default")
     do {
         let a = try await App(capture)
-        await a.signIn(); a.send(photo3); await until("one house: no question") { a.sender.sent(photo3)?.site == "site_a" && a.sender.queue.isEmpty }
-        try await control("sites=2")
+        await a.signIn()
+        check("one house: nothing to choose, and it is named", a.sender.target?.name == "Example House" && a.sender.house == nil)
+        a.send(photo3); await until("no question") { a.sender.sent(photo3)?.site == "site_a" && a.sender.queue.isEmpty }
+        check("the row can name it", a.sender.sent(photo3)?.house == "Example House")
+        try await control("sites=2"); await a.sender.readHouses()
+        check("a second one: none is taken", a.sender.sites.count == 2 && a.sender.target == nil && a.sender.gone == nil)
         a.sendAll()
-        await until("a second one: it asks which") { a.sender.hold == .house && a.sender.several && a.sender.sites.count == 2 }
-        a.sender.choose(a.sender.sites.first { $0.id == "site_b" })
-        await until("then goes on, to that one") { a.sender.notSent == 0 && a.sender.queue.isEmpty }
-        check("and says where they are", a.sender.sent(walk)?.site == "site_b" && a.sender.sent(walk)?.house == "Example Cabin" && a.sender.sent(photo3)?.site == "site_a")
-        try a.restart()
-        await until("the choice outlives a restart") { a.sender.house?.id == "site_b" && a.sender.several }
-        a.sender.signOut()
-        await until("but no sign-out") { a.sender.house == nil && a.sender.account == .signedOut }
+        await until("it asks which") { a.sender.hold == .house && a.sender.undecided.count == 2 }
+        try await control("sites=1"); a.sender.goOn()
+        await until("one of the two goes: the other is not taken without an answer") { a.sender.sites.count == 1 && a.sender.hold == .house }
+        byDefault(a, "site_a"); a.sender.goOn()
+        await idle()
+        check("nor by setting a default now", try await codes() == ["CP-1"] && a.sender.undecided.count == 2)
+        byDefault(a, nil)
+        try await control("sites=2"); await a.sender.readHouses()
+        await until("both again") { a.sender.hold == .house && a.sender.sites.count == 2 }
+        pick(a, "site_b")
+        await until("the answer goes on, to that one") { a.sender.notSent == 0 && a.sender.queue.isEmpty }
+        check("and says where they are", a.sender.sent(walk)?.site == "site_b" && a.sender.sent(walk)?.house == "Example Cabin" && a.sender.sent(photo3)?.site == "site_a" && a.sender.bound.isEmpty)
+        check("it is for these uploads, not the default", a.sender.house == nil && a.sender.target?.id == "site_b")
+        a.sender.looking = false; a.sender.looking = true
+        check("and forgotten with the list", a.sender.target == nil)
         // As on a phone that never heard of having sent them.
         try a.restart { try FileManager.default.removeItem(at: $0.support.appendingPathComponent("sent.json")) }
-        check("none is known to be sent", a.sender.notSent == 3)
-        a.sendAll()
-        await until("it asks again") { a.sender.hold == .house }
-        a.sender.choose(a.sender.sites.first { $0.id == "site_a" })
+        await until("signed in") { a.sender.account.ready }
+        pick(a, "site_a"); a.sendAll()
         await until("they are found where they are") { a.sender.notSent == 0 && a.sender.queue.isEmpty }
         check("in the other house, and it says so", a.sender.sent(walk)?.moved == true && a.sender.sent(walk)?.house == "Example Cabin" && a.sender.sent(photo3)?.moved == nil)
         check("no second copies", try await codes() == ["CP-1", "CP-2", "CP-3"])
+        a.end(all)
+    }
+
+    print("the app: a default house")
+    do {
+        let a = try await App(capture)
+        await a.signIn(); byDefault(a, "site_a")
+        try await control("sites=2"); await a.sender.readHouses()
+        check("a new house: the default stays", a.sender.sites.count == 2 && a.sender.house?.id == "site_a" && a.sender.target?.id == "site_a")
+        byDefault(a, "site_b"); try a.restart()
+        check("it outlives a restart, and is named before the catalog is asked", a.sender.target?.name == "Example Cabin")
+        await until("signed in") { a.sender.account.ready }
+        try await control("down=1"); a.send(photo1)
+        await until("it waits") { if case .catalog? = a.sender.hold { true } else { false } }
+        byDefault(a, "site_a"); pick(a, "site_a"); a.send(walk)
+        check("each has the house of its tap", a.sender.house(of: photo1)?.id == "site_b" && a.sender.house(of: walk)?.id == "site_a")
+        try a.restart()
+        await until("signed in") { a.sender.account.ready }
+        check("also after a restart", a.sender.house(of: photo1)?.id == "site_b" && a.sender.house(of: walk)?.id == "site_a")
+        try await control("down=0"); a.send(photo1); await until("a new tap on it does not change it") { a.sender.sent(photo1)?.site == "site_b" && a.sender.queue.isEmpty }
+        a.send(walk); await until("the other goes to its own") { a.sender.sent(walk)?.site == "site_a" && a.sender.queue.isEmpty }
+
+        try await control("edit=0"); a.send(photo3)
+        await until("refused") { a.sender.failed(photo3) == Uploader.viewOnly && a.sender.queue.isEmpty }
+        byDefault(a, "site_b"); try await control("edit=1"); a.sendAll()
+        await until("tried again, it goes where it was meant to") { a.sender.sent(photo3)?.site == "site_a" && a.sender.queue.isEmpty }
+        a.sender.signOut()
+        await until("signing out forgets the houses") { a.sender.house == nil && a.sender.sites.isEmpty && a.sender.account == .signedOut }
+        a.end(all)
+    }
+
+    print("the app: a failed or stopped one can get another house")
+    do {
+        let a = try await App(capture, "sites=2")
+        await a.signIn(); byDefault(a, "site_a")
+        try await control("edit=0"); a.send(photo1)
+        await until("refused") { a.sender.failed(photo1) != nil }
+        a.sender.choose(a.sender.sites.first { $0.id == "site_b" }!, for: photo1)
+        try await control("edit=1&down=1"); a.send(photo1, walk)
+        await until("it waits") { if case .catalog? = a.sender.hold { true } else { false } }
+        a.sender.choose(a.sender.sites.first { $0.id == "site_a" }!, for: photo1)
+        check("not while it is on its way", a.sender.house(of: photo1)?.id == "site_b")
+        a.sender.stop()
+        check("Stop forgets the house", a.sender.house(of: photo1) == nil && a.sender.house(of: walk) == nil)
+        pick(a, "site_b"); try await control("down=0"); a.send(walk)
+        await until("the next tap is a new choice") { a.sender.sent(walk)?.site == "site_b" }
+        check("the default stays", a.sender.house?.id == "site_a")
+        a.end(all)
+    }
+
+    print("the app: another person signs in")
+    do {
+        let a = try await App(capture, "sites=2")
+        await a.signIn(); byDefault(a, "site_a")
+        try await control("down=1"); a.send(walk, photo1)
+        await until("they wait") { if case .catalog? = a.sender.hold { true } else { false } }
+        a.sender.signOut(); await until("signed out") { a.sender.account == .signedOut }
+        try await control("down=0"); await a.signIn()
+        check("the same person again: the house of each is as it was", a.sender.house(of: walk)?.id == "site_a" && a.sender.house(of: photo1)?.id == "site_a")
+        a.sender.signOut(); await until("signed out") { a.sender.account == .signedOut }
+        try await control("person=other@example.com&sites=1")
+        a.send(walk)                    // signs in on the way
+        await until("somebody else: it asks, although there is only one") { a.sender.account == .signedIn(email: "other@example.com") && a.sender.hold == .house && a.sender.house(of: walk) == nil }
+        await idle()
+        check("nothing went, and the other has no house any more", try await codes().isEmpty && a.sender.house(of: photo1) == nil && a.sender.house == nil)
+        pick(a, "site_a"); await until("the answer sends it") { a.sender.sent(walk)?.site == "site_a" }
+        try await control("person=you@example.com")
+        a.end(all)
+    }
+
+    print("the app: a house that is no longer shared")
+    do {
+        let a = try await App(capture, "sites=2")
+        await a.signIn(); byDefault(a, "site_a"); a.send(photo3)
+        await until("one is there") { a.sender.sent(photo3)?.site == "site_a" && a.sender.queue.isEmpty }
+        try await control("unread=CP-1"); _ = await a.sender.confirmed()
+        check("and has to be sent again", a.sender.sent(photo3)?.lost == true)
+        try await control("down=1"); a.send(walk)
+        await until("another waits") { if case .catalog? = a.sender.hold { true } else { false } }
+        try await control("sites=3&down=0")
+        await until("its house is gone meanwhile: it asks") { a.sender.hold == .house && a.sender.house(of: walk)?.name == "Example House" }
+        a.sender.stop()
+        let before = ["CP-1"]
+        check("the default is gone, and the only house left does not take its place", a.sender.target == nil && a.sender.gone?.name == "Example House" && a.sender.defaultGone && a.sender.sites.count == 1)
+        a.send(photo1)
+        await until("it asks") { a.sender.hold == .house && a.sender.undecided.map(\.lastPathComponent) == [photo1] }
+        a.sender.stop(); a.sender.sendAgain(a.dir(photo3))
+        await until("also for one to be sent again, whose house was that one") { a.sender.hold == .house && a.sender.house(of: photo3)?.id == "site_a" }
+        await idle()
+        check("nothing went anywhere", try await codes() == before)
+        try a.restart(); await until("signed in") { a.sender.account.ready }
+        a.sender.goOn(); await until("nor after a restart") { a.sender.hold == .house }
+        pick(a, "site_b"); await until("with an answer it goes there") { a.sender.sent(photo3)?.site == "site_b" && a.sender.lost == 0 && a.sender.queue.isEmpty }
+        a.sender.looking = false; a.sender.looking = true
+        a.sender.stop(); a.send(photo1); await until("asked") { a.sender.hold == .house }
+        pick(a, "site_b")
+        await until("only the answer sends it") { a.sender.sent(photo1)?.site == "site_b" }
+        check("the default is as it was", a.sender.house?.id == "site_a" && a.sender.defaultGone)
+        try await control("sites=2"); await a.sender.readHouses()
+        check("shared again, it is the default again", !a.sender.defaultGone)
+        a.end(all)
+    }
+
+    print("the app: on Wi-Fi only")
+    do {
+        let a = try await App(capture)
+        await a.signIn()
+        a.phone.wifi = false; a.send(photo1)
+        await until("off at first: cellular will do") { a.sender.sent(photo1) != nil && a.sender.queue.isEmpty }
+        func only(_ on: Bool) { a.phone.defaults.set(on, forKey: Setting.wifiOnly.rawValue); a.sender.networkChanged() }
+        try await control("speed=500000"); a.send(walk, photo3)
+        await until("on its way") { if case .sending(let p) = a.sender.step { p > 0.02 && a.sender.going } else { false } }
+        only(true)
+        check("switched on meanwhile: it waits for Wi-Fi at once, with the queue as it was", a.sender.hold == .wifi && a.sender.queue.count == 2 && a.sender.isQueued(walk) && a.sender.failed(walk) == nil)
+        await until("the phone need not stay awake, and there is time for after it is left") { !a.phone.awake && a.phone.running == 1 }
+        await idle(); a.sender.goOn(); a.phone.comeBack(); await a.sender.checkAccess()
+        check("nothing goes", try await codes() == ["CP-1"] && a.sender.hold == .wifi)
+        a.phone.leave(long: true)
+        check("left: it says why it waits", a.phone.notes == ["Upload is waiting for Wi-Fi. 2 not uploaded. Open Room Capture to continue."])
+        a.phone.comeBack(); a.phone.wifi = true
+        await until("Wi-Fi: it goes on by itself") { if case .sending(let p) = a.sender.step { p > 0.02 && a.sender.going } else { false } }
+        a.phone.wifi = false
+        check("lost again", a.sender.hold == .wifi && a.sender.queue.count == 2)
+        a.sender.walk(true); check("a walk comes first", a.sender.hold == .walk)
+        a.sender.walk(false); await until("then it waits again") { a.sender.hold == .wifi && a.phone.running == 1 }
+        try a.restart(); await until("signed in") { a.sender.account.ready }
+        try await control("speed=0"); a.sender.goOn()
+        await until("after a restart too") { a.sender.hold == .wifi && a.sender.queue.count == 2 }
+        await idle(); check("still nothing", try await codes() == ["CP-1"])
+        only(false)
+        await until("switched off: all go") { a.sender.notSent == 0 && a.sender.queue.isEmpty }
+        check("each once", try await codes().count == 3)
         a.end(all)
     }
 }

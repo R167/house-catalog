@@ -10,11 +10,19 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Hold the photo button to say what the photo shows. Start talking when the phone taps and the button turns red. The sound is recorded only while you hold it, for up to a minute, and a quick tap still takes a photo without sound.
 - In Captures, a photo shows what you said, and you can add or change a note until it is uploaded.
-- A new Settings screen, in Help. Turn on "Show a map after each walk" to see the walls, the floor and your path when you tap Stop, then keep going or finish. It is off at first.
+- A new Settings screen, in Help:
+  - Default house: where your captures go. The upload screen shows the house, and you can choose another one there for just those uploads.
+  - "Upload on Wi-Fi only": uploads wait for Wi-Fi and then continue. Off at first.
+  - "Show a map after each walk": when you tap Stop, see the walls, the floor and your path, then keep going or finish. Off at first.
+  - Photo size (8 or 12 MP) and video size (small, standard or large), with the space that each takes. Until you choose, both stay as they were.
+  - Units: the distance on the camera screen in feet and inches or in meters. At first it is what your iPhone's region uses.
 - A hint to point at a wall or floor nearby, when nothing near was scanned for a few seconds.
 - Help says how to split a house into several walks.
-- Settings has a choice of photo size (8 or 12 MP) and of video size (small, standard or large), with the space that each takes. Without a choice both stay as they were.
-- The distance on the camera screen can be in feet and inches or in meters. At first it is what your iPhone's region uses.
+
+### Changed
+
+- A capture keeps the house that was chosen when you tapped Upload, also after an error or a restart. Every upload shows its house.
+- A new house no longer clears your choice. If your default house is no longer shared with you, the app says so and asks.
 
 ## [1.0 (2026.1223.1)] - 2026-12-23
 

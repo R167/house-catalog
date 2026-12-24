@@ -243,7 +243,7 @@ try? FileManager.default.removeItem(at: third); try FileManager.default.copyItem
 check("a catalog without parts is said to be so", await failure { _ = try await quick.send(third, site: "site_a") { _ in } } as? SendError == .refused("The catalog needs an update before it can accept a capture this large."))
 try await control("old=0&down=1")
 check("a catalog that is down", await failure { _ = try await quick.send(third, site: "site_a") { _ in } } as? SendError == .tryAgain("The catalog isn’t responding (503)."))
-try await control("down=0&speed=3000000")
+try await control("down=0&speed=500000")
 func parts() async -> Int { (try? await control().log.count { $0.contains("receiving part") }) ?? 0 }
 let had = await parts()
 let slow = Task { try await quick.send(third, site: "site_a") { _ in } }

@@ -8,11 +8,11 @@ struct RoomCaptureApp: App {
     init() {
         #if DEBUG && targetEnvironment(simulator)
         Staged.begin()
-        let config = Staged.config()
+        let config = Staged.config(), times = Staged.on ? Staged.times : .init()
         #else
-        let config = IAPConfig()
+        let config = IAPConfig(), times = Sender.Times()
         #endif
-        _sender = StateObject(wrappedValue: Sender(phone: ThisPhone(), config: config))
+        _sender = StateObject(wrappedValue: Sender(phone: ThisPhone(), config: config, times: times))
     }
 
     var body: some Scene {
