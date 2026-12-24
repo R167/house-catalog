@@ -67,6 +67,8 @@ enum CaptureSettings {
         static let placesPerSecond = 10.0
         /// A camera cannot move or turn farther than this plus the speed times the time: ARKit has corrected its map. Lower takes a quick hand for a correction.
         static let jumpMeters: Float = 0.10, jumpMetersPerSecond: Float = 3, jumpRadians: Float = 0.15, jumpRadiansPerSecond: Float = 8
+        /// Two frames farther apart than this are not compared. As a walk starts, no frame comes for 0.25 to 0.35 s, so it has to be longer than that.
+        static let jumpGapSeconds = 1.0
         /// After an interruption, for ARKit to find the old place again. Then a new world begins, whose places cannot be compared with the old ones.
         static let findAgainSeconds = 20.0
     }

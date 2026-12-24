@@ -401,8 +401,8 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
 
     static func sessions() -> [URL] { Finalizer.sessions(in: root) }
 
-    private func log(_ type: String, _ detail: String? = nil, still: String? = nil, T: simd_float4x4? = nil, before: simd_float4x4? = nil, hit: Hit? = nil, utc: Bool = false) {
-        writer?.append(Event(t: now(), type: type, world: world, detail: detail, still: still, T: T?.rows, T_before: before?.rows, hit: hit,
+    private func log(_ type: String, _ detail: String? = nil, still: String? = nil, T: simd_float4x4? = nil, before: simd_float4x4? = nil, hit: Hit? = nil, utc: Bool = false, uptime: Double? = nil) {
+        writer?.append(Event(t: uptime.map { $0 - t0 } ?? now(), type: type, world: world, detail: detail, still: still, T: T?.rows, T_before: before?.rows, hit: hit,
                              utc: utc ? ISO8601DateFormatter.stamp(Date()) : nil), to: "events.jsonl")
     }
 
@@ -753,7 +753,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         if let last = lastFrame, t > last.t {
             let dt = Float(t - last.t)
             speed = (0.7 * speed.linear + 0.3 * Geometry.distance(T, last.T) / dt, 0.7 * speed.angular + 0.3 * Geometry.angle(T, last.T) / dt)
-            if normal, PoseJump.isJump(last.T, T, dt: t - last.t) { log("pose_jump", "the map was corrected", T: T, before: last.T) }
+            if PoseJump.isJump(last.T, T, dt: t - last.t, tracking: tracking) { log("pose_jump", "the map was corrected", T: T, before: last.T, uptime: t) }      // the frame's time, as in the path: it may come late
         }
         lastFrame = (t, T)
         if let by = relocalizeBy, t > by, tracking.reason == "relocalizing" { newWorld("relocalization_failed"); return }

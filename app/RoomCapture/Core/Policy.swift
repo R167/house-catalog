@@ -81,9 +81,10 @@ enum StorageLevel: String {
 
 /// A camera cannot really move this far between two frames: the world frame was corrected under it.
 enum PoseJump {
-    static func isJump(_ a: simd_float4x4, _ b: simd_float4x4, dt: Double) -> Bool {
-        guard dt > 0, dt < 0.2 else { return false }
+    /// `tracking`: at `b`. While ARKit begins, its first place is a guess that it corrects at once; when it is lost or shaken, no place counts.
+    static func isJump(_ a: simd_float4x4, _ b: simd_float4x4, dt: Double, tracking: Tracking) -> Bool {
         let set = CaptureSettings.Path.self
+        guard dt > 0, dt < set.jumpGapSeconds, tracking.state == "normal" || tracking.reason == "initializing" else { return false }
         return Geometry.distance(a, b) > set.jumpMeters + set.jumpMetersPerSecond * Float(dt) || Geometry.angle(a, b) > set.jumpRadians + set.jumpRadiansPerSecond * Float(dt)
     }
 }

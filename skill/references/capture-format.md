@@ -71,7 +71,7 @@ A world id (`w-1a2b3c4d`) names one coordinate frame. **Positions in different w
 
 - An interruption (call, app switch, lock) during a walk: ARKit tries to find its place again for 20 s. If it does, event `relocalized`, same world. If not, event `world_begin` with a new id and reason `relocalization_failed`.
 - A still taken while tracking was not `normal` has `placement_trusted: false`: good for size, not for place.
-- `pose_jump`: the pose moved further than a person could between two frames, because the map was corrected. `T_before` and `T` give both sides. `poses.jsonl` is as tracked at the time and keeps such steps.
+- `pose_jump`: the pose moved further than a person could between two frames, because the map was corrected. `T_before` and `T` give both sides, and `t` is that of the second. Builds up to 2026.1223.2 miss one in the first half second of a walk. `poses.jsonl` is as tracked at the time and keeps such steps.
 
 `mesh.ply` holds all worlds; the vertex property `world` is the index in `session.json` `worlds`.
 

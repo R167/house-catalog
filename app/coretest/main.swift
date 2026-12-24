@@ -477,7 +477,12 @@ check("not while swinging", !p.wants(t: 2.5, T: at(1), blur: nil, angularSpeed: 
 check("swinging is accepted when overdue", p.wants(t: 5, T: at(1), blur: nil, angularSpeed: 0.9, trackingNormal: true))
 check("not while standing still", !p.wants(t: 60, T: at(0.02), blur: nil, angularSpeed: 0, trackingNormal: true))
 check("storage levels", StorageLevel(freeBytes: 1_000_000_000) == .low && StorageLevel(freeBytes: 1) == .critical && StorageLevel(freeBytes: 9_000_000_000) == .ok)
-check("walking is no pose jump, a correction is", !PoseJump.isJump(at(0), at(0.03), dt: 1 / 60) && PoseJump.isJump(at(0), at(0.3), dt: 1 / 60))
+do {
+    func jumps(_ meters: Float, _ dt: Double, _ reason: String? = nil) -> Bool { PoseJump.isJump(at(0), at(meters), dt: dt, tracking: Tracking(state: reason == nil ? "normal" : "limited", reason: reason)) }
+    check("walking is no pose jump, a correction is", !jumps(0.03, 1 / 60) && jumps(0.3, 1 / 60))
+    check("nor is it in the pause of the camera as a walk starts, and a correction then is one", !jumps(0.5, 0.33) && jumps(1.8, 0.33))
+    check("also while ARKit begins, but not when it is lost, nor after a long gap", jumps(1.8, 0.33, "initializing") && !jumps(1.8, 0.33, "relocalizing") && !jumps(1.8, 1 / 60, "excessive_motion") && !jumps(9, 1.5))
+}
 
 print("what gives way, and when")
 do {
