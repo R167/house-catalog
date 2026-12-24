@@ -226,9 +226,15 @@ final class SendTests: XCTestCase {
         button("Help").tap(); button("Settings").tap()
         let map = app.switches["Show a map after each walk"]; XCTAssertTrue(map.shows(30) && map.value as? String == "0"); shot("60-settings")
         map.switches.firstMatch.tap(); XCTAssertEqual(map.value as? String, "1")
+        let close = app.switches["Show a close-up after each photo"]; XCTAssertTrue(close.shows(30) && close.value as? String == "0")
+        close.switches.firstMatch.tap(); XCTAssertEqual(close.value as? String, "1"); shot("64-settings-close-up")
         app.navigationBars["Settings"].buttons.firstMatch.tap(); button("Done").tap()
         button("Start walk").tap(); see("Recording"); XCTAssertTrue(app.buttons["Capture"].shows(30))
-        button("Stop").tap(); see(title)
+        let photo = app.images["Close-up of the photo"]; XCTAssertFalse(photo.exists)
+        app.buttons["Capture"].tap(); XCTAssertTrue(photo.shows(30)); see("5 captured"); shot("65-close-up")
+        XCTAssertLessThan(photo.frame.maxY, app.buttons["Capture"].frame.minY); XCTAssertGreaterThan(photo.frame.minY, app.buttons["Capture"].frame.minY / 2 + 22)       // the crosshair stays free
+        app.buttons["Capture"].tap(); see("6 captured"); XCTAssertTrue(photo.shows(30))      // the next tap does not wait for it
+        button("Stop").tap(); see(title); XCTAssertFalse(photo.exists)
         XCTAssertTrue(text("Recording").exists && !app.buttons["Stop"].exists && !app.buttons["Capture"].isHittable)
         XCTAssertTrue(app.otherElements["Map of this walk"].exists || app.images["Map of this walk"].exists || text("Map of this walk").exists); shot("61-map")
         button("Keep going").tap(); gone(title); XCTAssertTrue(app.buttons["Capture"].takesTaps(30)); shot("62-dots")

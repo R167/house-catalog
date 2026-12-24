@@ -194,6 +194,10 @@ do {
     }
     check("untouched, and with one that an update took away: 8 MP and 1440 x 1080", made(nil, nil) == [3264, 1080, 4_500_000] && made("huge", "8k") == [3264, 1080, 4_500_000] && RecordedSettings() == .chosen(in: d))
     check("the others", made("large", "small") == [4032, 720, 2_475_000] && made("standard", "large") == [3264, 1440, 6_900_000])
+    d.set(true, forKey: "closeUpAfterPhoto")
+    let on = RecordedSettings.chosen(in: d).photo.close_up, before17 = try? json.decode(RecordedSettings.Photo.self, from: Data(#"{"format":"heic","longest_px":3264,"quality":0.7,"jpeg_quality":0.9,"thumbnail":true}"#.utf8))
+    d.removeObject(forKey: "closeUpAfterPhoto")
+    check("whether close-ups are on, off at first; a capture from before says nothing of it, and is read", on == true && RecordedSettings.chosen(in: d).photo.close_up == false && before17 != nil && before17?.close_up == nil)
     // The recorder uses what session.json says, though somebody picks another meanwhile.
     let base = FileManager.default.temporaryDirectory.appendingPathComponent("picks-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: base) }
@@ -281,6 +285,9 @@ do {
     }
     check("8 MP, a smaller one as it is, and one of another shape", (sw, sh) == (3264, 2448) && Photo.size(1920, 1440, most: 3264) == (1920, 1440) && Photo.size(3024, 4032, most: 3264) == (2448, 3264) && Photo.size(4224, 2376, most: 3264) == (3264, 1836)
           && Photo.picture(small(), most: 3264).extent.size == CGSize(width: 640, height: 480))
+    // Upright on the screen, the light quarter is at the upper right, and the middle of the photo is where it ends. A third of 2448, and 7/12 of that.
+    let close = Photo.closeUp(of: pixels, most: 3264).flatMap { Photo.jpeg(CIImage(cgImage: $0)) }.map(look)
+    check("the close-up is the middle of the photo as it is saved, as the screen shows it", close.map { $0.size == [816, 476] && $0.corners == [false, true, false, false] } ?? false, "\(String(describing: close))")
     let whole = Photo.file("stills/0003", of: pixels, most: PhotoSize.large.longestPixels)!
     check("12 MP as the camera gave it", look(whole.data).size == [4032, 3024], "\(look(whole.data))")
     // The spot is where the camera of the saved size sees it: to a fraction of a pixel, in either format.
@@ -864,6 +871,25 @@ do {
     check("a press meanwhile does nothing, and letting go twice ends it once", p.log == ["over 0.1", "on 0.4", "off 3.0", "over 3.0"], "\(p.log)")
     p = Held(); p.h.press(talk: true); check("for who cannot hold it, the sound begins at once", p.log == ["on 0.0"])
     check("of many words the last ones show", HoldToTalk.end(of: "one two three four", 9) == "\u{2026} four" && HoldToTalk.end(of: "one two", 9) == "one two")
+}
+
+print("the close-up after a photo")
+do {
+    func picture(_ width: Int) -> CGImage { CGContext(data: nil, width: width, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!.makeImage()! }
+    /// Pictures are told apart by their width; 0 is none.
+    final class Shown {
+        var t = 0.0, due: [(Double, () -> Void)] = [], log: [String] = []
+        lazy var c = PhotoCheck(later: { s, run in self.due.append((self.t + s, run)) }, show: { self.log.append("\($0?.width ?? 0) at \(self.t)") })
+        func clock(_ to: Double) { while let n = due.indices.filter({ due[$0].0 <= to }).min(by: { due[$0].0 < due[$1].0 }) { let d = due.remove(at: n); t = d.0; d.1() }; t = to }
+    }
+    var s = Shown(), a = s.c.pressed(); s.clock(1); s.c.taken(a, picture(1)); s.clock(60)
+    check("it shows once the photo is there, for two seconds", s.log == ["1 at 1.0", "0 at 3.0"], "\(s.log)")
+    s = Shown(); a = s.c.pressed(); s.c.taken(a, picture(1)); s.clock(1.5); var b = s.c.pressed(); s.clock(1.75); s.c.taken(b, picture(2)); s.clock(60)
+    check("the next tap takes it away, and the next one has its full time", s.log == ["1 at 0.0", "0 at 1.5", "2 at 1.75", "0 at 3.75"], "\(s.log)")
+    s = Shown(); a = s.c.pressed(); b = s.c.pressed(); s.c.taken(a, picture(1)); s.c.taken(b, picture(2)); s.clock(60)
+    check("of two quick taps only the last one shows", s.log == ["2 at 0.0", "0 at 2.0"], "\(s.log)")
+    s = Shown(); a = s.c.pressed(); s.c.close(); s.c.taken(a, picture(1)); s.clock(60)
+    check("nor one that comes after Stop", s.log.isEmpty, "\(s.log)")
 }
 
 print("a microphone that fails or is taken away")

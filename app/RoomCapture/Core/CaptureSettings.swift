@@ -20,6 +20,15 @@ enum CaptureSettings {
         static let mostFramesHeld = 3
     }
 
+    /// What shows for a moment after Capture, when it is on in Settings.
+    enum CloseUp {
+        /// Longer covers the camera's picture while the person looks for the next thing.
+        static let seconds = 2.0
+        /// Of the width of the photo, as the screen shows it, and the width to the height. A third is twice as large as on the camera screen, and each pixel of
+        /// the photo is still about one of the screen: more shows no more. From a foot away it is a label 4 inches wide.
+        static let share = 1.0 / 3, shape = 12.0 / 7
+    }
+
     enum Video {
         /// The phone encodes it in hardware. Another one costs heat, and the reader takes only HEVC and H.264.
         static let codec = AVVideoCodecType.hevc
@@ -235,6 +244,7 @@ struct RecordedSettings: Codable, Equatable {
     struct Photo: Codable, Equatable {
         var format = "heic", longest_px = PhotoSize.atFirst.longestPixels, quality = CaptureSettings.Photo.heicQuality, jpeg_quality = CaptureSettings.Photo.jpegQuality
         var thumbnail = CaptureSettings.Photo.embedsThumbnail
+        var close_up: Bool? = Setting.closeUp.isOnAtFirst       // shown after each photo; nil before format 1.7
     }
     struct Video: Codable, Equatable {
         var codec = CaptureSettings.Video.codec.rawValue, pictures_per_s = CaptureSettings.Video.picturesPerSecond, bits_per_s = VideoSize.atFirst.bitsPerSecond
@@ -254,9 +264,9 @@ struct RecordedSettings: Codable, Equatable {
     }
     var photo = Photo(), video = Video(), depth = Depth(), mesh = Mesh(), path = Path(), compass: Compass? = Compass(), sound = Sound(), automatic_photos = Automatic(), pins = Pins()
 
-    init(photo size: PhotoSize = .atFirst, video film: VideoSize = .atFirst) {
-        photo.longest_px = size.longestPixels
+    init(photo size: PhotoSize = .atFirst, video film: VideoSize = .atFirst, closeUp: Bool = Setting.closeUp.isOnAtFirst) {
+        (photo.longest_px, photo.close_up) = (size.longestPixels, closeUp)
         (video.tallest_px, video.bits_per_s) = (film.tallestPixels, film.bitsPerSecond)
     }
-    static func chosen(in defaults: UserDefaults = .standard) -> Self { .init(photo: .chosen(in: defaults), video: .chosen(in: defaults)) }
+    static func chosen(in defaults: UserDefaults = .standard) -> Self { .init(photo: .chosen(in: defaults), video: .chosen(in: defaults), closeUp: Setting.closeUp.isOn(in: defaults)) }
 }

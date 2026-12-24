@@ -25,6 +25,15 @@ enum Photo {
             .cropped(to: CGRect(x: 0, y: 0, width: to.width, height: to.height))
     }
 
+    /// The middle of the photo at the size it is saved in, turned as the camera screen shows it: the sensor lies on its side, and the screen does not turn.
+    static func closeUp(of pixels: CVPixelBuffer, most: Int) -> CGImage? {
+        typealias Set = CaptureSettings.CloseUp
+        let photo = picture(pixels, most: most), all = photo.extent
+        let across = (all.height * Set.share).rounded(), down = (across / Set.shape).rounded()
+        let part = photo.cropped(to: CGRect(x: (all.midX - down / 2).rounded(), y: (all.midY - across / 2).rounded(), width: down, height: across)).oriented(.right)
+        return context.createCGImage(part, from: part.extent)
+    }
+
     /// The file's name without its ending, and the picture as it goes to the disk. Unrotated, as the sensor gave it, so pixels match the
     /// intrinsics. No photo is lost for want of an encoder: iOS can take the one for HEIC away. nil only when neither format can be made.
     static func file(_ stem: String, of pixels: CVPixelBuffer, most: Int, heic: (CIImage) -> Data? = heic) -> (name: String, data: Data)? {

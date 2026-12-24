@@ -12,11 +12,14 @@ struct SettingsView: View {
                 SettingSwitch("Show a map after each walk", .map)
             } header: { Text("Walks") } footer: { Text("See what you scanned, and go back for what you missed.") }
             Section {
+                SettingSwitch("Show a close-up after each photo", .closeUp)
+            } header: { Text("Photos and video") } footer: { Text("For two seconds, see up close what was under the crosshair. If you can\u{2019}t read a label, take it again.") }
+            Section {
                 Picker("Photo size", selection: $photo) {
                     Text("Standard, 8 MP").tag(PhotoSize.standard)
                     Text("Large, 12 MP").tag(PhotoSize.large)
                 }
-            } header: { Text("Photos and video") } footer: { Text("About \(photo.megabytesPerPhoto.formatted()) MB per photo.") }
+            } footer: { Text("About \(photo.megabytesPerPhoto.formatted()) MB per photo.") }
             Section {
                 Picker("Video size", selection: $video) {
                     Text("Small, 960 \u{00D7} 720").tag(VideoSize.small)

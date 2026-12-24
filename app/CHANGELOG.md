@@ -6,6 +6,10 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- "Show a close-up after each photo", in Settings: for two seconds after you tap Capture or Take photo, see up close what was under the crosshair. If you can't read a label, take it again. Off at first.
+
 ### Fixed
 
 - When a capture was moved to another house in the catalog, Captures shows the house it is in now, and "Upload again" sends it there. If that house isn't shared with you, the app says so. Before, it said that the capture was deleted.

@@ -1,7 +1,7 @@
 // The rows written to disk. Field names are the file format; the format description explains them (references/capture-format.md of the skill house-capture).
 import Foundation
 
-let formatVersion = 1, formatMinor = 6
+let formatVersion = 1, formatMinor = 7
 
 struct SessionInfo: Codable {
     var format = formatVersion

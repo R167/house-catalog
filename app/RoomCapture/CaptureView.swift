@@ -47,8 +47,10 @@ struct CaptureView: View {
                     if engine.mode == .walk { WalkRow(hint: $hint) }
                     Spacer()
                     SendLine(walking: engine.mode == .walk)
-                    if let d = engine.distance { Text(unit.text(d)).font(.headline.monospacedDigit()).padding(.horizontal, 10).padding(.vertical, 4).background(.black.opacity(0.5), in: .capsule) }
-                    if !engine.said.isEmpty { Text(engine.said).font(.callout).lineLimit(2).padding(8).background(.black.opacity(0.5), in: .rect(cornerRadius: 8)) }
+                    if let c = engine.closeUp { CloseUp(picture: c) } else {
+                        if let d = engine.distance { Text(unit.text(d)).font(.headline.monospacedDigit()).padding(.horizontal, 10).padding(.vertical, 4).background(.black.opacity(0.5), in: .capsule) }
+                        if !engine.said.isEmpty { Text(engine.said).font(.callout).lineLimit(2).padding(8).background(.black.opacity(0.5), in: .rect(cornerRadius: 8)) }
+                    }
                 }
                 .padding(12)
                 // Larger than this, the lines would cover the aiming mark and push the word off the Stop button.
@@ -205,6 +207,17 @@ private struct SendLine: View {
             Text(text).font(.subheadline).foregroundStyle(sender.hold == .walk || sender.hold == .wifi ? .white : .yellow)
                 .padding(.horizontal, 10).padding(.vertical, 4).background(.black.opacity(0.5), in: .rect(cornerRadius: 8)).allowsHitTesting(false)
         }
+    }
+}
+
+/// Between the crosshair and the big button: it hides neither, and takes no tap.
+private struct CloseUp: View {
+    let picture: CGImage
+    var body: some View {
+        Image(picture, scale: 1, label: Text("Close-up of the photo")).resizable().scaledToFit()
+            .overlay(alignment: .bottom) { Text("Blurry? Take it again.").font(.subheadline.bold()).padding(.horizontal, 10).padding(.vertical, 4).background(.black.opacity(0.6), in: .capsule).padding(6) }
+            .clipShape(.rect(cornerRadius: 12)).overlay { RoundedRectangle(cornerRadius: 12).stroke(.white, lineWidth: 2) }
+            .allowsHitTesting(false)
     }
 }
 

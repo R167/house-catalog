@@ -36,6 +36,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     @Published private(set) var paused = false      // a call, or another app: ARKit gives no frames
     @Published private(set) var hint = ""
     @Published private(set) var map: ScanMap? { didSet { if oldValue != nil, map == nil { rest() } } }     // after Stop, while the walk still records
+    @Published private(set) var closeUp: CGImage?   // of the photo just taken, for a moment
     @Published private(set) var resting = false     // the map has just closed: see `restSeconds`
     @Published var finishing: Set<String> = []      // sessions still being wrapped up
     /// Told before a walk begins, and once it is saved: nothing else may take the disk, the memory or the radio then.
@@ -99,6 +100,13 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         },
         show: { [weak self] m in self?.map = m; self?.hint = ""; self?.guide?.answered("none") },
         finish: { [weak self] in MainActor.assumeIsolated { self?.finishWalk() } })
+    private lazy var check = PhotoCheck(later: { s, run in
+            #if DEBUG && targetEnvironment(simulator)
+            let s = s * Staged.patience
+            #endif
+            DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: run)
+        },
+        show: { [weak self] in self?.closeUp = $0 })
     /// A single photo: when it is over, and the sound while its button is held.
     @MainActor private(set) lazy var hold = HoldToTalk(later: { s, run in DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: run) },
         record: { [weak self] in MainActor.assumeIsolated { self?.startTalk() ?? false } },
@@ -122,7 +130,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     private var photoDeadline: Double?
 
     /// A still that was asked for. It knows its own session, so one pressed just before Stop is still saved.
-    private struct Pending { var id: String; var kind: String; var frame: ARFrame?; var press: Press?; var writer: SessionWriter; var t0: Double }
+    private struct Pending { var id: String; var kind: String; var frame: ARFrame?; var press: Press?; var check: Int?; var writer: SessionWriter; var t0: Double }
     private var pending: [Pending] = []
     private var capturing: UUID?
     private var dirty: Set<UUID> = []               // mesh chunks changed since the last save
@@ -242,6 +250,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     /// `hold.release()` has to follow. `talk`: with sound from the start, for who cannot hold the button.
     @MainActor func takePhoto(talk: Bool = false) {
         guard mode == .idle, camera.isOn else { return }
+        check.close()
         #if DEBUG && targetEnvironment(simulator)
         if Staged.on { return stagedPhoto(talk) }
         #endif
@@ -271,6 +280,9 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
 
     func mark() {
         press.impactOccurred(intensity: 1)
+        #if DEBUG && targetEnvironment(simulator)
+        if Staged.on { marks += 1; return stagedCloseUp() }
+        #endif
         guard let frame = currentFrame, writer != nil else { result.notificationOccurred(.error); return }
         marks += 1
         request("mark", frame)
@@ -280,6 +292,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     @MainActor func stopWalk() {
         guard mode == .walk, !stopping.open else { return }
         press.impactOccurred()
+        check.close()
         stopping.stop(find: Setting.map.isOn ? guide?.map : nil)
     }
 
@@ -309,6 +322,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     @MainActor private func finishWalk() {
         guard mode == .walk else { return }
         stopping.close()
+        check.close()
         (map, hint, paused) = (nil, "", false)
         Awake.keep("walk", false)
         mode = .idle
@@ -514,6 +528,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         nextID += 1
         var p = Pending(id: id, kind: kind, frame: pending.count < CaptureSettings.Photo.mostFramesHeld ? frame : nil, writer: w, t0: t0)
         if kind != "context" {
+            p.check = Setting.closeUp.isOn ? check.pressed() : nil
             // On disk before the photo is: even a kill in the next instant keeps where and when the button was pressed.
             let hits = (session.centerHits(frame) + depthHit(frame)).filter(\.isUsable)
             let hit = hits.first { $0.source == "depth" } ?? hits.first
@@ -596,7 +611,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         // ARKit moves this anchor when it corrects its map, which tells us afterwards where the camera really was.
         session.add(anchor: ARAnchor(name: "still-\(id)-\(w.dir.lastPathComponent)", transform: cam.T))
 
-        let pixels = photo.capturedImage, meshes = (session.currentFrame ?? photo).anchors.compactMap { $0 as? ARMeshAnchor }
+        let pixels = photo.capturedImage, check = p.check, meshes = (session.currentFrame ?? photo).anchors.compactMap { $0 as? ARMeshAnchor }
         w.perform { [weak self] w in
             var row = row
             do {
@@ -618,6 +633,8 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
                 try w.writeNow(json: row, to: "stills/\(id).json")
                 try w.appendNow(Event(t: row.t, type: "still", world: world, detail: kind, still: id), to: "events.jsonl")
                 DispatchQueue.main.async { self?.saved(kind, ok: true) }
+                // Last, when all of the photo is on disk. It takes some milliseconds, and without one nothing is shown.
+                if let check, let c = autoreleasepool(invoking: { Photo.closeUp(of: pixels, most: most) }) { DispatchQueue.main.async { self?.check.taken(check, c) } }
             } catch {
                 DispatchQueue.main.async { self?.saved(kind, ok: false) }
                 throw error
@@ -657,6 +674,12 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         cameraLog += " photo"
         hold.press(talk: talk)
         hold.photoTaken()
+        stagedCloseUp()
+    }
+    /// As after a photo of an invented label.
+    private func stagedCloseUp() {
+        guard Setting.closeUp.isOn, let c = Photo.closeUp(of: Staged.label(), most: PhotoSize.chosen().longestPixels) else { return }
+        check.taken(check.pressed(), c)
     }
     #endif
 

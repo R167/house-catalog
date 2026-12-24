@@ -32,6 +32,24 @@ enum Staged {
         return c
     }
 
+    /// What the sensor gives of a label in the middle of the picture, with the phone upright.
+    static func label() -> CVPixelBuffer {
+        var b: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 4032, 3024, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &b)
+        CVPixelBufferLockBaseAddress(b!, [])
+        defer { CVPixelBufferUnlockBaseAddress(b!, []) }
+        let c = CGContext(data: CVPixelBufferGetBaseAddress(b!), width: 4032, height: 3024, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(b!), space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                          bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
+        c.setFillColor(gray: 0.45, alpha: 1); c.fill(CGRect(x: 0, y: 0, width: 4032, height: 3024))
+        c.concatenate(CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 4032, ty: 0))          // from here on as the screen shows it, 3024 wide, y up
+        c.setFillColor(gray: 0.95, alpha: 1); c.fill(CGRect(x: 1062, y: 1806, width: 900, height: 420))
+        for (n, line) in ["14  Kitchen outlets", "16  Dishwasher", "18  Spare"].enumerated() {
+            c.textPosition = CGPoint(x: 1110, y: 2116 - 130 * CGFloat(n))
+            CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: line, attributes: [.font: UIFont.systemFont(ofSize: 84), .foregroundColor: UIColor.black])), c)
+        }
+        return b!
+    }
+
     /// Before anything else looks at the files.
     static func begin() {
         guard on else { return }
