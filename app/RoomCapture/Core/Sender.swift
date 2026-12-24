@@ -534,7 +534,6 @@ final class Sender: ObservableObject {
                 guard mayUpload else { continue }
                 (hold, step) = (nil, .packing(0))
                 var s = try await uploader.send(next, site: site.id, name: names.name(id), attempt: old.map { ($0.attempt ?? 1) + 1 } ?? 1) { p in Task { @MainActor in if self.isSending(id) { self.step = p; self.askOnce(p, next) } } }
-                if let old, old.id == s.id, s.lost { throw SendError.refused("The catalog still has only the damaged file.") }        // it takes no second copy of one that was moved
                 s.house = sites.first { $0.id == s.site }?.name
                 log.set(id, .sent(s, at: Date()))
                 queue.removeAll { $0 == next }

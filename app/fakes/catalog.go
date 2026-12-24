@@ -370,8 +370,16 @@ func (f *fakes) finish(who, key, mine string, body []byte) (int, any) {
 
 var prefixes = map[string]string{"capture": "CP", "photo": "PH", "document": "DC"}
 
-// The real catalog's words, without the code of what it has when that is in a house that the person does not see.
 const alreadySaved = "this was already saved"
+
+// elsewhere refuses what is there already, in a house that the person does not see. An old catalog has only the words.
+func (f *fakes) elsewhere() (int, any) {
+	status, v := refusal(409, "conflict", alreadySaved)
+	if !f.old {
+		v.(map[string]any)["code"] = "saved_elsewhere"
+	}
+	return status, v
+}
 
 // save makes the record of a file, or says what it made for the same key.
 func (f *fakes) save(who, key, sum string, size int, up upload) (int, any) {
@@ -383,7 +391,7 @@ func (f *fakes) save(who, key, sum string, size int, up upload) (int, any) {
 		case had.who != who:
 			return refusal(409, "conflict", "someone else has used that Idempotency-Key; use a new one")
 		case !sees:
-			return refusal(409, "conflict", alreadySaved)
+			return f.elsewhere()
 		case had.hash != hash:
 			status, v := refusal(409, "conflict", "this was already saved, before what you changed since")
 			v.(map[string]any)["conflicts"] = []any{map[string]any{"entity": had.e.summary(), "code": "already_saved", "message": "saved as " + had.e.Code, "changeset_id": had.id, "actor": had.who}}
@@ -458,13 +466,14 @@ func (f *fakes) save(who, key, sum string, size int, up upload) (int, any) {
 		v.(map[string]any)["errors"] = problems
 		return status, v
 	}
-	// A capture that was moved is taken again in neither of its two houses.
+	// A capture that was moved is taken again in neither of its two houses, but where it is now if it cannot be read there.
 	for _, e := range f.entities {
-		if up.Type == "capture" && e.from != "" && e.Gone == nil && e.Attrs["sha256"] == sum && (site == e.from || site == e.Site) {
-			status, v := refusal(409, "conflict", alreadySaved)
-			if _, sees := f.find(e.ID); sees {
-				v.(map[string]any)["conflicts"] = []any{map[string]any{"entity": e.summary(), "code": "already_saved", "message": "saved as " + e.Code}}
+		if up.Type == "capture" && e.from != "" && e.Gone == nil && e.Attrs["sha256"] == sum && (site == e.from || site == e.Site && f.reads[e.Code] != "unread") {
+			if _, sees := f.find(e.ID); !sees {
+				return f.elsewhere()
 			}
+			status, v := refusal(409, "conflict", alreadySaved)
+			v.(map[string]any)["conflicts"] = []any{map[string]any{"entity": e.summary(), "code": "already_saved", "message": "saved as " + e.Code}}
 			return status, v
 		}
 	}

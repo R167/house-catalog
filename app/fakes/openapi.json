@@ -848,6 +848,9 @@
      "seconds": {
       "type": "number"
      },
+     "single": {
+      "type": "boolean"
+     },
      "marks": {
       "type": "array",
       "items": {
@@ -905,6 +908,9 @@
      "turn": {
       "type": "integer"
      },
+     "note": {
+      "type": "string"
+     },
      "said": {
       "type": "string"
      },
@@ -934,6 +940,9 @@
      },
      "no_distance": {
       "type": "string"
+     },
+     "camera": {
+      "$ref": "#/components/schemas/MarkCamera"
      },
      "state": {
       "$ref": "#/components/schemas/MarkState"
@@ -985,6 +994,9 @@
      },
      "source": {
       "type": "string"
+     },
+     "moved": {
+      "type": "boolean"
      },
      "reverts": {
       "type": "integer",
@@ -1251,6 +1263,9 @@
      "message": {
       "type": "string"
      },
+     "code": {
+      "type": "string"
+     },
      "errors": {
       "type": "array",
       "items": {
@@ -1411,6 +1426,40 @@
      "link",
      "direction",
      "other"
+    ]
+   },
+   "MarkCamera": {
+    "type": "object",
+    "properties": {
+     "pose": {
+      "type": "array",
+      "items": {
+       "type": "number"
+      }
+     },
+     "focal": {
+      "type": "number"
+     },
+     "x": {
+      "type": "number"
+     },
+     "y": {
+      "type": "number"
+     },
+     "width": {
+      "type": "integer"
+     },
+     "height": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "pose",
+     "focal",
+     "x",
+     "y",
+     "width",
+     "height"
     ]
    },
    "MarkState": {

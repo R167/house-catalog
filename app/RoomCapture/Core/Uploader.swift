@@ -81,6 +81,7 @@ final class Uploader: @unchecked Sendable {
         var kind: String?
         var reason, allow_url: String?      // from the login in front of the catalog, see IAPConfig.ownerPage
         var message: String?
+        var code: String?           // saved_elsewhere: it has the file, where the person does not see it
         var errors: [Problem]?      // what is wrong with it; the message then only counts them
         struct Problem: Decodable { var message: String }
         var conflicts: [Conflict]?
@@ -387,8 +388,8 @@ final class Uploader: @unchecked Sendable {
 
     private static func refusal(_ status: Int, _ data: Data) -> String {
         let r = try? JSONDecoder().decode(Refusal.self, from: data), why = r?.errors?.map(\.message).joined(separator: "; ") ?? ""
-        // Without a word on where it is: it was moved to a house that the person does not see. Only the sentence tells it from another conflict.
-        if status == 409, r?.conflicts?.isEmpty != false, r?.message == "this was already saved" { return elsewhere }
+        // TODO(app): the sentence is for a catalog from before the code; without it once a build with the code is out.
+        if status == 409, r?.code == "saved_elsewhere" || r?.conflicts?.isEmpty != false && r?.message == "this was already saved" { return elsewhere }
         if let m = why.isEmpty ? r?.message : why, !m.isEmpty { return "The catalog didn\u{2019}t accept the upload: \(m)" }
         return "The catalog didn\u{2019}t accept the upload (\(status))."
     }

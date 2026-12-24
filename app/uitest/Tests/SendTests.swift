@@ -109,7 +109,10 @@ final class SendTests: XCTestCase {
         delete("Walk"); see("Not deleted. The catalog can\u{2019}t read this walk."); XCTAssertTrue(button("Delete anyway").exists && row("Walk").exists); shot("12-not-deleted")
         button("Upload again, Walk").tap(); see("CP-4", 30); see("All 3 uploaded")
 
+        control("move=CP-4&sites=1")                            // to the cabin, which is not shared any more
         app.terminate(); start(fresh: false)                    // the Keychain and what is known to be sent
+        see("Moved to a house that isn\u{2019}t shared with you."); shot("14-moved-out-of-sight")
+        control("sites=2"); button("Done").tap(); button("Captures").tap(); see("Uploaded to Example Cabin, CP-4"); shot("15-moved")
         button("All 3 uploaded").tap(); see("you@example.com"); app.swipeUp()
         button("Sign out").tap(); see("Sign out?"); shot("13-sign-out")
         app.buttons.matching(identifier: "Sign out").allElementsBoundByIndex.last!.tap()

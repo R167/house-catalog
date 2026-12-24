@@ -496,14 +496,8 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
         try await control("move=CP-2")
         check("the phone does not know of the move yet", a.sender.sent(walk)?.lost == true && a.sender.sent(walk)?.site == "site_a")
         a.sender.sendAgain(a.dir(walk))
-        await until("the same file is not taken twice, and the row says why") { a.sender.queue.isEmpty && a.sender.sent(walk)?.why == "The catalog still has only the damaged file." }
-        check("it stays to be sent again", try await codes() == ["CP-1", "CP-2"] && a.sender.lost == 1)
-        let more = a.dir(walk).appendingPathComponent("new.txt")
-        try Data("x".utf8).write(to: more)
-        a.sender.sendAgain(a.dir(walk))
-        await until("another file goes") { a.sender.queue.isEmpty && a.sender.sent(walk)?.code == "CP-3" }
-        check("to the house that the walk is in now", a.sender.sent(walk)?.site == "site_b" && a.sender.sent(walk)?.house == "Example Cabin" && a.sender.sent(walk)?.lost == false)
-        try FileManager.default.removeItem(at: more)
+        await until("the same file is taken again") { a.sender.queue.isEmpty && a.sender.sent(walk)?.code == "CP-3" }
+        check("in the house that the walk is in now", a.sender.sent(walk)?.site == "site_b" && a.sender.sent(walk)?.house == "Example Cabin" && a.sender.sent(walk)?.lost == false)
 
         // Out of the person's sight, and nobody told the phone.
         try await control("unread=CP-3"); _ = await a.sender.confirmed()
@@ -519,6 +513,9 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
         await until("signed in") { a.sender.account.ready }
         a.send(photo3)
         await until("it is not said to be deleted") { a.sender.queue.isEmpty && a.sender.failed(photo3) == Uploader.elsewhere }
+        try await control("old=1"); a.send(photo3)
+        check("tried again", a.sender.isQueued(photo3) && a.sender.failed(photo3) == nil)
+        await until("nor by a catalog that has only the words") { a.sender.queue.isEmpty && a.sender.failed(photo3) == Uploader.elsewhere }
         a.end(all)
     }
 
