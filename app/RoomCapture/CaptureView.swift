@@ -55,7 +55,8 @@ struct CaptureView: View {
             }
             controls
         }
-        .accessibilityHidden(engine.map != nil)
+        .allowsHitTesting(engine.map == nil && !engine.resting)
+        .accessibilityHidden(engine.map != nil || engine.resting)
         .overlay(alignment: .bottom) {
             if let map = engine.map {
                 ZStack {

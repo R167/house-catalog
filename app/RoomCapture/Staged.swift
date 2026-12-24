@@ -11,6 +11,7 @@ import UIKit
 ///   MAY=1          the camera and the microphone are allowed, whatever iOS says; ASK=1: neither was asked for yet, and Continue on
 ///                  the welcome screen allows both without iOS
 ///   HOUSE=1        a walk is one through the invented house of Core/, with its dots; one room is only seen from its door
+///   REST=1         after the map the buttons under it rest for as long as the test needs, however busy the Mac is
 ///   CELLULAR=1     as if there were no Wi-Fi
 ///   CAMERA=1       shows every start and stop of the camera
 enum Staged {

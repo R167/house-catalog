@@ -35,7 +35,8 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     @Published private(set) var microphoneOff = false       // refused: walks are recorded without sound
     @Published private(set) var paused = false      // a call, or another app: ARKit gives no frames
     @Published private(set) var hint = ""
-    @Published private(set) var map: ScanMap?     // after Stop, while the walk still records
+    @Published private(set) var map: ScanMap? { didSet { if oldValue != nil, map == nil { rest() } } }     // after Stop, while the walk still records
+    @Published private(set) var resting = false     // the map has just closed: see `restSeconds`
     @Published var finishing: Set<String> = []      // sessions still being wrapped up
     /// Told before a walk begins, and once it is saved: nothing else may take the disk, the memory or the radio then.
     @MainActor var walking: ((Bool) -> Void)?
@@ -294,6 +295,15 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         press.impactOccurred()
         guide?.answered("done")
         stopping.end()
+    }
+
+    private func rest() {
+        resting = true
+        var s = CaptureSettings.Feedback.restSeconds
+        #if DEBUG && targetEnvironment(simulator)
+        if Staged.env["REST"] != nil { s = 600 }
+        #endif
+        DispatchQueue.main.asyncAfter(deadline: .now() + s) { self.resting = false }
     }
 
     @MainActor private func finishWalk() {

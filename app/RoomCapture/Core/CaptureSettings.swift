@@ -152,6 +152,8 @@ enum CaptureSettings {
         static let doneMeters: Float = 1, wallMeters: Float = 1.6, lineMeters: Float = 0.4
         /// Without an answer the walk finishes by itself. And how long Stop waits for the map before it does without.
         static let answerSeconds = 120.0, findSeconds = 2.0
+        /// Once the map has closed, the buttons that were under its own take no tap for so long: the second of a double tap would start a walk or capture something.
+        static let restSeconds = 0.5
         /// Free space at which the dots go, before anything that is recorded does. Heat takes them as soon as iOS says that it is serious.
         static let leastFreeBytes: Int64 = 3_500_000_000
     }

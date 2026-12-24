@@ -42,6 +42,8 @@ struct ScanMapSheet: View {
 
     var body: some View {
         VStack(spacing: 12) {
+            Label { Text("Still recording") } icon: { Image(systemName: "record.circle.fill").foregroundStyle(.red) }
+                .font(.subheadline.bold()).frame(maxWidth: .infinity, alignment: .leading)
             Text("Did you get everything here?").font(.title2.bold()).lineLimit(2).minimumScaleFactor(0.6).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
             if map.floors.count > 1 {
                 Picker("Level", selection: $floor) { ForEach(map.floors.indices, id: \.self) { Text(map.name($0)).tag($0) } }.pickerStyle(.segmented)

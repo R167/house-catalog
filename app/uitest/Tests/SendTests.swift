@@ -6,6 +6,8 @@ import XCTest
 /// XCTest's own waitForExistence looks for the first time after a whole second, which was half the time of these tests.
 extension XCUIElement {
     func shows(_ seconds: Double) -> Bool { wait(seconds) { exists } }
+    /// Right after the map has closed, the buttons under it are there but take no tap.
+    func takesTaps(_ seconds: Double) -> Bool { wait(seconds) { exists && isHittable } }
     func goes(_ seconds: Double) -> Bool { wait(seconds) { !exists } }
     private func wait(_ seconds: Double, _ yes: () -> Bool) -> Bool {
         let end = Date().addingTimeInterval(seconds)
@@ -229,12 +231,18 @@ final class SendTests: XCTestCase {
         button("Stop").tap(); see(title)
         XCTAssertTrue(text("Recording").exists && !app.buttons["Stop"].exists && !app.buttons["Capture"].isHittable)
         XCTAssertTrue(app.otherElements["Map of this walk"].exists || app.images["Map of this walk"].exists || text("Map of this walk").exists); shot("61-map")
-        button("Keep going").tap(); gone(title); XCTAssertTrue(app.buttons["Capture"].isHittable); shot("62-dots")
-        button("Stop").tap(); see(title); button("Done").tap()
-        see("Take photo"); gone(title); XCTAssertFalse(app.buttons["Stop"].exists)
+        button("Keep going").tap(); gone(title); XCTAssertTrue(app.buttons["Capture"].takesTaps(30)); shot("62-dots")
+        button("Stop").tap(); see(title); see("Still recording")
+        button("Done").tap()
+        see("Take photo"); gone(title); XCTAssertTrue(button("Start walk").takesTaps(30)); XCTAssertFalse(app.buttons["Stop"].exists)
         button("Start walk").tap(); see("Recording"); button("Stop").tap(); see(title)
         XCUIDevice.shared.press(.home); XCTAssertTrue(app.wait(for: .runningBackground, timeout: 30) || app.state == .runningBackgroundSuspended); app.activate()
         see("Take photo"); gone(title); XCTAssertFalse(app.buttons["Stop"].exists)
+        // Done is tapped twice: the second one falls on Start walk, and does nothing.
+        app.launchArguments = ["-mapAfterWalk", "<true/>"]; start("walk", ["HOUSE": "1", "MAY": "1", "REST": "1"])
+        button("Stop").tap(); see(title)
+        let done = button("Done").frame, left = app.coordinate(withNormalizedOffset: .zero).withOffset(.init(dx: done.minX + 20, dy: done.midY))
+        left.tap(); gone(title); left.tap(); see("Take photo"); XCTAssertFalse(app.buttons["Stop"].exists)
     }
 
     /// The system's question for `what`, which has to be the only one there is.
