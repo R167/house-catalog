@@ -581,7 +581,7 @@ do {
         let back4 = ways.map { w in f.path.joined().filter { p in tour.contains { simd_distance(SIMD2($0.T.columns.3.x, $0.T.columns.3.z), w(p) - w(at) + end) < 0.2 } }.count }, w = ways[back4.firstIndex(of: back4.max()!)!]
         func plan(_ p: SIMD2<Float>) -> SIMD2<Float> { w(p) - w(at) + end }
         func area(_ all: [SIMD2<Float>], _ x: ClosedRange<Float>, _ z: ClosedRange<Float>) -> Float { Float(all.map(plan).filter { x.contains($0.x) && z.contains($0.y) }.count) * ScanMap.cell * ScanMap.cell }
-        check("the map has one level, and the phone on it", map?.floors.count == 1 && map?.here == 0 && back4.max()! > f.path.joined().count * 9 / 10)
+        check("the map has one level, and the phone on it", map?.partial == false && map?.floors.count == 1 && map?.here == 0 && back4.max()! > f.path.joined().count * 9 / 10)
         // 30 m2 and 8 m2, less what no look went over; the third has 9.
         let done = (area(f.done, 0...5, 0...6), area(f.done, 5.1...8, 0...2.8), area(f.done, 5.3...8, 2.9...6)), seen = area(f.seen, 5.3...8, 2.9...6)
         check("rooms that were walked are full", done.0 > 20 && done.1 > 5, "\(done)")
@@ -603,6 +603,9 @@ do {
     let brief = ScanCoverage()
     for r in tour.prefix(40) { brief.take(r) }
     check("a short walk has no map", brief.map() == nil)
+    let stood = ScanCoverage()
+    for n in 0..<12 { var r = tour[0]; r.t = Double(n) * 4; stood.take(r) }
+    check("nor has one that stood still", stood.levels.count == 1 && stood.map() == nil)
 
     // Up and down a hill, 15 m, 1 m a look: nothing may end the app, and at each end the floor is found again.
     let good = house.look(t: 0, [2.5, 1.45, 3], at: [0.5, 0.7, 5.5])
@@ -611,6 +614,10 @@ do {
         for n in 0..<58 { var r = good; r.t = Double(n) / 5; r.T.columns.3.y += way * Float(min(max(0, n - 10), 15)); r.T.columns.3.x += Float(n) * 0.1; hill.take(r) }
         check("a walk \(way > 0 ? "up" : "down") 15 m finds the floor there", hill.level.map { abs($0.height - way * 15) < 0.1 } == true, "\(hill.levels.map(\.height))")
     }
+    // Five storeys, with a few steps on each.
+    let tower = ScanCoverage()
+    for n in 0..<130 { var r = good; r.t = Double(n) / 2; r.T.columns.3.y += Float(n / 26) * 2.7; r.T.columns.3.x += Float(n % 26) * 0.1; tower.take(r) }
+    check("a map that lacks a level says so", tower.map()?.floors.count == 4 && tower.map()?.partial == true, "\(tower.map()?.floors.count ?? 0) levels")
     // Numbers that are none, or far too large, in every place of a look, before and after the floor is known.
     let odd = ScanCoverage(), bad: [Float] = [.nan, .infinity, -1e30]
     for n in 0..<28 {
@@ -629,8 +636,11 @@ do {
     // Past walls that go on for ever.
     let long = ScanCoverage(mostDots: 2000), near = house.look(t: 0, [2.5, 1.45, 3], at: [0.5, 0.7, 5.5])
     for n in 0..<80 { var r = near; r.t = Double(n); r.T.columns.3.x += Float(n / 2) * 4; long.take(r) }
+    let distant = ScanCoverage(), full = ScanCoverage(mostDots: 200)
+    for n in 0..<40 { var r = near; r.t = Double(n); r.T.columns.3.x += Float(n) * 2; distant.take(r); full.take(near) }
+    check("what is left behind, or is one dot too many, is missing on the map", distant.forgot && full.forgot && distant.dots.count < 40_000, "\(distant.dots.count) and \(full.dots.count) dots")
     let level = long.levels[0], reach = { $0.done + $0.seen }(level.floor()).map(\.x)
-    check("the memory of a long walk has a limit, and holds what is near", long.dots.count <= 2000 && long.dots.count > 1000 && long.levels.count == 1 && reach.max()! - reach.min()! < CaptureSettings.Feedback.levelMeters && long.drawn().count > 50, "\(long.dots.count) dots after 160 m, \(long.drawn().count) near, \(reach.max()! - reach.min()!) m of floor on \(long.levels.map(\.height))")
+    check("the memory of a long walk has a limit, and holds what is near", long.map()?.partial == true && long.dots.count <= 2000 && long.dots.count > 1000 && long.levels.count == 1 && reach.max()! - reach.min()! < CaptureSettings.Feedback.levelMeters && long.drawn().count > 50, "\(long.dots.count) dots after 160 m, \(long.drawn().count) near, \(reach.max()! - reach.min()!) m of floor on \(long.levels.map(\.height))")
     print(String(format: "       %.2f s for all of these", Date().timeIntervalSince(start)))
 
     // The time of a look, on the depth of the invented walk that the recorder's tests use too.
@@ -676,6 +686,27 @@ do {
     }
     check("seven seconds with nothing near say to point at something", bare(from: 2) == ["9.0", "Point at a wall or floor nearby"] && bare(from: 6) == [], "\(bare(from: 2))")
     check("but not in the dark or while turning fast, which have hints of their own", bare(2)[1] == "Slow down" && bare(0, 50)[1].hasPrefix("Too dark"))
+    var after = HintPolicy(), first: Double?
+    for n in 0..<150 { let t = Double(n) / 10; if after.next(t: t, turning: 0, light: 800, bare: true, quiet: t < 5) != nil, first == nil { first = t } }
+    check("the seven seconds begin after another message", first == 12, "\(first ?? 0)")
+    /// Looks at half the usual rate, as on a phone that is slow. When the hint to point at something comes.
+    func slow(_ look: ScanReading) -> Double? {
+        let g = ScanGuide()
+        for n in 0..<50 {
+            let t = Double(n) * 0.4
+            if g.hint(t: t, turning: 0, light: 800, quiet: false) == .far { return t }
+            var r = look; r.t = t; g.take(r); g.settle()
+        }
+        return nil
+    }
+    var nothing = InventedHouse.house.look(t: 0, [2, 1.45, 2], at: [2, 0.8, 0]), room = nothing
+    nothing.depth = nothing.depth.map { _ in 0 }
+    check("a room near by needs no hint", slow(room) == nil)
+    // Flat, but too little to tell which way the walls run before the 25th look.
+    for i in room.depth.indices where i % 64 > 12 { room.depth[i] = 0 }
+    check("nor one that takes long to make out", slow(room) == nil)
+    let late = slow(nothing) ?? 0
+    check("nothing near is told seven seconds after the first 25 looks", late > 16.5 && late < 17.5, "\(late)")
     var p = FeedbackPolicy()
     let much = Int64(20_000_000_000)
     check("heat and little space end the dots before anything recorded", p.next(t: 0, heat: .fair, free: much) && !p.next(t: 5, heat: .serious, free: much) && !p.next(t: 10, heat: .fair, free: much) && !p.next(t: 69, heat: .nominal, free: much) && p.next(t: 70, heat: .nominal, free: much)

@@ -19,6 +19,7 @@ struct ScanMap: Equatable {
     var floors: [Floor]                         // the lowest first
     var here: Int                               // the one the phone is on
     var at: SIMD2<Float>                        // and where
+    var partial = false                         // the walk was too large to remember all of it
 }
 
 extension ScanCoverage {
@@ -56,7 +57,7 @@ extension ScanCoverage {
             floors[i].walls = floors[i].walls.map { .init(a: turned($0.a), b: turned($0.b)) }
             floors[i].path = floors[i].path.map { $0.map(turned) }
         }
-        return ScanMap(floors: floors, here: here ?? 0, at: turned([eye.x, eye.z]))
+        return ScanMap(floors: floors, here: here ?? 0, at: turned([eye.x, eye.z]), partial: forgot)
     }
 
     /// Lines along what stands as high as a head: walls, and also tall cupboards. A thick wall has two, one a side.
