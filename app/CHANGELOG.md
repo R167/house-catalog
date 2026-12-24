@@ -8,7 +8,10 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- In Help, Settings has a choice of photo size (8 or 12 MP) and of video size (small, standard or large), with the space that each takes. Without a choice both stay as they were.
+- A new Settings screen, in Help. Turn on "Show a map after each walk" to see the walls, the floor and your path when you tap Stop, then keep going or finish. It is off at first.
+- A hint to point at a wall or floor nearby, when nothing near was scanned for a few seconds.
+- Help says how to split a house into several walks.
+- Settings has a choice of photo size (8 or 12 MP) and of video size (small, standard or large), with the space that each takes. Without a choice both stay as they were.
 - The distance on the camera screen can be in feet and inches or in meters. At first it is what your iPhone's region uses.
 
 ## [1.0 (2026.1223.1)] - 2026-12-23

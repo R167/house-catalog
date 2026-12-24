@@ -18,6 +18,10 @@ struct HelpView: View {
                     step("lightbulb", "Turn on the lights and walk slowly")
                     step("door.left.hand.open", "Open closets and look behind open doors", "What a door hides isn\u{2019}t recorded.")
                 }
+                Section("Several walks") {
+                    step("square.split.2x2", "Scan a few rooms at a time", "Start each walk in a room or doorway that another walk has too, and end where you started.")
+                    step("stairs", "Give stairs a walk of their own", "Include a bit of both floors.")
+                }
                 Section("Photos") {
                     step("camera.viewfinder", "Fit the whole item in the photo", "Include some floor and wall around it, so it can be measured.")
                 }
