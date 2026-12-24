@@ -115,8 +115,9 @@ def pictures(path, at, wanted, w, h, problems, rated=False):
 
 def _output(at, piece, w, h, moments, large, small=None):
     """What ffmpeg writes: a list with the time of each picture, the pictures, and beside them small ones without colours to rate them by, which it makes in a fraction of the time that we need"""
-    each, raw = ["-fps_mode", "passthrough", "-frames:v", str(len(piece))], ["-f", "rawvideo", "-pix_fmt"]
-    parts = {"large": (f"scale={w}:{h}", [*raw, "rgb24", large]), "moments": ("crop=16:16", ["-enc_time_base", "1:1000000", "-f", "framecrc", moments])}
+    # Times in microseconds in all that is written: in pictures per second, two that are almost at once get the same, and ffmpeg complains as if the video were damaged.
+    each, raw = ["-fps_mode", "passthrough", "-enc_time_base", "1:1000000", "-frames:v", str(len(piece))], ["-f", "rawvideo", "-pix_fmt"]
+    parts = {"large": (f"scale={w}:{h}", [*raw, "rgb24", large]), "moments": ("crop=16:16", ["-f", "framecrc", moments])}
     if small:
         parts["small"] = f"extractplanes=y,scale={SMALL[0]}:{SMALL[1]}", [*raw, "gray", small]
     ways = ";".join(f"[{k}0]{how}[{k}]" for k, (how, _) in parts.items())

@@ -101,6 +101,18 @@ def test_a_broken_picture_moves_none_of_those_after_it(tmp_path):
     assert len(problems) == 2 and "damaged between 0.3 and 0.5 s or soon after" in problems[1]
 
 
+def test_two_pictures_almost_at_once_are_no_damage(tmp_path):
+    """A walk now and then has two pictures much nearer to each other than the rest. ffmpeg counted the time of what it writes in pictures per second, gave both
+    the same, and complained, which was reported as a damaged video. Picture 6 comes 1 ms after picture 5 here"""
+    if not shutil.which("ffmpeg"):
+        pytest.skip("no ffmpeg")
+    path, problems = tmp_path / "a.mov", []
+    subprocess.run([*DRAWN, "-vf", r"settb=1/1000000,setpts=if(eq(N\,6)\,0.501\,N/10)/TB", "-fps_mode", "passthrough", "-enc_time_base", "1:1000000", "-video_track_timescale", "1000000", "-g", "10", "-bf", "0", str(path)], check=True, timeout=20)
+    at = video.times(f"file:{path}")
+    assert at[4:8].tolist() == [400_000, 500_000, 501_000, 700_000]
+    assert numbers(path, [4, 5, 6, 7], problems, at) == [(i, i) for i in (4, 5, 6, 7)] and problems == []
+
+
 def test_a_video_that_does_not_begin_at_0(tmp_path):
     if not shutil.which("ffmpeg"):
         pytest.skip("no ffmpeg")

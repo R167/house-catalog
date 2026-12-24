@@ -38,6 +38,10 @@ def written(s, path):
         raise SystemExit(f"{path}: a picture of the video needs the frames.json that `frames` wrote beside it")
     if m is None:
         raise SystemExit(f"{path} is not in {beside}")
+    if "photo" in m:                                                     # where there was no video, `frames` wrote a photo, in its full size
+        p = s.still(m["photo"])
+        got, d = p.depth(), p.row.get("depth")
+        return Shot(s, os.path.basename(path), p.t, p.world, p.cam, m["turned_cw_deg"], got, rc.Camera(d["K"], p.fix @ np.array(d["T"], float), *got[0].shape[::-1]) if got else None)
     stream = fusion.Stream(s)
     rows = [r for r in stream.rows if r["world"] == m["world"] and abs(r["t"] - m["t"]) < .1]
     if not rows:
@@ -52,7 +56,7 @@ def written(s, path):
 
 def picture(s, id):
     """A photo by its number, or a picture out of the video by its file"""
-    return written(s, id) if os.path.sep in id or re.fullmatch(r"t\d+\.\d+\.jpg", id) else s.still(id)
+    return written(s, id) if os.path.sep in id or re.fullmatch(r"t\d+\.\d+(-photo)?\.jpg", id) else s.still(id)
 
 
 # ---- in feet

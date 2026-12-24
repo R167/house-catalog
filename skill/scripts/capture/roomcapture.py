@@ -7,7 +7,8 @@ Run this first. It says and draws what the other commands need you to know:
 
 Look closer, and measure:
 
-  roomcapture.py frames S OUT T [T ...]      the sharpest video picture near each time (seconds, or FROM-TO/STEP), with its camera in OUT/frames.json; --sheet: also all on one picture
+  roomcapture.py frames S OUT T [T ...]      the sharpest video picture near each time (seconds, or FROM-TO/STEP), with its camera in OUT/frames.json; --sheet: also all on one picture.
+                        Where there is no video, the nearest photo, and said so
   roomcapture.py point  S ID X Y             3D point behind a pixel. Pixels are those of the upright photos that start and views write
                         ... --on y=20        several pixels on a plane that is known, how far apart, and what the depth says there. X0,Y0,X1,Y1: a wall askew; depth: the surface seen there
                         --each ID X Y ID X Y many points of several photos in one call, which takes hardly longer than one point; or a file of them. With --model HOUSE.glb: what is behind each
@@ -1226,6 +1227,9 @@ def say_info(s):
           f"{len(s.stills)} stills, {len(s.marks())} presses, {len(s.poses)} poses, {len(s.phrases)} phrases")
     for line in about(s):
         print(line)
+    import fusion
+    if note := fusion.video_note(s):
+        print(note)
     for w in i.get("worlds") or []:
         f = [round(f.y, 3) for f in s.floors(w["id"])]
         print(f"world {w['id']} from t={w['t']:.1f} ({w['reason']}): {sum(t.world == w['id'] for t in s.stills.values())} stills, "
@@ -1414,10 +1418,11 @@ def write_frames(s, out, times, sheet):
     made = fusion.save_frames(s, out, times)
     json.dump(made, open(os.path.join(out, "frames.json"), "w"), indent=1)
     for m in made:
-        print(f"asked {m['asked']:.2f} s, got {m['t']:.2f} s: {m['file']}" + ("   NOT NEAR: the video has no picture there" if abs(m["t"] - m["asked"]) > .5 else ""))
+        more = f"   NO VIDEO there: this is photo {m['photo']}" if "photo" in m else "   NOT NEAR: the video has no picture there" if abs(m["t"] - m["asked"]) > .5 else ""
+        print(f"asked {m['asked']:.2f} s, got {m['t']:.2f} s: {m['file']}{more}")
     print(len(made), "frames in", out)
     if sheet:
-        write_sheets(out, [(Image.open(m["file"]), f"{m['t']:.2f} s") for m in made])
+        write_sheets(out, [(Image.open(m["file"]), f"{m['t']:.2f} s" + (f", photo {m['photo']}, no video" if "photo" in m else "")) for m in made])
 
 
 GRACE = 5                                                                # seconds that a command has to end by itself, once it is told to
@@ -1664,7 +1669,7 @@ def parser():
             "  depth S OUT --at 0012         the place where photo 0012 was taken, 8 ft around\n"
             "  depth S OUT --near 12.5,3,6   6 ft around x 12.5, y 3, as walls.png has them; write --near=-3,2,6 where it begins with a minus", out, world,
             ("--at", dict(nargs="+", metavar=("ID", "FEET"), help="only the place where this photo was taken, and how far around it")), ("--near", dict(metavar="X,Y,FEET", type=spot, help="only the place at this x and y, and how far around it")))
-    command("frames", "The sharpest picture of the video within a quarter of a second of each time, upright, with its camera in OUT/frames.json.", out,
+    command("frames", "The sharpest picture of the video within a quarter of a second of each time, or else the nearest within a second, upright, with its camera in OUT/frames.json. Where there is no video, the nearest photo within 2 s, and said so.", out,
             ("T", dict(nargs="+", type=times, help="second of the walk, or FROM-TO/STEP, such as 5-9/0.5")), sheet)
     import walls
     walls.options(command("walls", walls.__doc__.partition(" The same as")[0] + "\n\n" + walls.__doc__.partition("\n\n")[2].partition("\n\n")[2]))

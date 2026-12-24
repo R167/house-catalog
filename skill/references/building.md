@@ -229,6 +229,22 @@ in it `feature_fence-NAME-gate`. If the boards hang over the ground or are in it
   with `walls_LEVEL_`: the catalog measures readings between those and
   `foundation_`. A deck's begins with `deck_` and the ground's with `terrain_`,
   both in `site`. Other parts are `feature_...`.
+- What hangs under a ceiling, such as a lowered ceiling or a soffit, would hide
+  its room from above. Draw it as a part named `ceil_...` inside its `feature_`
+  part, which has no `solid`. The 3D view and `look.py` leave it out wherever they
+  leave out the ceilings:
+
+  ```toml
+  [[part]]
+  name = "feature_den-soffit"
+  parent = "level_main"
+
+  [[part]]
+  name = "ceil_den-soffit"
+  parent = "feature_den-soffit"
+  material = "ceiling"
+  solid = [{box = [0, 8, 0, 3, 7, 7.5]}]
+  ```
 - Every mesh is a closed solid, so that the viewer can cut it anywhere.
 
 In the catalog each floor, room, door and window has the name of its node in
