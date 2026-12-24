@@ -50,7 +50,7 @@ struct ScanMapSheet: View {
             }
             ScanPlan(map: map, floor: min(floor, map.floors.count - 1)).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(white: 0.05), in: .rect(cornerRadius: 16))
                 .accessibilityElement().accessibilityLabel("Map of this walk")
-            Text("Dark areas were only seen from a distance.").font(.subheadline).foregroundStyle(Color(white: 0.75)).frame(maxWidth: .infinity, alignment: .leading)
+            Text(map.partial ? "This walk is too large for the map. Parts of it are missing here, but they are recorded." : "Dark areas were only seen from a distance.").fixedSize(horizontal: false, vertical: true).font(.subheadline).foregroundStyle(Color(white: 0.75)).frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 12) {
                 button("Keep going", Color(white: 0.27), .white, goOn)
                 button("Done", .orange, .black, finish)

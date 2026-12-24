@@ -78,7 +78,11 @@ final class ScanCoverage {
     private(set) var path: [SIMD3<Float>] = []
     private var pathEvery: Float = 0.15
     private var turn: Float = 0             // from the world to the grid, radians
-    private var held: [ScanReading] = [], settled = false, walls = SIMD2<Float>()
+    /// The first looks are worked through: before that there is no dot, whatever the phone looks at.
+    private(set) var settled = false
+    /// Part of the walk is gone from memory: a level, or what lies far away.
+    private(set) var forgot = false
+    private var held: [ScanReading] = [], walls = SIMD2<Float>()
     private var carried: Float = 1.5, newFloor: SIMD3<Float>?       // the height of the phone over the floor, and where another floor was first seen
     private var floor = FloorFinder(), stepped: UInt32 = 0, sweep = 0
     private var panes: [ScanWindow] = []
@@ -228,6 +232,7 @@ final class ScanCoverage {
 
     /// The farthest quarter.
     private func forget() {
+        forgot = true
         let far = dots.map { simd_distance_squared($0.at, eye) }, limit = far.sorted()[dots.count * 3 / 4]
         dots = zip(dots, far).filter { $1 < limit }.map(\.0)
         index = Dictionary(dots.enumerated().map { ($1.key, Int32($0)) }, uniquingKeysWith: { a, _ in a })
@@ -255,7 +260,7 @@ final class ScanCoverage {
     private func walk() {
         if let last = path.last, simd_distance(last, eye) < pathEvery { return }
         path.append(eye)
-        for l in levels where l.holds(eye: eye.y) { l.move(to: eye); l.pass(eye) }
+        for l in levels where l.holds(eye: eye.y) { if l.move(to: eye) { forgot = true }; l.pass(eye) }
         // Only the map after Stop draws it: a very long one gets coarser.
         if path.count > 8000 { path = path.enumerated().filter { $0.offset % 2 == 0 }.map(\.element); pathEvery *= 2 }
     }
@@ -272,7 +277,7 @@ final class ScanCoverage {
             if abs((newFloor?.y ?? .infinity) - f) > 0.1 { newFloor = [eye.x, f, eye.z] }
             guard abs(eye.y - f - carried) < 0.45, simd_distance(SIMD2(eye.x, eye.z), SIMD2(newFloor!.x, newFloor!.z)) > 1 else { return }
         } else { carried = eye.y - f }
-        if levels.count >= Set.mostLevels { levels.remove(at: levels.indices.max { abs(levels[$0].height - f) < abs(levels[$1].height - f) }!) }
+        if levels.count >= Set.mostLevels { forgot = true; levels.remove(at: levels.indices.max { abs(levels[$0].height - f) < abs(levels[$1].height - f) }!) }
         let l = Level(height: f, around: eye)
         for p in path.suffix(100) where l.holds(eye: p.y) { l.pass(p) }
         levels.append(l)
@@ -347,10 +352,10 @@ final class Level {
     private static func corner(_ p: SIMD3<Float>) -> SIMD2<Int> { [Int((p.x / cell).rounded(.down)) - half / 2, Int((p.z / cell).rounded(.down)) - half / 2] }
     func holds(eye y: Float) -> Bool { y > height + 0.3 && y < height + 2.4 }
 
-    /// Keeps the phone well inside of what is remembered; what then lies outside is forgotten.
-    func move(to p: SIMD3<Float>) {
+    /// Keeps the phone well inside of what is remembered; what then lies outside is forgotten. Whether the phone had been there.
+    func move(to p: SIMD3<Float>) -> Bool {
         let c = Self.corner(p) &- lo
-        guard max(abs(c.x), abs(c.y)) > Self.half / 2 - Int(8 / Self.cell) else { return }
+        guard max(abs(c.x), abs(c.y)) > Self.half / 2 - Int(8 / Self.cell) else { return false }
         func moved<T>(_ a: [T], _ n: Int, _ by: SIMD2<Int>, _ none: T) -> [T] {
             var out = [T](repeating: none, count: n * n)
             for y in max(0, -by.y)..<max(max(0, -by.y), min(n, n - by.y)) { for x in max(0, -by.x)..<max(max(0, -by.x), min(n, n - by.x)) { out[y * n + x] = a[(y + by.y) * n + x + by.x] } }
@@ -363,6 +368,7 @@ final class Level {
         let old = passes
         passes = []
         for i in passed.indices where passed[i] >= 0 { passes.append(old[Int(passed[i])]); passed[i] = Int32(passes.count - 1) }
+        return passes.count < old.count
     }
 
     private func fine(_ x: Float, _ z: Float) -> Int? {

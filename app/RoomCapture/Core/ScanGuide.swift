@@ -44,7 +44,7 @@ struct FeedbackPolicy {
 /// Everything but `work` is called on the main thread.
 final class ScanGuide: @unchecked Sendable {
     private let queue = DispatchQueue(label: "session.guide", qos: .utility), lock = NSLock()
-    private var busy = false, bare = true   // under the lock
+    private var busy = false, bare = false  // under the lock
     private var coverage = ScanCoverage(), milliseconds: [Float] = []       // on the queue
     private var policy = FeedbackPolicy(), last = -Double.infinity, offFrom: Double?
     private var hints = HintPolicy(), worlds = 1
@@ -77,7 +77,7 @@ final class ScanGuide: @unchecked Sendable {
             let dots = coverage.drawn()
             onDots?(dots)
             if milliseconds.count < 40_000 { milliseconds.append(Float(DispatchTime.now().uptimeNanoseconds - begin) / 1e6) }       // two hours of them
-            lock.withLock { (busy, bare) = (false, dots.isEmpty) }
+            lock.withLock { (busy, bare) = (false, coverage.settled && dots.isEmpty) }
         }
     }
 
@@ -90,7 +90,7 @@ final class ScanGuide: @unchecked Sendable {
     /// Places in the old world mean nothing in the new one.
     func newWorld() {
         if log.looks > 0 { worlds += 1 }
-        queue.async { [self] in coverage = ScanCoverage(); onDots?([]) }
+        queue.async { [self] in coverage = ScanCoverage(); lock.withLock { bare = false }; onDots?([]) }
     }
 
     /// The map of the whole walk. nil if it would lack a part: the guide rested for a while, or what was scanned before lies in another world.
