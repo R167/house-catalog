@@ -84,7 +84,7 @@ def test_the_pictures_of_the_video(walk, tmp_path, capsys):
     some = [stream.rows[i] for i in (3, 4, 60)]
     assert [round((rgb.mean() - 20) / 3) for _, rgb in stream.pictures(some)] == [3, 4, 60]
     rc.main(["frames", walk, str(tmp_path / "f"), "1.0", "40"])
-    said = capsys.readouterr().out.splitlines()
-    assert "NOT NEAR" not in said[0] and "NOT NEAR" in said[1]
+    said = capsys.readouterr()
+    assert "NOT NEAR" not in said.out and "1 frames in" in said.out and "t=40.00: no picture" in said.err
     m = json.loads((tmp_path / "f" / "frames.json").read_text())
     assert abs(m[0]["t"] - 1) < .3 and Image.open(tmp_path / "f" / pathlib.Path(m[0]["file"]).name).size == SIZE

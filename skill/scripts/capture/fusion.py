@@ -204,31 +204,82 @@ def turned(cam):
     return (0 if up[1] >= 0 else 180) if abs(up[1]) >= abs(up[0]) else 90 if up[0] < 0 else 270
 
 
+NEAR_VIDEO, NEAR_PHOTO = 1.0, 2.0                                       # seconds: a picture of the video, or a photo, farther from the time asked for shows another moment. Photos without video are 2 to 3 s apart
+HOLE = 3.0                                                               # seconds without a picture of the video that are worth saying
+
+
+def stretches(ts):
+    """(first, last) second of each stretch of video, of the seconds of its pictures"""
+    ts = np.sort(np.asarray(ts, float))
+    cut = np.flatnonzero(np.diff(ts) > HOLE) + 1
+    return [(float(p[0]), float(p[-1])) for p in np.split(ts, cut) if len(p)]
+
+
+def said_stretches(spans):
+    return " and ".join(f"{a:.1f} to {b:.1f} s" for a, b in spans)
+
+
+def video_note(s):
+    """A line for a walk whose video does not cover it, such as of a phone that got too hot; else None"""
+    if s.info.get("mode") != "walk" or "frames.jsonl" not in s.names:
+        return None
+    spans = stretches([r["t"] for r in s.rows("frames.jsonl", {"t": checked.time}, lambda r: r.get("video") is not None)])
+    end = max([s.info.get("ended_t") or 0, *(t.t for t in s.stills.values()), *(r["t"] for r in s.poses[-1:])])
+    if spans and len(spans) == 1 and spans[0][0] <= HOLE and spans[0][1] >= end - HOLE:
+        return None
+    return (f"VIDEO from {said_stretches(spans)} only, of {end:.0f} s" if spans else f"NO VIDEO in {end:.0f} s") + ": photos only for the rest, and `frames` gives the nearest photo there"
+
+
 def save_frames(s, out, times, window=0.25, upright=True):
-    """For each time the sharpest picture within `window` seconds. Returns what was written."""
+    """For each time the sharpest picture of the video within `window` seconds, or the nearest within NEAR_VIDEO. Where there is none, the nearest photo
+    within NEAR_PHOTO, and else nothing. Returns what was written."""
     st, made = Stream(s), []
     have = [r for r in st.rows if r.get("video") is not None]
-    if not have:
-        raise SystemExit("this session has no video (walks have one since format 1.1)")
+    photos = sorted(s.stills.values(), key=lambda p: p.t)
+    if not have and not photos:
+        raise SystemExit("this session has no video (walks have one since format 1.1) and no photo")
     os.makedirs(out, exist_ok=True)
     t = np.array([r["t"] for r in have])
     asked, best = {}, {}                                            # the pictures near each time asked for; the best so far
     for k, want in enumerate(times):
-        for i in (np.flatnonzero(abs(t - want) <= window) if min(abs(t - want)) <= window else [np.argmin(abs(t - want))]):
+        off = abs(t - want)
+        near = np.flatnonzero(off <= window)
+        if not len(near) and len(off) and off.min() <= NEAR_VIDEO:
+            near = [np.argmin(off)]
+        for i in near:
             asked.setdefault(int(i), []).append(k)
     last, place = {k: i for i in sorted(asked) for k in asked[i]}, {id(have[i]): i for i in asked}
 
+    def save(name, im, turn):
+        if upright and turn:
+            im = im.transpose({90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}[turn])
+        im.save(name, quality=93)
+
+    def photo(k):
+        """The photo of the walk nearest to a time that has no picture of the video, under its own name"""
+        p = min(photos, key=lambda p: abs(p.t - times[k]), default=None)
+        if p is None or abs(p.t - times[k]) > NEAR_PHOTO:
+            spans = stretches(t)
+            print(f"t={times[k]:.2f}: no picture: no video and no photo near; " + (f"video from {said_stretches(spans)}" if spans else "this walk has no video"), file=sys.stderr)
+            return
+        name = os.path.join(out, f"t{p.t:08.3f}-photo.jpg")
+        if name not in shot:
+            save(name, p.photo(), p.rot)
+            shot.add(name)
+        made.append((k, {"file": name, "t": p.t, "asked": times[k], "world": p.world, "K": p.cam.K.tolist(), "T": p.cam.T.tolist(), "size": [p.cam.w, p.cam.h], "turned_cw_deg": p.rot if upright else 0,
+                         "exposure_s": p.row["photo"].get("exposure_s"), "photo": p.id}))
+
+    shot = set()
+
     def write(k):
         if k not in best:
-            print(f"t={times[k]:.2f}: no picture there", file=sys.stderr)
+            photo(k)
             return
         _, r, rgb = best.pop(k)
         im, cam = Image.fromarray(rgb), st.camera(r)
         turn = turned(cam)
-        if upright and turn:
-            im = im.transpose({90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}[turn])
         name = os.path.join(out, f"t{r['t']:08.3f}.jpg")
-        im.save(name, quality=93)
+        save(name, im, turn)
         made.append((k, {"file": name, "t": r["t"], "asked": times[k], "world": r["world"], "K": r["K"], "T": cam.T.tolist(), "size": r["size"], "turned_cw_deg": turn if upright else 0,
                          "exposure_s": r.get("exposure_s")}))
     # All times are read at once, and each is written as soon as its last picture has come, so that few are held.
@@ -239,7 +290,7 @@ def save_frames(s, out, times, window=0.25, upright=True):
         for k in asked[place[id(r)]]:
             if k not in best or sharp > best[k][0]:
                 best[k] = sharp, r, rgb
-    for k in left:
+    for k in [*left, *(k for k in range(len(times)) if k not in last)]:
         write(k)
     return [m for _, m in sorted(made, key=lambda m: m[0])]
 

@@ -16,6 +16,7 @@ import made
 import synth
 from checked import Broken
 from place import Place
+import roomcapture as rc
 from roomcapture import Camera
 
 
@@ -222,7 +223,7 @@ def filmed(monkeypatch):
 
 
 def test_the_sharpest_picture_near_a_time_is_written_upright(filmed, tmp_path):
-    a, b = fusion.save_frames(filmed, str(tmp_path), [1.1, 900.])
+    a, b = fusion.save_frames(filmed, str(tmp_path), [1.1, 4.5])            # 4.5: over the window, within a second of the last picture
     assert (a["t"], a["asked"], a["turned_cw_deg"], b["t"]) == (1.2, 1.1, 90, 3.9) and Image.open(a["file"]).size == (300, 400)
 
 
@@ -800,3 +801,27 @@ def test_a_walk_for_each_3_GB_at_a_time(monkeypatch, tmp_path, free, at_once):
         with pytest.raises(OSError):
             os.fstat(f)
     assert len(locks) == at_once and f"{at_once} at a time" in what
+
+
+def test_a_second_without_video_gets_the_photo_of_then_or_nothing(monkeypatch, capsys, tmp_path):
+    """The video stops at 2 s and the walk goes on with photos. Before, the last picture of the video was given for any later second"""
+    picture = np.zeros((300, 400, 3))
+    s = made.capture(made.still("0001", t=1., picture=picture), made.still("0002", t=9., picture=picture),
+                     **made.frames(*[(i / 2, np.eye(4), None) for i in range(5)], video=True))
+    monkeypatch.setattr(fusion.Stream, "pictures", lambda self, rows, width=None, rated=False: ((r, picture.astype("u1"), 1.) for r in rows))
+    out = fusion.save_frames(s, str(tmp_path), [2.8, 10., 20.])
+    assert [(m["asked"], m["t"], m.get("photo")) for m in out] == [(2.8, 2., None), (10., 9., "0002")]
+    assert os.path.exists(out[1]["file"]) and out[1]["file"].endswith("t0009.000-photo.jpg")
+    assert "t=20.00: no picture: no video and no photo near; video from 0.0 to 2.0 s" in capsys.readouterr().err
+
+
+def test_a_walk_whose_video_stops_says_so_up_front(capsys):
+    def walk(seconds, ended):
+        out = made.files(made.still("0001", t=1.), **made.frames(*[(i / 2, np.eye(4), None) for i in range(int(2 * seconds) + 1)], video=True))
+        out["session.json"]["ended_t"] = ended
+        return made.session(out)
+    assert fusion.video_note(walk(64, 64.5)) is None
+    said = "VIDEO from 0.0 to 64.0 s only, of 600 s: photos only for the rest, and `frames` gives the nearest photo there"
+    assert fusion.video_note(walk(64, 600)) == said
+    rc.say_info(walk(64, 600))
+    assert said in capsys.readouterr().out

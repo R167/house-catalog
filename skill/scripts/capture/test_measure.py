@@ -366,6 +366,14 @@ def test_a_picture_moves_with_the_drift_of_its_walk(written):
     assert np.allclose(measure.picture(s, written).cam.origin, [.3048, 0, 0])
 
 
+def test_a_photo_that_frames_wrote_where_there_was_no_video(tmp_path):
+    """frames.json names the photo: the recording has nothing at its second. Its file has all the pixels of the photo"""
+    m = dict(file="film/t0009.000-photo.jpg", t=9., world="w-a", K=made.LENS, T=np.eye(4).tolist(), size=[400, 300], turned_cw_deg=0, photo="0002")
+    (tmp_path / "frames.json").write_text(json.dumps([m]))
+    t = measure.picture(made.capture(made.still("0002", t=9., boxes=[WALL])), str(tmp_path / "t0009.000-photo.jpg"))
+    assert (t.id, t.vw, t.vh, t.scale) == ("t0009.000-photo.jpg", 400, 300, 1.) and t.point_at(200, 150)["source"] == "depth"
+
+
 def test_a_picture_of_another_capture(written, tmp_path):
     with pytest.raises(SystemExit, match="is of another capture"):
         measure.picture(made.capture(), written)
