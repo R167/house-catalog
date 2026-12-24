@@ -187,6 +187,10 @@ can: a drawing takes a minute or two. It starts a Chrome of its own that nobody 
 sends the pictures to the draft. Then call `house_draw` with the draft. The command works
 once, for 15 minutes; `house_draw` with the draft alone gives a new one.
 
+A computer that has Chrome and no network can do the drawing: `draw.py --pack ZIP --draft
+DRAFT --to FILE` draws from a zip that another one fetched, and writes what that one is to
+send. It reads no key.
+
 ## Back to the catalog
 
 - A change of the model: `house_build` with the edits, as a try first.

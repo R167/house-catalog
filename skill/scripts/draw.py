@@ -2,13 +2,17 @@
 """Draws a draft of the tool house_draw in a hidden Chrome on this computer, so that nobody has to open its link.
 
 usage: draw.py [--chrome PROGRAM] [--minutes N]
+       draw.py --pack ZIP --draft DRAFT --to FILE [--chrome PROGRAM] [--minutes N]
 
 It reads one line of JSON on its input: run the command that house_draw answers with as draw_here. It needs Python 3.9 and
 Chrome or Chromium, and no package. It fetches one zip with the page and all that the page asks for, answers the page from it, and
 sends the drawing back. Each of the two keys works once, for 15 minutes. Then call house_draw with the draft to see the pictures.
 
 Chrome is started by itself, with a profile that is deleted afterwards. It gets the page from this program, at an address of this
-computer that only it can open, and reaches nothing else."""
+computer that only it can open, and reaches nothing else.
+
+With --pack it only draws, for a computer that has Chrome and no network: from a zip that somebody else fetched, into a file with what
+the catalog is to be sent. It reads no key and sends nothing."""
 import argparse
 import base64
 import http.client
@@ -33,6 +37,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 MOST = 4 << 20  # bytes of what the page may send at once
 POLICY = "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' blob: data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 CHROMES = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium", "google-chrome", "google-chrome-stable", "chromium", "chromium-browser"]
+
+DRAFT = re.compile(r"draft-[a-z0-9]+")
 
 
 class Wrong(Exception):
@@ -205,48 +211,87 @@ def draw(door, chrome, tmp, minutes):
         door.server_close()
 
 
+def drawn(pack, draft, chrome, tmp, minutes):
+    """what the catalog is to be sent, or None if the draft was drawn before"""
+    try:
+        with zipfile.ZipFile(pack) as z:
+            door = Door(draft, z)
+            try:
+                got = door.answer(f"/api/v1/drafts/{draft}", "")
+                if not got:
+                    raise Wrong(f"the zip is not that of {draft}")
+                if json.loads(got[1])["drawn"]["state"] == "drawn":  # the page would only show it
+                    return None
+                draw(door, chrome, tmp, minutes)
+            finally:
+                door.server_close()
+    except zipfile.BadZipFile:
+        raise Wrong("the zip of the catalog did not come whole. Call house_draw with the draft alone for a new command")
+    if door.problem:
+        raise Wrong(door.problem)
+    return {"drawn": door.drawn, "pictures": {k: base64.b64encode(v).decode() for k, v in door.pictures.items()}}
+
+
+def failed(result):
+    if result["drawn"]["state"] == "failed":
+        raise Wrong(visible(result["drawn"].get("problem", "")))
+
+
+def fetch_draw_send(line, chrome, tmp, minutes):
+    try:
+        job = json.loads(line)
+        draft, url, pack, result = (job[k] for k in ("draft", "url", "pack", "result"))
+        at = urllib.parse.urlsplit(url)
+        ok = DRAFT.fullmatch(draft) and (at.scheme == "https" or at.hostname in ("127.0.0.1", "localhost"))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        ok = False
+    if not ok:
+        raise Wrong("its input is not what house_draw gave")
+    chrome = find(chrome)
+    ask(url, pack, to=tmp / "pack.zip")
+    got = drawn(tmp / "pack.zip", draft, chrome, tmp, minutes)
+    if got:
+        ask(url, result, body=json.dumps(got).encode())
+        failed(got)
+    print(f"Drawn. Call house_draw with draft {draft} to see it.")
+
+
+def only_draw(pack, draft, to, chrome, tmp, minutes):
+    if not DRAFT.fullmatch(draft):
+        raise Wrong(f"{visible(draft)} is not the name of a draft")
+    if not pack.is_file():
+        raise Wrong(f"there is no file {pack}")
+    got = drawn(pack, draft, find(chrome), tmp, minutes)
+    if not got:
+        return print(f"{draft} was drawn before. There is nothing to send, and no {to}.")
+    to.write_text(json.dumps(got))
+    failed(got)  # the catalog is to hear of that too
+    print(f"Drawn into {to}.")
+
+
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("--chrome", help="the Chrome to draw with")
     a.add_argument("--minutes", type=float, default=6)
+    a.add_argument("--pack", type=pathlib.Path, help="draw from this zip, without a network")
+    a.add_argument("--draft", help="with --pack: the draft it is of")
+    a.add_argument("--to", type=pathlib.Path, help="with --pack: the file for what the catalog is to be sent")
     a = a.parse_args()
+    if len({bool(x) for x in (a.pack, a.draft, a.to)}) > 1:
+        sys.exit("--pack, --draft and --to go together")
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so that Chrome ends with this
-    if sys.stdin.isatty():
+    if not a.pack and sys.stdin.isatty():
         sys.exit("run the command that house_draw answers with, as draw_here")
-    tmp = None
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix="house-draw-"))  # only its owner may read it
     try:
-        try:
-            job = json.loads(sys.stdin.readline())
-            draft, url, pack, result = (job[k] for k in ("draft", "url", "pack", "result"))
-        except (ValueError, KeyError, TypeError):
-            raise Wrong("its input is not what house_draw gave")
-        at = urllib.parse.urlsplit(url)
-        if not re.fullmatch(r"draft-[a-z0-9]+", draft) or at.scheme != "https" and at.hostname not in ("127.0.0.1", "localhost"):
-            raise Wrong("its input is not what house_draw gave")
-        chrome = find(a.chrome)
-        tmp = pathlib.Path(tempfile.mkdtemp(prefix="house-draw-"))  # only its owner may read it
-        ask(url, pack, to=tmp / "pack.zip")
-        try:
-            with zipfile.ZipFile(tmp / "pack.zip") as z:
-                door = Door(draft, z)
-                before = json.loads(door.answer(f"/api/v1/drafts/{draft}", "")[1])["drawn"]["state"]
-                if before != "drawn":  # else the page would only show it
-                    draw(door, chrome, tmp, a.minutes)
-        except zipfile.BadZipFile:
-            raise Wrong("the zip of the catalog did not come whole. Call house_draw with the draft alone for a new command")
-        if before != "drawn":
-            if door.problem:
-                raise Wrong(door.problem)
-            pictures = {k: base64.b64encode(v).decode() for k, v in door.pictures.items()}
-            ask(url, result, body=json.dumps({"drawn": door.drawn, "pictures": pictures}).encode())
-            if door.drawn["state"] == "failed":
-                raise Wrong(visible(door.drawn.get("problem", "")))
-        print(f"Drawn. Call house_draw with draft {draft} to see it.")
+        if a.pack:
+            only_draw(a.pack, a.draft, a.to, a.chrome, tmp, a.minutes)
+        else:
+            fetch_draw_send(sys.stdin.readline(), a.chrome, tmp, a.minutes)
     except Wrong as e:
         sys.exit(f"not drawn: {e}")
     finally:
-        if tmp:
-            shutil.rmtree(tmp, ignore_errors=True)
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":
