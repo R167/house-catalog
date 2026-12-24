@@ -97,8 +97,9 @@ enum CaptureSettings {
 
     /// The words of a single photo.
     enum Words {
-        /// The button is held this long before the microphone is switched on. Shorter takes a slow tap for it, longer cuts off the first word.
-        static let holdSeconds = 0.4
+        /// The button is held this long before the microphone is switched on. A tap takes about 0.1 s, a slow one under 0.25. The microphone needs a moment
+        /// more, and nothing is recorded if the button is let go before that; the phone taps once when it is on.
+        static let holdSeconds = 0.3
         /// Then the sound ends by itself, in case something lies on the button.
         static let mostSeconds = 60.0
         /// Of a typed note. The reader takes 2000.
@@ -119,7 +120,7 @@ enum CaptureSettings {
         static let meters: Float = 0.8, radians: Float = 35 * .pi / 180
     }
 
-    /// What a walk shows while it records: dots on what was scanned, hints, and after Stop the places that are thin. It changes nothing that is recorded.
+    /// What a walk shows while it records: dots on what was scanned, hints, and after Stop a map. It changes nothing that is recorded.
     enum Feedback {
         /// Looks at the depth. More turns dots bright sooner and costs as much more; `readings` counts these.
         static let looksPerSecond = 5.0
@@ -148,20 +149,17 @@ enum CaptureSettings {
         static let fastSeconds = 0.5
         /// ARKit's estimate of the light, where 1000 is a well lit room, for so long. A first guess, a tenth of that: session.json has what walks get.
         static let darkLumens = 100.0, darkSeconds = 2.0
+        /// Without a dot near for so long: point at something near. Longer than the first looks need to find the walls and the floor.
+        static let bareSeconds = 7.0
         /// How long a hint stays, and how long there is none after it.
         static let hintSeconds = 4.0, pauseSeconds = 20.0
 
-        /// Whether Stop asks about thin places at all. Off: the rule below is silent after eight good walks, but it is tuned to them. After the one walk that left
-        /// rooms out it names the deck and not two small rooms, whose walls look no thinner than those of good walks. With 20 cm more or less in `closeMeters` it is wrong for one or the other.
-        static let asksAfterStop = false
-        /// A wall that was read this often from this near, and not along it, is done: the phone passed it closely and faced it, however much floor behind the phone it never walked.
-        static let closeMeters: Float = 2.5, closeReadings = 2
-        /// After Stop: a wall with so many metres in one piece that stayed faint, in a walk of this length at least. Shorter ones ask for corners behind furniture.
-        static let thinWallMeters: Float = 1.6, leastWalkSeconds = 30.0, mostPlaces = 3
-        /// The walk ended this far from its start, on the same level.
-        static let awayMeters: Float = 4
-        /// Without an answer the walk finishes by itself. And how long Stop waits for the places to be found before it does without.
-        static let answerSeconds = 120.0, findSeconds = 0.5
+        /// After Stop a map of a walk that was at least this long, with each level that was walked for so many metres.
+        static let leastWalkSeconds = 30.0, leastPathMeters: Float = 1.5
+        /// On the map: floor this near to the path is full, and what was only seen is faint. A wall is what is taller than this, and lines at least so long.
+        static let doneMeters: Float = 1, wallMeters: Float = 1.6, lineMeters: Float = 0.4
+        /// Without an answer the walk finishes by itself. And how long Stop waits for the map before it does without.
+        static let answerSeconds = 120.0, findSeconds = 2.0
         /// Free space at which the dots go, before anything that is recorded does. Heat takes them as soon as iOS says that it is serious.
         static let leastFreeBytes: Int64 = 3_500_000_000
     }

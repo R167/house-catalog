@@ -174,6 +174,15 @@ do {
     }
 }
 
+print("what a person can switch")
+do {
+    let name = "coretest.settings", d = UserDefaults(suiteName: name)!
+    d.removePersistentDomain(forName: name); defer { d.removePersistentDomain(forName: name) }
+    check("a switch that nobody touched has its default", Setting.allCases.allSatisfy { $0.isOn(in: d) == $0.isOnAtFirst } && !Setting.map.isOnAtFirst)
+    d.set(true, forKey: Setting.map.rawValue)
+    check("then what was chosen", Setting.map.isOn(in: d))
+}
+
 print("the compass")
 do {
     let good = HeadingRow(t: 1.5, magnetic: 271.25, accuracy: 12, field: [3.5, -20, -41.25]), bad = HeadingRow(t: 1.75, magnetic: 10, accuracy: -1, field: [0, 0, 90])
@@ -564,22 +573,36 @@ do {
     for n in 0..<30 { fast.take(house.look(t: Double(n) / 5, [2, 1.45, 2], at: [2, 0.8, 0], turning: 2)) }
     check("a phone that turns fast reads nothing", fast.counts.shown == 0)
 
-    let r = c.review()
-    check("after Stop the walls of the room behind are named, and the start", r.map { r in (2...3).contains(r.places.count) && r.places.dropLast().allSatisfy { $0.kind == .wall } && r.places.last!.kind == .start && r.places.map(\.id) == Array(1...r.places.count) } == true, "\(r?.places.map { "\($0.text) \($0.at)" } ?? [])")
-    let more: [SIMD2<Float>] = [[4.6, 4.5], [5.8, 4.5], [5.9, 3.6], [7.3, 3.6], [7.3, 5.3], [5.9, 5.3], [5.8, 4.5], [4.4, 4.5], [3, 3], [1.6, 2], [1, 1]]
-    for r in house.walk(more, from: 200) { c.take(r) }
-    let after = c.review()
-    check("nothing is thin once it was walked too", after == nil, "\(after?.places.map { "\($0.text) \($0.at)" } ?? [])")
+    do {
+        // The map of the same walk, where the large room and the small one are walked and the third is only seen from its door.
+        let map = c.map(), f = map?.floors.first ?? .init(), at = map?.at ?? .zero
+        /// The map lies turned by quarters: here every place goes back into the plan of the house, by the place where the walk ended.
+        let ways: [(SIMD2<Float>) -> SIMD2<Float>] = [{ $0 }, { [-$0.y, $0.x] }, { -$0 }, { [$0.y, -$0.x] }], end = SIMD2(tour.last!.T.columns.3.x, tour.last!.T.columns.3.z)
+        let back4 = ways.map { w in f.path.joined().filter { p in tour.contains { simd_distance(SIMD2($0.T.columns.3.x, $0.T.columns.3.z), w(p) - w(at) + end) < 0.2 } }.count }, w = ways[back4.firstIndex(of: back4.max()!)!]
+        func plan(_ p: SIMD2<Float>) -> SIMD2<Float> { w(p) - w(at) + end }
+        func area(_ all: [SIMD2<Float>], _ x: ClosedRange<Float>, _ z: ClosedRange<Float>) -> Float { Float(all.map(plan).filter { x.contains($0.x) && z.contains($0.y) }.count) * ScanMap.cell * ScanMap.cell }
+        check("the map has one level, and the phone on it", map?.floors.count == 1 && map?.here == 0 && back4.max()! > f.path.joined().count * 9 / 10)
+        // 30 m2 and 8 m2, less what no look went over; the third has 9.
+        let done = (area(f.done, 0...5, 0...6), area(f.done, 5.1...8, 0...2.8), area(f.done, 5.3...8, 2.9...6)), seen = area(f.seen, 5.3...8, 2.9...6)
+        check("rooms that were walked are full", done.0 > 20 && done.1 > 5, "\(done)")
+        check("one seen from its door is faint", seen > 2 && done.2 < 1, "faint \(seen) m2, full \(done.2)")
+        let walls = f.walls.map { (plan($0.a), plan($0.b)) }
+        func wall(_ axis: Int, _ where_: Float) -> Float { walls.filter { abs($0.0[axis] - where_) < 0.08 && abs($0.1[axis] - where_) < 0.08 }.reduce(0) { $0 + simd_distance($1.0, $1.1) } }
+        check("walls are straight lines where they stand", wall(0, 0) > 4 && wall(1, 6) > 3 && wall(0, 5) > 2 && f.walls.allSatisfy { min(abs($0.a.x - $0.b.x), abs($0.a.y - $0.b.y)) < 0.01 }, "\(wall(0, 0)) \(wall(1, 6)) \(wall(0, 5)), \(walls.count) lines")
+        let b = f.bounds, size = b.high - b.low
+        check("its long side is upright", size.y > size.x)
+        // Up a flight of stairs: a landing is a level of its own.
+        let stairs = ScanCoverage()
+        for (n, r) in tour.prefix(180).enumerated() where n % 2 == 0 { var r = r; r.t = Double(n) / 5; stairs.take(r) }
+        for (n, r) in tour.prefix(80).enumerated() where n % 2 == 0 { var r = r; r.t = 36 + Double(n) / 5; r.T.columns.3.y += 2.7; stairs.take(r) }
+        let two = stairs.map()
+        check("a walk over stairs has both levels, and opens on the upper one", two?.floors.count == 2 && two?.here == 1 && two!.floors.allSatisfy { $0.done.count > 40 && !$0.walls.isEmpty }, "\(two?.floors.map(\.done.count) ?? [])")
+    }
     var past = house.look(t: 0, [1.4, 1.45, 4.2], at: [0, 0.9, 5.5]); past.K[0][0] = 0
     check("a look without a lens reads nothing", { let c = ScanCoverage(); for _ in 0..<5 { c.take(past) }; return c.counts.shown == 0 }())
-    // Along a wall, 1.8 m away and facing it, with the rest of the room behind.
-    let along = ScanCoverage()
-    for n in 0..<32 { let z = 1.5 + Float(n) * 0.1; along.take(house.look(t: Double(n), [1.8, 1.45, z], at: [0, 0.9 + 0.4 * sin(Float(n)), z])) }
-    let left = along.review()
-    check("a wall that the phone passed closely and faced is done", along.counts.shown > 200 && left == nil, "\(along.counts), \(left?.places.map { "\($0.text) \($0.at)" } ?? [])")
     let brief = ScanCoverage()
     for r in tour.prefix(40) { brief.take(r) }
-    check("a short walk is not asked about", brief.review() == nil)
+    check("a short walk has no map", brief.map() == nil)
 
     // Up and down a hill, 15 m, 1 m a look: nothing may end the app, and at each end the floor is found again.
     let good = house.look(t: 0, [2.5, 1.45, 3], at: [0.5, 0.7, 5.5])
@@ -600,13 +623,13 @@ do {
         }
         var r = good; r.t = Double(n); r.T.columns.3.x += Float(n) * 0.02; odd.take(r)
     }
-    _ = odd.review()
+    _ = odd.map()
     check("numbers that are none do no harm", odd.counts.shown > 50 && odd.all().allSatisfy { simd_length($0.xyz) < 30 }, "\(odd.counts)")
 
     // Past walls that go on for ever.
     let long = ScanCoverage(mostDots: 2000), near = house.look(t: 0, [2.5, 1.45, 3], at: [0.5, 0.7, 5.5])
     for n in 0..<80 { var r = near; r.t = Double(n); r.T.columns.3.x += Float(n / 2) * 4; long.take(r) }
-    let level = long.levels[0], reach = level.floorCells.map { level.middle($0).x }
+    let level = long.levels[0], reach = { $0.done + $0.seen }(level.floor()).map(\.x)
     check("the memory of a long walk has a limit, and holds what is near", long.dots.count <= 2000 && long.dots.count > 1000 && long.levels.count == 1 && reach.max()! - reach.min()! < CaptureSettings.Feedback.levelMeters && long.drawn().count > 50, "\(long.dots.count) dots after 160 m, \(long.drawn().count) near, \(reach.max()! - reach.min()!) m of floor on \(long.levels.map(\.height))")
     print(String(format: "       %.2f s for all of these", Date().timeIntervalSince(start)))
 
@@ -646,6 +669,13 @@ do {
     check("a dark room does, once at a time", said.map(\.0) == [64, 68] && said[0].1.hasPrefix("Too dark"), "\(said)")
     said = []; run(100, 110, turning: 2, quiet: true); run(110, 111, light: nil)
     check("nothing beside another message", said.isEmpty)
+    func bare(_ turning: Float = 0, _ light: Double = 800, from: Double = 0) -> [String] {
+        var h = HintPolicy(), out: [String] = []
+        for n in 0..<120 { let t = Double(n) / 10; if let x = h.next(t: t, turning: turning, light: light, bare: t >= from, quiet: false), out.isEmpty { out = ["\(t)", x.rawValue] } }
+        return out
+    }
+    check("seven seconds with nothing near say to point at something", bare(from: 2) == ["9.0", "Point at a wall or floor nearby"] && bare(from: 6) == [], "\(bare(from: 2))")
+    check("but not in the dark or while turning fast, which have hints of their own", bare(2)[1] == "Slow down" && bare(0, 50)[1].hasPrefix("Too dark"))
     var p = FeedbackPolicy()
     let much = Int64(20_000_000_000)
     check("heat and little space end the dots before anything recorded", p.next(t: 0, heat: .fair, free: much) && !p.next(t: 5, heat: .serious, free: much) && !p.next(t: 10, heat: .fair, free: much) && !p.next(t: 69, heat: .nominal, free: much) && p.next(t: 70, heat: .nominal, free: much)
@@ -662,19 +692,19 @@ do {
     one.finish(t: 2) { _ in over.signal() }
     wait(over, for: "the look is done")
     check("and wanted again after it", one.wants(t: 3, heat: .nominal, free: much))
-    var other: ScanReview??
+    var other: ScanMap??
     one.newWorld(); go.signal()
-    one.review { other = .some($0) }
-    check("nothing is asked after a change of world: what was scanned before would look thin", other == .some(nil))
-    var asked: ScanReview??
+    one.map { other = .some($0) }
+    check("no map after a change of world: what was scanned before would be missing", other == .some(nil))
+    var asked: ScanMap??
     _ = g.wants(t: 2, heat: .serious, free: much)
-    g.review { asked = .some($0) }
-    check("after a rest nothing is asked: what it missed would look thin", asked == .some(nil))
+    g.map { asked = .some($0) }
+    check("nor after a rest", asked == .some(nil))
 }
 
 print("after Stop")
 do {
-    let thin = ScanReview(places: [.init(id: 1, kind: .wall, at: .zero)], floor: [], walls: [], path: []), Set = CaptureSettings.Feedback.self
+    let drawn = ScanMap(floors: [.init()], here: 0, at: .zero), Set = CaptureSettings.Feedback.self
     /// Taps at a time of its own: what is due runs when the clock gets there.
     final class Stopped {
         var t = 0.0, due: [(Double, () -> Void)] = [], shown = 0, ended: [Double] = [], answer: StopQuestion.Found = { _ in }
@@ -683,20 +713,20 @@ do {
         func clock(_ to: Double) { while let n = due.indices.filter({ due[$0].0 <= to }).min(by: { due[$0].0 < due[$1].0 }) { let d = due.remove(at: n); t = d.0; d.1() }; t = to }
     }
     var s = Stopped(); s.q.stop(find: nil)
-    check("without the question Stop stops at once", s.ended == [0] && !s.q.open)
+    check("without the map Stop stops at once", s.ended == [0] && !s.q.open)
     s = Stopped(); s.stop(); s.answer(nil)
-    check("nor does it ask when nothing is thin", s.ended == [0] && s.shown == 0)
-    s = Stopped(); s.stop(); s.clock(10); s.answer(thin); s.clock(500)
+    check("nor does it wait when there is none", s.ended == [0] && s.shown == 0)
+    s = Stopped(); s.stop(); s.clock(10); s.answer(drawn); s.clock(500)
     check("it does not wait for an answer that is late", s.ended == [Set.findSeconds] && s.shown == 0, "\(s.ended)")
-    s = Stopped(); s.stop(); s.answer(thin); s.stop(); s.clock(Set.answerSeconds - 1)
-    let still = s.ended.isEmpty && s.q.review == thin
+    s = Stopped(); s.stop(); s.answer(drawn); s.stop(); s.clock(Set.answerSeconds - 1)
+    let still = s.ended.isEmpty && s.q.map == drawn
     s.clock(500)
     check("without an answer the walk goes on for two minutes, then ends once", still && s.shown == 1 && s.ended == [120], "\(s.ended)")
-    s = Stopped(); s.stop(); s.answer(thin); s.clock(5); s.q.end(); s.clock(500)
-    check("Finish, or leaving the app, ends it once", s.ended == [5] && s.q.review == nil, "\(s.ended)")
-    s = Stopped(); s.q.end(); s.stop(); s.q.end(); s.answer(thin)
-    check("leaving the app while it looks for places too, and without Stop it does nothing", s.ended == [0] && s.shown == 0)
-    s = Stopped(); s.stop(); s.answer(thin); s.clock(60); s.q.keepGoing(); s.clock(100); s.stop(); s.answer(thin); s.clock(150)
+    s = Stopped(); s.stop(); s.answer(drawn); s.clock(5); s.q.end(); s.clock(500)
+    check("Done, or leaving the app, ends it once", s.ended == [5] && s.q.map == nil, "\(s.ended)")
+    s = Stopped(); s.q.end(); s.stop(); s.q.end(); s.answer(drawn)
+    check("leaving the app while the map is made too, and without Stop it does nothing", s.ended == [0] && s.shown == 0)
+    s = Stopped(); s.stop(); s.answer(drawn); s.clock(60); s.q.keepGoing(); s.clock(100); s.stop(); s.answer(drawn); s.clock(150)
     let on = s.ended.isEmpty && s.shown == 2
     s.clock(500)
     check("Keep going goes on, and the next Stop has two minutes of its own", on && s.ended == [220], "\(s.ended)")
@@ -712,21 +742,40 @@ do {
     var p = Held(); p.h.press(); p.clock(0.2); p.h.release(); p.clock(1.5); p.h.photoTaken(); p.clock(100)
     check("a tap makes no sound, and is over with the photo", p.log == ["over 1.5"], "\(p.log)")
     p = Held(); p.h.press(); p.clock(1.5); p.h.photoTaken(); p.clock(9); p.h.release(); p.clock(100)
-    check("held: the sound ends with the finger, long after the photo", p.log == ["on 0.4", "off 9.0", "over 9.0"], "\(p.log)")
+    check("held: the sound ends with the finger, long after the photo", p.log == ["on 0.3", "off 9.0", "over 9.0"], "\(p.log)")
     p = Held(); p.h.press(); p.clock(2); p.h.release(); p.clock(3); p.h.photoTaken()
-    check("let go before the photo: it is still waited for", p.log == ["on 0.4", "off 2.0", "over 3.0"], "\(p.log)")
+    check("let go before the photo: it is still waited for", p.log == ["on 0.3", "off 2.0", "over 3.0"], "\(p.log)")
     p = Held(); p.h.press(); p.clock(1); p.h.photoTaken(); p.clock(100); p.h.release()
-    check("after a minute it ends by itself, once", p.log == ["on 0.4", "off 60.4", "over 60.4 full"], "\(p.log)")
+    check("after a minute it ends by itself, once", p.log == ["on 0.3", "off 60.3", "over 60.3 full"], "\(p.log)")
     p = Held(); p.works = false; p.h.press(); p.clock(1); p.h.photoTaken(); p.clock(5); p.h.release()
-    check("without a microphone it is over with the photo", p.log == ["on 0.4", "over 1.0"], "\(p.log)")
+    check("without a microphone it is over with the photo", p.log == ["on 0.3", "over 1.0"], "\(p.log)")
     p = Held(); p.h.press(); p.h.photoTaken(); p.clock(0.1); let early = p.log; p.h.release()
     check("a photo that is quick does not end it before it is known whether the button is held", early == [] && p.log == ["over 0.1"], "\(p.log)")
-    p = Held(); p.h.press(); p.clock(0.1); p.h.release(); p.h.photoTaken(); p.h.press(); p.clock(0.45)
+    p = Held(); p.h.press(); p.clock(0.1); p.h.release(); p.h.photoTaken(); p.h.press(); p.clock(0.35)
     check("the clock of the photo before starts nothing in the next one", p.log == ["over 0.1"], "\(p.log)")
     p.clock(1); p.h.press(talk: true); p.h.photoTaken(); p.clock(3); p.h.release(); p.h.release()
-    check("a press meanwhile does nothing, and letting go twice ends it once", p.log == ["over 0.1", "on 0.5", "off 3.0", "over 3.0"], "\(p.log)")
+    check("a press meanwhile does nothing, and letting go twice ends it once", p.log == ["over 0.1", "on 0.4", "off 3.0", "over 3.0"], "\(p.log)")
     p = Held(); p.h.press(talk: true); check("for who cannot hold it, the sound begins at once", p.log == ["on 0.0"])
     check("of many words the last ones show", HoldToTalk.end(of: "one two three four", 9) == "\u{2026} four" && HoldToTalk.end(of: "one two", 9) == "one two")
+}
+
+print("a microphone that fails or is taken away")
+do {
+    struct Taken: Error {}
+    let ended = Notification.Name("a call has ended")
+    final class Mic { var fails = false, opened = 0, isOpen = false
+        lazy var keep: KeepOn = KeepOn(open: { [unowned self] in opened += 1; if fails { throw Taken() }; isOpen = true }, close: { [unowned self] in isOpen = false },
+                               watch: { [unowned self] in [NotificationCenter.default.addObserver(forName: Notification.Name("a call has ended"), object: nil, queue: nil) { [weak self] _ in _ = try? self?.keep.again() }] })
+    }
+    var m = Mic(); m.fails = true
+    var told = false; do { try m.keep.start() } catch { told = true }
+    check("a failed start is told", told && !m.keep.on)
+    m.fails = false; NotificationCenter.default.post(name: ended, object: nil)
+    check("after a failed start, the end of a call leaves it off", !m.isOpen && m.opened == 1, "\(m.opened)")
+    m = Mic(); try? m.keep.start(); m.isOpen = false; NotificationCenter.default.post(name: ended, object: nil)
+    check("while it is wanted, the end of a call puts it on again", m.isOpen && m.opened == 2, "\(m.opened)")
+    m.keep.stop(); NotificationCenter.default.post(name: ended, object: nil)
+    check("after a stop it stays off", !m.isOpen && m.opened == 2, "\(m.opened)")
 }
 
 print("the words of a photo")

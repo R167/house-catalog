@@ -10,7 +10,7 @@ import UIKit
 ///   SHOW=list|help|walk|talk|poor     what is open at the start
 ///   MAY=1          the camera and the microphone are allowed, whatever iOS says; ASK=1: neither was asked for yet, and Continue on
 ///                  the welcome screen allows both without iOS
-///   HOUSE=1        a walk is one through the invented house of Core/, with its dots, and thin in one room; ASKS=1: Stop asks about that, see `asksAfterStop`
+///   HOUSE=1        a walk is one through the invented house of Core/, with its dots; one room is only seen from its door
 ///   CAMERA=1       shows every start and stop of the camera
 enum Staged {
     static let env = ProcessInfo.processInfo.environment
@@ -31,6 +31,7 @@ enum Staged {
     static func begin() {
         guard on else { return }
         UIView.setAnimationsEnabled(false)
+        for s in Setting.allCases { UserDefaults.standard.removeObject(forKey: s.rawValue) }
         guard let from = env["FRESH"] else { return }
         let fm = FileManager.default
         try? KeychainStore().delete()
@@ -79,6 +80,7 @@ extension Engine {
         dots.depth = { .init(camera: camera) { t in depth.withUnsafeBytes { t.replace(region: MTLRegionMake2D(0, 0, 128, 96), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: 128 * 4) } } }
         startGuide()
         for r in house.tour() + [house.look(t: 80, eye, at: [1.7, 0.95, 0])] { guide?.take(r) }
+        guide?.settle()
         view?.rendersContinuously = true
     }
 }

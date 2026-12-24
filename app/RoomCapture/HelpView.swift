@@ -7,6 +7,7 @@ struct HelpView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section { NavigationLink { SettingsView() } label: { Label("Settings", systemImage: "gearshape") } }
                 Section("Walks") {
                     step("1.circle.fill", "Aim and tap Capture", "Stand a few feet away and put the circle on the item. For a label with small print, go close, about a foot. Hold still until the second vibration.")
                     step("2.circle.fill", "Say what it is", "For example, \u{201C}Outlet behind the nightstand, the lamp is plugged in here.\u{201D} Finish talking before the next capture.")
@@ -15,6 +16,10 @@ struct HelpView: View {
                     step("text.bubble", "Comments about the room", "Say them at any time. They don\u{2019}t need a capture.")
                     step("lightbulb", "Turn on the lights and walk slowly")
                     step("door.left.hand.open", "Open closets and look behind open doors", "What a door hides isn\u{2019}t recorded.")
+                }
+                Section("Several walks") {
+                    step("square.split.2x2", "Scan a few rooms at a time", "Start each walk in a room or doorway that another walk has too, and end where you started.")
+                    step("stairs", "Give stairs a walk of their own", "Include a bit of both floors.")
                 }
                 Section("Photos") {
                     step("camera.viewfinder", "Fit the whole item in the photo", "Include some floor and wall around it, so it can be measured.")

@@ -8,8 +8,11 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- Hold the photo button to say what the photo shows. The sound is recorded only while you hold it, for up to a minute, and a quick tap still takes a photo without sound.
+- Hold the photo button to say what the photo shows. Start talking when the phone taps and the button turns red. The sound is recorded only while you hold it, for up to a minute, and a quick tap still takes a photo without sound.
 - In Captures, a photo shows what you said, and you can add or change a note until it is uploaded.
+- A new Settings screen, in Help. Turn on "Show a map after each walk" to see the walls, the floor and your path when you tap Stop, then keep going or finish. It is off at first.
+- A hint to point at a wall or floor nearby, when nothing near was scanned for a few seconds.
+- Help says how to split a house into several walks.
 
 ## [1.0 (2026.1223.1)] - 2026-12-23
 

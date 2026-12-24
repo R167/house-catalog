@@ -65,7 +65,6 @@ final class ScanCoverage {
         var readings: UInt8 = 0
         var bright = false
         var gone = false                    // on a window
-        var close: UInt8 = 0                // how often it was read from near by, and not along the wall
         var last: UInt32 = 0
         var shown: Bool { !gone && readings >= CaptureSettings.Feedback.faintReadings }
     }
@@ -209,7 +208,6 @@ final class ScanCoverage {
                 guard dots[j].last != stepped else { continue }
                 dots[j].last = stepped
                 if dots[j].readings < 255 { dots[j].readings += 1 }
-                if away < Set.closeMeters, abs(simd_dot(n, p - eye)) > 0.5 * away, dots[j].close < 255 { dots[j].close += 1 }
                 if dots[j].readings <= Set.faintReadings { dots[j].at[axis] += (w - dots[j].at[axis]) / Float(dots[j].readings) }       // it stands still once it shows
                 judge(j)
             } else if abs(du) < near, abs(dv) < near {      // only next to a point, else dots would float beside the edge of a table
@@ -332,7 +330,7 @@ final class Level {
     private var free: [UInt8]                                       // looks that went over it
     private(set) var wall: [Bool]
     private var passed: [Int32], passes: [SIMD2<Float>] = []        // where in a cell the phone came by first
-    private var walked: [Bool], shares: [UInt8], ground: [UInt8]    // 255: no floor in sight
+    private var walked: [Bool], shares: [UInt8]    // 255: no floor in sight
     private var cursor = 0
 
     init(height: Float, around p: SIMD3<Float>) {
@@ -344,7 +342,6 @@ final class Level {
         passed = .init(repeating: -1, count: Self.half * Self.half)
         walked = .init(repeating: false, count: Self.half * Self.half)
         shares = .init(repeating: 255, count: Self.half * Self.half)
-        ground = .init(repeating: 0, count: Self.half * Self.half)
     }
 
     private static func corner(_ p: SIMD3<Float>) -> SIMD2<Int> { [Int((p.x / cell).rounded(.down)) - half / 2, Int((p.z / cell).rounded(.down)) - half / 2] }
@@ -361,7 +358,7 @@ final class Level {
         }
         for i in 0..<3 { bands[i] = moved(bands[i], Self.side, c &* 2, 0) }
         free = moved(free, Self.side, c &* 2, 0); wall = moved(wall, Self.side, c &* 2, false)
-        passed = moved(passed, Self.half, c, -1); walked = moved(walked, Self.half, c, false); shares = moved(shares, Self.half, c, 255); ground = moved(ground, Self.half, c, 0)
+        passed = moved(passed, Self.half, c, -1); walked = moved(walked, Self.half, c, false); shares = moved(shares, Self.half, c, 255)
         lo = lo &+ c
         let old = passes
         passes = []
@@ -377,7 +374,6 @@ final class Level {
         return i >= 0 && j >= 0 && i < Self.half && j < Self.half ? j * Self.half + i : nil
     }
     func middle(_ c: Int) -> SIMD2<Float> { [(Float(c % Self.half + lo.x) + 0.5) * Self.cell, (Float(c / Self.half + lo.y) + 0.5) * Self.cell] }
-    func middleOfWall(_ c: Int) -> SIMD2<Float> { [(Float(c % Self.side + 2 * lo.x) + 0.5) * Self.fine, (Float(c / Self.side + 2 * lo.y) + 0.5) * Self.fine] }
 
     func pass(_ p: SIMD3<Float>) {
         guard let c = coarse(p.x, p.z), passed[c] < 0 else { return }
@@ -388,7 +384,6 @@ final class Level {
     func add(_ points: [SIMD3<Float>], _ kinds: [UInt8], eye: SIMD3<Float>) {
         for i in points.indices where kinds[i] != 0 {
             let p = points[i], h = p.y - height
-            if abs(h) < 0.12, let c = coarse(p.x, p.z), ground[c] < 255 { ground[c] += 1 }
             guard h > 1.2, h < 1.95, let c = fine(p.x, p.z) else { continue }
             let b = min(2, Int((h - 1.2) / 0.25))
             guard bands[b][c] < 3 else { continue }
@@ -428,15 +423,17 @@ final class Level {
         for k in [i, i + 1, i + Self.side, i + Self.side + 1] where free[k] >= 3 && !wall[k] { n += 1 }
         return n >= 3
     }
-    func isGround(_ c: Int) -> Bool { ground[c] >= 3 }
-    func isWalked(_ c: Int) -> Bool { walked[c] }
+    func passed(near c: Int, within meters: Float) -> Bool {
+        let m = middle(c)
+        return Self.wide.contains { by, _ in other(c, by).map { passed[$0] >= 0 && simd_distance(passes[Int(passed[$0])], m) < meters && clear(m, passes[Int(passed[$0])]) } == true }
+    }
 
     private static func ring(_ r: Float) -> [(SIMD2<Int>, Float)] {
         let n = Int((r / cell).rounded(.up))
         return (-n...n).flatMap { y in (-n...n).map { x in (SIMD2(x, y), hypot(Float(x), Float(y)) * cell) } }.filter { $0.1 <= r }.sorted { $0.1 < $1.1 }
     }
     /// Of the floor around, every other cell is enough.
-    private static let near = ring(Set.passedMeters + cell), around = ring(Set.aroundMeters).filter { ($0.0.x + $0.0.y) % 2 == 0 }, beside = ring(2.5 * cell)
+    private static let near = ring(Set.passedMeters + cell), wide = ring(Set.doneMeters + cell), around = ring(Set.aroundMeters).filter { ($0.0.x + $0.0.y) % 2 == 0 }, beside = ring(2.5 * cell)
     private func other(_ c: Int, _ by: SIMD2<Int>) -> Int? {
         let x = c % Self.half + by.x, y = c / Self.half + by.y
         return x >= 0 && y >= 0 && x < Self.half && y < Self.half ? y * Self.half + x : nil
@@ -475,11 +472,6 @@ final class Level {
             if left == 0 { return }
         }
     }
-    func refreshAll() {
-        let cells = walked.indices.filter(isFree)
-        for c in cells { findWalked(c) }
-        for c in cells { findShare(c) }
-    }
 
     /// How much of the floor around here the phone passed, 0 to 1. nil where no floor is in sight.
     func share(near p: SIMD3<Float>, facing out: SIMD3<Float>) -> Float? {
@@ -492,8 +484,4 @@ final class Level {
         }
         return nil
     }
-    func share(_ c: Int) -> Float? { shares[c] == 255 ? nil : Float(shares[c]) / 100 }
-
-    var floorCells: [Int] { shares.indices.filter { shares[$0] != 255 } }
-    var wallCells: [Int] { wall.indices.filter { wall[$0] } }
 }

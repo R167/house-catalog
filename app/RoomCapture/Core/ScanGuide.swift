@@ -5,20 +5,22 @@ import simd
 
 /// One hint at a time, then a pause, so that it does not nag. The time is passed in.
 struct HintPolicy {
-    enum Hint: String { case slow = "Slow down", dark = "Too dark. Turn on a light." }
+    enum Hint: String { case slow = "Slow down", dark = "Too dark. Turn on a light.", far = "Point at a wall or floor nearby" }
     private typealias Set = CaptureSettings.Feedback
     private(set) var hint: Hint?
     private(set) var given = 0
-    private var fastSince: Double?, darkSince: Double?, until = -Double.infinity
+    private var fastSince: Double?, darkSince: Double?, bareSince: Double?, until = -Double.infinity
 
-    /// `light`: ARKit's estimate. `quiet`: something else on the screen asks for attention.
-    mutating func next(t: Double, turning: Float, light: Double?, quiet: Bool) -> Hint? {
+    /// `light`: ARKit's estimate. `bare`: no dot is near, as outdoors. `quiet`: something else on the screen asks for attention.
+    mutating func next(t: Double, turning: Float, light: Double?, bare: Bool = false, quiet: Bool) -> Hint? {
         fastSince = turning > Set.mostRadiansPerSecond ? fastSince ?? t : nil
         darkSince = light.map { $0 < Set.darkLumens } == true ? darkSince ?? t : nil
+        bareSince = bare && !quiet && fastSince == nil && darkSince == nil ? bareSince ?? t : nil
         if hint != nil {
             if quiet || t >= until { hint = nil; until = t + Set.pauseSeconds }
         } else if !quiet, t >= until {
-            hint = fastSince.map { t - $0 >= Set.fastSeconds } == true ? .slow : darkSince.map { t - $0 >= Set.darkSeconds } == true ? .dark : nil
+            hint = fastSince.map { t - $0 >= Set.fastSeconds } == true ? .slow : darkSince.map { t - $0 >= Set.darkSeconds } == true ? .dark
+                : bareSince.map { t - $0 >= Set.bareSeconds } == true ? .far : nil
             if hint != nil { until = t + Set.hintSeconds; given += 1 }
         }
         return hint
@@ -42,7 +44,7 @@ struct FeedbackPolicy {
 /// Everything but `work` is called on the main thread.
 final class ScanGuide: @unchecked Sendable {
     private let queue = DispatchQueue(label: "session.guide", qos: .utility), lock = NSLock()
-    private var busy = false                // under the lock
+    private var busy = false, bare = true   // under the lock
     private var coverage = ScanCoverage(), milliseconds: [Float] = []       // on the queue
     private var policy = FeedbackPolicy(), last = -Double.infinity, offFrom: Double?
     private var hints = HintPolicy(), worlds = 1
@@ -72,15 +74,16 @@ final class ScanGuide: @unchecked Sendable {
         queue.async { [self] in
             let begin = DispatchTime.now().uptimeNanoseconds
             coverage.take(r)
-            onDots?(coverage.drawn())
+            let dots = coverage.drawn()
+            onDots?(dots)
             if milliseconds.count < 40_000 { milliseconds.append(Float(DispatchTime.now().uptimeNanoseconds - begin) / 1e6) }       // two hours of them
-            lock.withLock { busy = false }
+            lock.withLock { (busy, bare) = (false, dots.isEmpty) }
         }
     }
 
     func hint(t: Double, turning: Float, light: Double?, quiet: Bool) -> HintPolicy.Hint? {
         if let light, light.isFinite, t >= lightDue, lights.count < 40_000 { lights.append(Float(light)); lightDue = t + 1 }
-        return hints.next(t: t, turning: turning, light: light, quiet: quiet)
+        return hints.next(t: t, turning: turning, light: light, bare: policy.on && lock.withLock { bare }, quiet: quiet)
     }
     private var lightDue = -Double.infinity
 
@@ -90,15 +93,19 @@ final class ScanGuide: @unchecked Sendable {
         queue.async { [self] in coverage = ScanCoverage(); onDots?([]) }
     }
 
-    /// The places that are thin. nil if there are none, or it is not known: the guide rested for a while, or what was scanned before lies in another world.
-    func review(then: @escaping (ScanReview?) -> Void) {
+    /// The map of the whole walk. nil if it would lack a part: the guide rested for a while, or what was scanned before lies in another world.
+    func map(then: @escaping (ScanMap?) -> Void) {
         guard log.off_s == 0, offFrom == nil, worlds == 1 else { return then(nil) }
         queue.async { [self] in
-            let r = coverage.review()
+            let r = coverage.map()
             DispatchQueue.main.async { then(r) }
         }
     }
-    func answered(_ places: Int, _ answer: String) { (log.places, log.answer) = (places, answer) }
+    #if DEBUG
+    /// Until all that was taken is worked on: the invented walk comes at once, where a phone has one look at a time.
+    func settle() { queue.sync {} }
+    #endif
+    func answered(_ answer: String) { log.answer = answer }
 
     /// What it was and what it cost, for session.json.
     func finish(t: Double, then: @escaping (FeedbackLog) -> Void) {

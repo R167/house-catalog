@@ -70,8 +70,8 @@ struct FeedbackLog: Codable, Equatable {
     var light_median: Float?                // ARKit's estimate, lumens
     var light_least: Float?
     var hints = 0
-    var places: Int?                        // on the sheet after Stop; nil: there was none
-    var answer: String?                     // finish, keep_going or none
+    var map: Bool?                          // the setting to show one after Stop
+    var answer: String?                     // to it: done, keep_going or none; nil: there was no map
 }
 
 struct Tracking: Codable, Equatable {

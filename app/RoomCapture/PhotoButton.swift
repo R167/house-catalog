@@ -39,7 +39,6 @@ struct PhotoButton: View {
         .accessibilityAction { engine.bigButton(); engine.hold.release() }          // while it records, only the second does anything
         .accessibilityActions { if engine.mode == .idle, !engine.microphoneOff { Button("Take photo and record what you say") { engine.takePhoto(talk: true) } } }
         .disabled(engine.cameraOff)
-        .sensoryFeedback(trigger: engine.talking == nil) { _, quiet in quiet ? .stop : .start }
         .onChange(of: engine.mode) { if engine.mode == .idle, engine.unheard > 0 { engine.unheard = 0; if !told { (noSound, told) = (true, true) } } }
         .alert("Microphone access is off", isPresented: $noSound) {
             Button("Open Settings") { openURL(URL(string: UIApplication.openSettingsURLString)!) }

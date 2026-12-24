@@ -54,12 +54,12 @@ struct CaptureView: View {
             }
             controls
         }
-        .accessibilityHidden(engine.review != nil)
+        .accessibilityHidden(engine.map != nil)
         .overlay(alignment: .bottom) {
-            if let review = engine.review {
+            if let map = engine.map {
                 ZStack {
                     Color.black.opacity(0.35).ignoresSafeArea().onTapGesture {}         // the camera and its buttons are out of reach
-                    ScanReviewSheet(review: review, goOn: engine.keepGoing, finish: engine.finishNow).padding(.top, 76)
+                    ScanMapSheet(map: map, goOn: engine.keepGoing, finish: engine.finishNow).padding(.top, 76)
                 }
             }
         }
@@ -228,7 +228,7 @@ private struct Status: View {
                     if engine.paused { Text("Paused") } else { Text("Recording \(Text(start, style: .timer))").monospacedDigit().layoutPriority(1) }
                     Spacer(minLength: 4)
                     Text("\(engine.marks) captured").font(.subheadline)
-                    if engine.review == nil {
+                    if engine.map == nil {
                         // Far from the big button, so that a thumb working by feel cannot end the walk.
                         Button { engine.stopWalk() } label: { Label("Stop", systemImage: "stop.fill").padding(.vertical, 6) }
                             .buttonStyle(.borderedProminent).tint(.red).fixedSize()
