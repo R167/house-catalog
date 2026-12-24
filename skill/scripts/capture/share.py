@@ -2,6 +2,7 @@
 The cloud of the walk and its floors lie there too; fusion.py and slope.py keep those."""
 import contextlib
 import hashlib
+import io
 import json
 import os
 import pathlib
@@ -9,7 +10,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import time
+import zipfile
 
 import fusion
 
@@ -146,22 +149,27 @@ def leave(s, file, what, made_from=(), say=print):
     _write(to, lambda new: shutil.copyfile(file, new))
     if sum_of(to) != sha:
         raise SystemExit(f"{file} was written to meanwhile: leave it once it is done")
-    note = dict(file=os.path.basename(to), what=what, made_from=sums, at=time.time())
+    note = dict(file=os.path.basename(to), what=what, made_from=sums, elsewhere={}, at=time.time())
     _write(os.path.join(folder, f"note-{_walk(s)}-{name}"), lambda new: pathlib.Path(new).write_text(json.dumps(note), encoding="utf-8"))
     fusion.tidy(folder)
     say(f"left for the others: {to}")
 
 
+def _newest(s):
+    """The path and the note of each result that was left for this walk and not replaced since"""
+    folder = fusion.shared()
+    for n in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        path = os.path.join(folder, n)
+        if re.fullmatch(rf"left-{_walk(s)}-[0-9a-f]{{12}}-.+", n) and (note := _note(path)[0]).get("file") == n:
+            yield path, note
+
+
 def left(s, say=print):
     """Says what the others left for this walk"""
-    folder, none = fusion.shared(), True
-    for n in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
-        m = re.fullmatch(rf"left-{_walk(s)}-[0-9a-f]{{12}}-.+", n)
-        path = os.path.join(folder, n)
-        if not m or (note := _note(path)[0]).get("file") != n:
-            continue
+    none = True
+    for path, note in _newest(s):
         none = False
-        say(f"{path}\n  {note['what']}; left {time.strftime('%d %b %H:%M', time.localtime(note['at']))}, made from the walk" + "".join(f", {f}" for f in note["made_from"]))
+        say(f"{path}\n  {note['what']}; left {time.strftime('%d %b %H:%M', time.localtime(note['at']))}, made from the walk" + "".join(f", {f}" for f in note["made_from"]) + "".join(f", and on another computer {f} (sha256 {sha[:12]}...)" for f, sha in note.get("elsewhere", {}).items()))
         if why := _outdated(path):
             say(f"  OUTDATED: replaced or changed since, or gone: {', '.join(why)}")
     if none:
@@ -177,3 +185,94 @@ def check(path):
         raise SystemExit(f"{path} is OUTDATED, somebody left a newer one: {os.path.join(os.path.dirname(at), note['file'])}")
     if why := _outdated(path):
         print(f"OUTDATED: {path}: replaced or changed since, or gone: {', '.join(why)}", file=sys.stderr)
+
+
+# ---- the finished files of a walk, for an agent on another computer
+
+def pack(session, out, say=print):
+    """Writes one file with what was left for a walk, and the clouds that go with it. session: opens the capture, anew each time, as a drift can be put into it only once"""
+    import place
+    s = session()
+    if os.path.isdir(s.path):
+        raise SystemExit("pack takes the zip of the walk: a folder counts as another walk on each computer, and nothing would be found again there")
+    results = list(_newest(s))
+    if old := [path for path, _ in results if _outdated(path)]:
+        raise SystemExit(f"OUTDATED, make it again and leave that first: {', '.join(old)}")
+    files, places = [path for path, _ in results], [path for path, _ in results if _is_place(path)]
+    for path in places or [None]:
+        t = session()
+        world = place.load(path, t).world if path else None
+        fusion.kept(t, world, say=lambda *_: None)                          # made now where it was deleted
+        files += [f for f in (os.path.join(d, fusion.cloud_of(t, world)) for d in fusion.folders(t)) if os.path.exists(f)][:1]
+    texts = {}
+    for path, note in results:
+        mine = {f: sha for f, sha in note["made_from"].items() if _note(f)[0] is not None}
+        others = {f: sha for f, sha in note["made_from"].items() if f not in mine}
+        texts[os.path.basename(_note(path)[1])] = note | dict(made_from={os.path.basename(f): sha for f, sha in mine.items()}, elsewhere=note.get("elsewhere", {}) | others)
+    texts["pack.json"] = dict(walk=os.path.basename(s.path), version=fusion.version())      # the last: without it the file is not whole
+
+    def fill(new):
+        with tarfile.open(new, "w") as tar:
+            for f in dict.fromkeys(files):
+                tar.add(f, os.path.basename(f))
+            for name, v in texts.items():                                   # the notes after the results: they say that those are there
+                info, data = tarfile.TarInfo(name), json.dumps(v).encode()
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+    _write(out, fill)
+    say(f"{out}: {os.path.getsize(out) / 1e6:.0f} MB, {len(results)} results that were left and {len(set(files)) - len(results)} clouds. The zip of the walk is not in it, and is needed there too")
+    if not places:
+        say("NO PLACE OF THE WALK IS IN IT: if align or walls wrote a walk.npz, leave that first, and pack again")
+
+
+def _is_place(path):
+    try:
+        with zipfile.ZipFile(path) as z:
+            return {"th.npy", "t.npy"} <= set(z.namelist())
+    except (OSError, zipfile.BadZipFile):
+        return False
+
+
+def unpack(packs, say=print):
+    """Puts what `pack` wrote on another computer into the shared folder of this one, and says where each result is"""
+    folder = fusion.shared()
+    fusion.private(folder)
+    for pack in packs:
+        try:
+            with tarfile.open(pack) as tar:
+                about, said = _unpacked(tar, folder)
+        except (OSError, tarfile.TarError, ValueError, KeyError) as e:
+            raise SystemExit(f"{pack} cannot be read or unpacked: {e}. Is it whole, and from roomcapture.py pack?") from None
+        for line in said:
+            say(f"{about['walk']}: {line}")
+        if about["version"] != fusion.version():
+            say(f"{about['walk']}: its cloud was made by ANOTHER VERSION of these scripts or of house_capture, so it is MADE AGAIN here. Use the version that packed it")
+
+
+def _unpacked(tar, folder):
+    """Writes the files. Gives what pack.json says of them, and a line for each result"""
+    about, said = None, []
+    for m in tar:
+        if not m.isreg() or not re.fullmatch(r"pack\.json|(left|cloud|note)-[\w.-]+", m.name):
+            raise ValueError(f"it holds {m.name[:80]!r}")
+        source, to = tar.extractfile(m), os.path.join(folder, m.name)
+        if m.name == "pack.json":
+            about = json.load(source)
+        elif not m.name.startswith("note-"):
+            def fill(new):
+                with open(new, "wb") as f:
+                    shutil.copyfileobj(source, f)
+            _write(to, fill)
+        else:
+            note = json.load(source)
+            note["made_from"] = {os.path.join(folder, f): sha for f, sha in note["made_from"].items()}
+            result = os.path.join(folder, note["file"])
+            have = _note(result)[0]
+            if have.get("at", 0) > note["at"]:
+                said.append(f"a newer one is here already: {os.path.join(folder, have['file'])}")
+                continue
+            _write(to, lambda new: pathlib.Path(new).write_text(json.dumps(note), encoding="utf-8"))
+            said.append(f"{result}\n  {note['what']}")
+    if about is None:
+        raise ValueError("its end is missing")
+    return about, said

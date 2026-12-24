@@ -137,3 +137,14 @@ def test_a_walk_that_nothing_holds_in_the_house_is_no_record():
     loose, firm = Place(0, [0, 0, 0], "z"), Place(0, [1, 2, 3])
     assert "NOT those of the house" in loose.units() and not places.record(loose, "")
     assert '"frame_x": 1.0' in places.record(firm, "well")[1] and "0007" in places.record(firm, "well", ["0007"])[-1]
+
+
+def test_a_walk_that_is_laid_elsewhere_keeps_its_drift():
+    """the camera ends where it did, seen from the walk. A quarter turn takes x to y"""
+    p = Place(.7, [10, -5, 2], world="w-a", drift=MOVES)
+    q = p.moved(2.1, [0, 3, 0], "z")
+    T = np.eye(4)
+    T[:3, 3] = 1, 2, 3
+    assert np.allclose(p.bent(T, MOVES[1, 0]), q.bent(T, MOVES[1, 0])) and p.slid() == q.slid() and (q.held, q.world) == ("z", "w-a")
+    assert np.allclose(Place(0, [0, 0, 0], drift=np.array([[1., 1, 0, 5, .2]])).moved(np.pi / 2, [0, 0, 0], "z").drift, [[1, 0, 1, 5, .2]])
+    assert Place(0, [0, 0, 0]).moved(1, [0, 0, 0], "z").drift is None

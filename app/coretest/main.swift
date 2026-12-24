@@ -484,9 +484,12 @@ do {
     var s = StreamPolicy()
     func at(_ t: Double, _ heat: ProcessInfo.ThermalState = .nominal, free: Int64 = 50_000_000_000, used: Int64 = 0) -> StreamLevel? { s.next(t: t, heat: heat, free: free, used: used)?.0 }
     check("nothing without a reason", at(0) == nil && at(5, .fair) == nil)
-    check("heat: less depth first, the video after a minute", at(10, .serious) == .lessDepth && at(60, .serious) == nil && at(71, .serious) == .noVideo)
-    check("back only after a calm minute", at(80) == nil && at(130) == nil && at(141) == .full)
-    check("very hot: photos only, at once", at(150, .critical) == .off)
+    check("heat: less video and depth at once, and no less after ten minutes of it", at(10, .serious) == .hot && (2...120).allSatisfy { at(Double($0) * 5 + 5, .serious) == nil })
+    check("back only after a calm minute", at(610, .fair) == nil && at(660) == nil && at(670) == .full)
+    check("very hot: little at once, and more only after a minute without", at(680, .critical) == .veryHot && at(690, .serious) == nil && at(749, .serious) == nil && at(750, .serious) == .hot)
+    s = StreamPolicy()
+    check("hot at the start: still video, each picture with depth", at(0, .serious) == .hot && StreamLevel.hot.picturesPerSecond == 5 && StreamLevel.hot.depthEvery == 0.2 && StreamLevel.veryHot.video)
+    check("a full phone still ends the video, hot or not", at(5, .serious, free: 2_100_000_000) == .noVideo && at(10, .critical, free: 1_400_000_000) == .off)
     s = StreamPolicy()
     check("a phone that fills up", at(0, free: 3_100_000_000) == nil && at(1, free: 2_900_000_000) == .lessDepth && at(5, free: 2_100_000_000) == .noVideo && at(10, free: 1_400_000_000) == .off)
     s = StreamPolicy()
@@ -527,22 +530,38 @@ do {
         let n = said.split { !$0.isNumber }.compactMap { Int($0) }, left = n.count == 7 ? (n[3], n[5]) : (-99, -99)         // see "stream_end" in StreamRecorder
         check("15 pictures and 10 depth maps a second are due, each map with a picture", abs(film + left.0 - 45) <= 2 && abs(maps.count + left.1 - 30) <= 1 && maps.allSatisfy { abs(($0.t * 15).rounded() - $0.t * 15) < 0.01 }, said)
     }
-    // Then an interruption, heat, and cooling down.
+    // A minute and a half on a phone that is hot from the start, at the 30 frames a second that iOS then gives. The recorder has to ask the policy and go by it.
+    // It asks first after 4 s: 4 x 15 pictures and 4 x 10 maps, then 86 x 5 of each. What the encoder leaves out counts too, as the test does not wait for it.
+    do {
+        let d3 = dir.appendingPathComponent("hot"); try fm.createDirectory(at: d3, withIntermediateDirectories: true)
+        let p = StreamRecorder(dir: d3, video: .init()), over = DispatchSemaphore(value: 0)
+        p.conditions = { (.serious, .max, 0) }
+        var said = "", small: CVPixelBuffer?, near: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 64, 48, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &small)
+        CVPixelBufferCreate(nil, 16, 12, kCVPixelFormatType_DepthFloat32, nil, &near)
+        p.onEvent = { type, detail, _, _ in if type == "stream_end" { said = detail } }
+        for i in 0..<2700 { p.take(.init(t: Double(i) / 30, world: "w", T: matrix_identity_float4x4, K: K, tracking: "normal", exposure: nil, image: small!, depth: near, confidence: nil)); p.sync() }
+        let video = p.hasVideo
+        p.finish { over.signal() }; wait(over, for: "the hot walk is finished")
+        let n = said.split { !$0.isNumber }.compactMap { Int($0) }
+        check("a hot walk has video to its end, 5 pictures a second, each with depth", video && n.count == 7 && abs(n[2] + n[3] - 490) <= 3 && abs(n[4] + n[5] - 470) <= 3, said)
+    }
+    // Then an interruption, a phone that is nearly full, and space again.
     r.cut(); push(11); r.sync()
     let files = { (try? fm.contentsOfDirectory(atPath: dir.appendingPathComponent("video").path).sorted()) ?? [] }
     check("after an interruption another file", files() == ["000.mov", "001.mov"], "\(files())")
-    r.conditions = { (.critical, .max, 0) }
+    r.conditions = { (.nominal, 1_000_000_000, 0) }
     push(20); r.sync(); push(20.5); push(21); r.sync()
     check("and says when it has none", !r.hasVideo)
     r.conditions = { (.nominal, .max, 0) }
     push(26); r.sync(); push(90); r.sync(); push(90.5); r.sync()
-    check("heat stops it and calm brings it back", events.count == 2 && events[0].hasPrefix("stream_level photos only") && events[1].hasPrefix("stream_level everything") && files().count == 3, "\(events)")
+    check("a full phone stops it and space brings it back", events.count == 2 && events[0].hasPrefix("stream_level photos only") && events[1].hasPrefix("stream_level everything") && files().count == 3, "\(events)")
     let gone = DispatchSemaphore(value: 0)
     r.finish { gone.signal() }
     wait(gone, for: "the recording after the interruption is finished")
     let rows = Finalizer.rows(FrameRow.self, dir.appendingPathComponent("frames.jsonl")), film = rows.count { $0.video != nil }
     check("no row is lost, pictures are, at most 3 wait", rows.count == 307 && film < 303 && end.contains("at most 3 waiting"), end)
-    check("none while it was hot", rows.filter { $0.t > 20.2 && $0.t < 80 }.allSatisfy { $0.video == nil && $0.depth == nil })
+    check("none while it was full", rows.filter { $0.t > 20.2 && $0.t < 80 }.allSatisfy { $0.video == nil && $0.depth == nil })
     let again = dir.appendingPathComponent("frames.jsonl/in-a-file")
     let broken = StreamRecorder(dir: again, video: .init())
     var errors = 0

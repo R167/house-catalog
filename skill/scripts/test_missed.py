@@ -637,6 +637,27 @@ def test_a_placed_walk_that_drifted_is_put_right_once(two_walks, monkeypatch, tm
         assert np.array_equal(two_walks["placed"]["a"].drift, drift) and "drift" in z
 
 
+def test_a_walk_that_slid_and_has_no_place_is_put_right_and_placed_by_what_it_saw(two_walks, monkeypatch, tmp_path, capsys):
+    """b was put right in a frame turned by a quarter, where it slid along x: 1 ft along what the phone calls -y. join lays b unturned"""
+    import place
+    import roomcapture
+    import together
+    seen, walk = {}, together.walk
+    monkeypatch.setattr(roomcapture, "Session", Drifting)
+    monkeypatch.setattr(together, "walk", lambda s, name: (seen.update({name: s.drift}), walk(s, name))[1])
+    monkeypatch.setattr(missed, "capture_id", two_walks["real"][0])
+    monkeypatch.setattr(place, "load", two_walks["real"][1])
+    np.savez(tmp_path / "b.npz", th=np.pi / 2, t=np.zeros(3), held="z", capture="id-b", world="w", drift=np.array([[0., 0, 0, 0, 0], [9, 1, 0, .5, .1]]))
+    np.savez(tmp_path / "c.npz", th=0., t=np.zeros(3), held="z", capture="id-c", world="w")
+    monkeypatch.setattr(missed.sys, "argv", ["missed.py", "join", str(tmp_path / "out"), "a.zip", "b.zip", "c.zip", "--place", str(tmp_path / "b.npz"), "--place", str(tmp_path / "c.npz")])
+    missed.main()
+    assert seen["a"] is None and seen["b"] is not None and two_walks["placed"] == {} and "up to 1.1 ft" in capsys.readouterr().out
+    with np.load(tmp_path / "out" / "b.npz") as z:
+        assert z["t"].tolist() == [7, 0, 0] and np.allclose(z["drift"], [[0, 0, 0, 0, 0], [9, 0, -1, .5, .1]]) and z["held"] == "z"
+    with np.load(tmp_path / "out" / "a.npz") as z:
+        assert "drift" not in z
+
+
 def test_what_the_placed_walk_says_goes_by_its_place(monkeypatch, tmp_path):
     """the placed walk lies 30 ft off, turned by 40 degrees, and so does the place that is asked about: they agree. With its capture its drift is put right once"""
     import roomcapture

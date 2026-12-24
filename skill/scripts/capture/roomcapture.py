@@ -49,6 +49,8 @@ For agents that share a walk:
   roomcapture.py fetch  SHA256 curl ...      downloads a walk once for all of them: put this before the curl command of house_download
   roomcapture.py leave  S FILE WHAT --from F leaves a result, such as walk.npz, where the others find it, with what it was made from
   roomcapture.py left   S                    what others left for this walk, and what of it is outdated
+  roomcapture.py pack   S OUT.tar            what was left for this walk, with its cloud, for an agent on another computer
+  roomcapture.py unpack PACK.tar ...         there: puts it into the shared folder, where all commands find it
 """
 import argparse, concurrent.futures, contextlib, io, json, os, re, selectors, signal, stat, subprocess, sys, threading, time, zipfile, zlib
 
@@ -1599,6 +1601,11 @@ def parser():
             ("FILE", dict(help="such as walk.npz")), ("WHAT", dict(help="what it is, in a few words, such as 'place in the house, drift put right'")),
             ("--from", dict(dest="made_from", nargs="+", default=[], metavar="FILE", help="what it was made from besides the walk, such as house.glb: when one of these changes, it is outdated")))
     command("left", "What other agents left for this walk: the path to use, what it is, what it was made from, and whether that has changed since.")
+    command("pack", "Writes one file with all that was left for this walk and holds, and the cloud of each place among it, so that an agent on another\n"
+            "computer need not make them again. Leave the walk.npz of align or walls first. The zip of the walk is not in it, and is needed there too.",
+            ("OUT", dict(metavar="OUT.tar")))
+    p = commands.add_parser("unpack", prog="roomcapture.py unpack", allow_abbrev=False, description="Puts what pack wrote on another computer into the shared folder of this one, and prints where each result is: give that path as --place.")
+    p.add_argument("PACK", nargs="+", metavar="PACK.tar")
     command("info", "What is in the session, its worlds and photos, and anything wrong with it.")
     command("marks", "Every press with its second, photo, distance in feet, and the speech around it.")
     command("floors", "The floors that were seen (y in metres, in the capture's axes), and over which of them each press is.")
@@ -1668,8 +1675,12 @@ def main(argv):
     if not argv:
         raise SystemExit(__doc__)
     a = parser().parse_args(argv)
-    if a.command in ("fetch", "leave", "left"):
+    if a.command in ("fetch", "leave", "left", "pack", "unpack"):
         import share
+        if a.command == "pack":
+            return share.pack(lambda: Session(a.S), a.OUT)
+        if a.command == "unpack":
+            return share.unpack(a.PACK)
         return share.fetch(a.SHA256, a.CURL) if a.command == "fetch" else share.leave(Session(a.S), a.FILE, a.WHAT, a.made_from) if a.command == "leave" else share.left(Session(a.S))
     s, cmd = Session(a.S), a.command
     if cmd in ("cloud", "map", "fuse"):                                  # known to be writable before the work, not after it

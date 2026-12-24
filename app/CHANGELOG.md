@@ -17,12 +17,14 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Photo size (8 or 12 MP) and video size (small, standard or large), with the space that each takes. Until you choose, both stay as they were.
   - Units: the distance on the camera screen in feet and inches or in meters. At first it is what your iPhone's region uses.
 - A hint to point at a wall or floor nearby, when nothing near was scanned for a few seconds.
-- Help says how to split a house into several walks.
+- Help says how to split a house into several walks, and when to let your iPhone cool down.
 
 ### Changed
 
 - A capture keeps the house that was chosen when you tapped Upload, also after an error or a restart. Every upload shows its house.
 - A new house no longer clears your choice. If your default house is no longer shared with you, the app says so and asks.
+- A walk on a hot iPhone keeps its video and depth to the end, with fewer pictures a second. Before, the video stopped after a minute and the app took photos by itself instead.
+- The camera screen is drawn 30 times a second instead of 60, so that the iPhone warms up more slowly.
 
 ## [1.0 (2026.1223.1)] - 2026-12-23
 

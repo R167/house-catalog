@@ -21,6 +21,7 @@ struct HelpView: View {
                 Section("Several walks") {
                     step("square.split.2x2", "Scan a few rooms at a time", "Start each walk in a room or doorway that another walk has too, and end where you started.")
                     step("stairs", "Give stairs a walk of their own", "Include a bit of both floors.")
+                    step("thermometer.medium", "Let your iPhone cool down", "After about 10 minutes of recording, wait a few minutes before the next walk.")
                 }
                 Section("Photos") {
                     step("camera.viewfinder", "Fit the whole item in the photo", "Include some floor and wall around it, so it can be measured.")

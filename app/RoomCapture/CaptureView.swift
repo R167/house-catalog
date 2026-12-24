@@ -11,6 +11,7 @@ struct CameraView: UIViewRepresentable {
         engine.view = v
         engine.dots.session = engine.session
         v.automaticallyUpdatesLighting = false
+        v.preferredFramesPerSecond = CaptureSettings.Heat.screenPerSecond
         v.delegate = engine.dots
         return v
     }

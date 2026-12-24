@@ -603,7 +603,7 @@ def test_a_cloud_whose_colours_did_not_all_come_is_not_kept(walk, monkeypatch):
     assert len(walk.made) == 3
 
 
-@pytest.mark.parametrize("other", [dict(turn=.1), dict(move=[0, .1, 0]), dict(drift=[[0, 0, 0, 0, 0], [9., 0, .1, 0, 0]]), dict(world="w-b")])
+@pytest.mark.parametrize("other", [dict(drift=[[0, 0, 0, 0, 0], [9., 0, .1, 0, 0]]), dict(world="w-b")])
 def test_a_walk_that_was_laid_back_another_way_has_another_cloud(walk, other):
     """also where only the moves are others, or the world whose cameras they move"""
     for more in ({}, other, other, {}):

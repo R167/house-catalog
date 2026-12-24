@@ -158,13 +158,22 @@ enum CaptureSettings {
         static let leastFreeBytes: Int64 = 3_500_000_000
     }
 
+    /// What a hot phone still records. iOS says how hot it is, and then halves the camera's 60 frames a second itself.
+    enum Heat {
+        /// Pictures of video, each with a depth map: when iOS says serious, and critical. More tells more and costs more, fewer leave gaps on a quick turn.
+        /// A first guess: no phone has recorded with these yet. Event `heat` says whether it stays at serious.
+        static let hotPerSecond = 5.0, veryHotPerSecond = 2.0
+        /// Of the screen while the camera runs, at any heat. The camera's picture and the dots are drawn anew each time; 60 looks smoother.
+        static let screenPerSecond = 30
+    }
+
     /// When a walk gives something up, to go on at all. Photos are the last to go.
     enum Limits {
         /// Free space: a warning and less depth, no video, photos only, and no recording. An hour takes about 3 GB.
         static let lowBytes: Int64 = 3_000_000_000, noVideoBytes: Int64 = 2_200_000_000, photosOnlyBytes: Int64 = 1_500_000_000, stopBytes: Int64 = 400_000_000
         /// The size of the capture: less depth, no video, photos only. The catalog takes 4 GiB.
         static let largeBytes: Int64 = 2_800_000_000, noVideoAboveBytes: Int64 = 3_200_000_000, photosOnlyAboveBytes: Int64 = 3_500_000_000
-        /// Of heat before the video goes too, and of calm before anything comes back. Shorter switches back and forth.
+        /// Of calm before anything comes back. Shorter switches back and forth.
         static let patienceSeconds = 60.0
         /// How often space and heat are looked at.
         static let checkEverySeconds = 5.0

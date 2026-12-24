@@ -236,6 +236,28 @@ What does not fit is listed as `NOT PLACED`, with the reason and what would help
   the rooms, and look at two walls that meet in each.
 - **It fits another place too.** Each place then has its own two photos.
 
+**A walk that slid has to be put right first** ("A long walk slides away" below), or `join` lays it down as crooked as it was recorded. Give
+every `walk.npz` that `align` wrote as a `--place` of its own. One with a place in the house holds the walk there. One without only takes the slide out,
+and `join` finds the place.
+
+**Each walk on a computer of its own, and one agent that merges them.** The agent of a walk hands over what is finished: it leaves its `walk.npz`,
+and whatever else it made for others, and packs all of it with the cloud:
+
+```bash
+$PY -I $R leave A.zip walk.npz 'drift put right, no place in the house yet'
+$PY -I $R pack A.zip A.tar
+```
+
+The merging agent starts from the zips and these packs, with the same version of the skill. It unpacks them, and gives `join` the paths that `unpack` prints:
+
+```bash
+$PY -I $R unpack A.tar B.tar
+$PY -I $M join placed A.zip B.zip --place .../left-...-walk.npz --place .../left-...-walk.npz
+```
+
+No cloud is made and no drift is looked for again. The zips have to be there: `join` reads their cameras and photos. It does not matter what they are called or where they
+lie, but they stay zips: an unpacked folder counts as another walk. `MADE AGAIN` means that the versions differ.
+
 Give each storey its own run: rooms above each other are often of one shape. Walks of one ARKit world keep their places to each other.
 With another walk in place of the model, `align` says how much of the walls the two walks look through, and `not seen by the placed walk` where
 they have nothing in common. Give the capture of the placed walk too: then its cameras count as well. That a place passes there is no proof either.
@@ -284,7 +306,7 @@ axis it has its place in the house too. What to know:
   a foot apart, one seen only early and one only late, can be drawn together: look at a photo of such a place.
 - `NO DRIFT TO SPEAK OF` and `NOT PUT RIGHT` leave the walk as it was. After the second, the phone slid by more than this can follow:
   use only sizes from one photo or one room, or walk again in shorter pieces and `join` them.
-- `join` takes each walk as it was recorded, without these moves. Once there is a model, run `--drift` again with it.
+- `join` uses these moves only if you give it this `walk.npz` with `--place`. Once there is a model, run `--drift` again with it.
 
 It prints the record for the catalog: the four numbers, and `frame_moves`, which is how far the phone had slid at some
 seconds of the walk. Record both together, and the 3D view puts each photo where it was taken. A record saved
