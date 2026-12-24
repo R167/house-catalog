@@ -19,9 +19,10 @@ struct Sent: Codable, Equatable, Sendable {
     var checked: Bool?          // the zip was read back before it went, so another one would be no better
     var attempt: Int?           // which zip of this session it was; nil is the first
     var why: String?            // why sending it again did not work
+    var away: Bool?             // somebody moved it to a house that is not shared with the person
 
-    /// What is there is of no use, or not all of it, and a fresh zip may be better.
-    var lost: Bool { read == .nothing || read == .part && checked != true }
+    /// What is there is of no use, or not all of it, and a fresh zip may be better. One that is out of the person's reach is not theirs to replace.
+    var lost: Bool { away != true && (read == .nothing || read == .part && checked != true) }
 }
 
 /// What the catalog can make of a file it has.
@@ -173,9 +174,9 @@ final class Uploader: @unchecked Sendable {
         return Dictionary(grouping: p.items.filter { $0.type == "area" && $0.attrs?.use != nil }, by: { $0.attrs!.use! }).mapValues { $0.map { $0.name ?? "" } }
     }
 
-    /// What the catalog says now of something it has; nil when it knows nothing of it.
-    func held(_ id: String) async throws -> Held? {
-        let (status, data) = try await call("GET", "entities/\(id)")
+    /// What the catalog says now of something it has. nil: it is in no house that is shared with the person. The catalog still shows what was deleted.
+    func held(_ id: String, patient: Bool = true) async throws -> Held? {
+        let (status, data) = try await call("GET", "entities/\(id)", patient: patient)
         if status == 404 { return nil }
         guard status == 200, let e = (try? JSONDecoder().decode(Detail.self, from: data))?.entity else { throw SendError.refused("Unexpected response from the catalog (\(status)).") }
         return Held(id: e.id, code: e.code, site: e.site_id, sha: e.attrs.sha256 ?? "", deleted: e.deleted_at != nil)
@@ -237,7 +238,8 @@ final class Uploader: @unchecked Sendable {
         if let now, read == .nothing, now.deleted || now.sha != packed.sha {
             return Sent(id: now.id, code: now.code, site: now.site, sha: now.sha, read: read, attempt: attempt > 1 ? attempt : nil)
         }
-        guard let now, !now.deleted else {
+        guard let now else { throw SendError.refused(Self.elsewhere) }
+        guard !now.deleted else {
             throw SendError.refused("\(zip.code) was deleted in the catalog. Restore it there, or use Share instead.")
         }
         guard now.sha == packed.sha else { throw SendError.refused("The catalog has a different file as \(now.code).") }
@@ -380,10 +382,13 @@ final class Uploader: @unchecked Sendable {
     }
 
     static let noHouse = "No house is shared with you yet. Ask the house owner for access."
+    static let elsewhere = "The catalog has it already, in a house that isn\u{2019}t shared with you."
     static let viewOnly = "You can view this house, but not upload to it. Ask the house admin for edit access."
 
     private static func refusal(_ status: Int, _ data: Data) -> String {
         let r = try? JSONDecoder().decode(Refusal.self, from: data), why = r?.errors?.map(\.message).joined(separator: "; ") ?? ""
+        // Without a word on where it is: it was moved to a house that the person does not see. Only the sentence tells it from another conflict.
+        if status == 409, r?.conflicts?.isEmpty != false, r?.message == "this was already saved" { return elsewhere }
         if let m = why.isEmpty ? r?.message : why, !m.isEmpty { return "The catalog didn\u{2019}t accept the upload: \(m)" }
         return "The catalog didn\u{2019}t accept the upload (\(status))."
     }

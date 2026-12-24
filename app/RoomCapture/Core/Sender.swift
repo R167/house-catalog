@@ -516,6 +516,8 @@ final class Sender: ObservableObject {
             do {
                 if !known { try await readSites(); known = true }
                 try Task.checkCancellation()
+                if sent(id) != nil { try await find(id) }
+                if sent(id)?.away == true { queue.removeAll { $0 == next }; release([next]); continue }
                 guard let site = bound[id].flatMap(shared) else {
                     if sites.isEmpty { throw SendError.tryAgain("The catalog has no houses yet.") }
                     hold = .house
@@ -532,6 +534,7 @@ final class Sender: ObservableObject {
                 guard mayUpload else { continue }
                 (hold, step) = (nil, .packing(0))
                 var s = try await uploader.send(next, site: site.id, name: names.name(id), attempt: old.map { ($0.attempt ?? 1) + 1 } ?? 1) { p in Task { @MainActor in if self.isSending(id) { self.step = p; self.askOnce(p, next) } } }
+                if let old, old.id == s.id, s.lost { throw SendError.refused("The catalog still has only the damaged file.") }        // it takes no second copy of one that was moved
                 s.house = sites.first { $0.id == s.site }?.name
                 log.set(id, .sent(s, at: Date()))
                 queue.removeAll { $0 == next }
@@ -620,11 +623,28 @@ final class Sender: ObservableObject {
         keep(id, s)
     }
 
-    /// Asks the catalog of those it has not yet said that it can read. No answer changes nothing.
+    /// Where it is now: somebody may have moved it to another house since. If it is to be sent again, that is then where it goes.
+    private func find(_ id: String, patient: Bool = true) async throws {
+        guard let asked = sent(id) else { return }
+        let now = try await uploader.held(asked.id, patient: patient)
+        guard var s = sent(id), s.id == asked.id else { return }
+        if let now {
+            let name = sites.first { $0.id == now.site }?.name
+            if let was = s.site, was != now.site {
+                (s.moved, s.house) = (nil, nil)
+                if bound[id]?.id == was { bound[id] = Site(id: now.site, name: name ?? "") }
+            }
+            (s.site, s.house, s.away) = (now.site, name ?? s.house, nil)
+        } else if sites.contains(where: { $0.id == s.site }) { s.away = true }          // else its house itself is not shared any more, and it may still be there
+        if s != sent(id) { keep(id, s) }
+    }
+
+    /// Asks the catalog where those are that it has, and whether it can read them where it has not said so yet. No answer changes nothing.
     func lookAtSent() async {
         guard account.ready else { return }
-        for id in ids {
-            guard let s = sent(id), s.read != .whole, !isSending(id) else { continue }
+        for id in ids where !isSending(id) {
+            try? await find(id, patient: false)
+            guard let s = sent(id), s.away != true, s.read != .whole, !isSending(id) else { continue }
             guard let read = try? await uploader.reading(s.id) else { continue }
             note(id, s, read)
         }

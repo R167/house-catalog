@@ -32,6 +32,7 @@ type entity struct {
 	Created time.Time      `json:"created_at"`
 	Updated time.Time      `json:"updated_at"`
 	Gone    *time.Time     `json:"deleted_at,omitempty"`
+	from    string         // the house that it was moved out of
 }
 
 func newEntity(kind, typ, id, code, site, name string, attrs map[string]any) entity {
@@ -369,14 +370,20 @@ func (f *fakes) finish(who, key, mine string, body []byte) (int, any) {
 
 var prefixes = map[string]string{"capture": "CP", "photo": "PH", "document": "DC"}
 
+// The real catalog's words, without the code of what it has when that is in a house that the person does not see.
+const alreadySaved = "this was already saved"
+
 // save makes the record of a file, or says what it made for the same key.
 func (f *fakes) save(who, key, sum string, size int, up upload) (int, any) {
 	raw, _ := json.Marshal(up)
 	hash := sum + string(raw)
 	if had, ok := f.writes[key]; ok && key != "" {
+		_, sees := f.find(had.e.ID)
 		switch {
 		case had.who != who:
 			return refusal(409, "conflict", "someone else has used that Idempotency-Key; use a new one")
+		case !sees:
+			return refusal(409, "conflict", alreadySaved)
 		case had.hash != hash:
 			status, v := refusal(409, "conflict", "this was already saved, before what you changed since")
 			v.(map[string]any)["conflicts"] = []any{map[string]any{"entity": had.e.summary(), "code": "already_saved", "message": "saved as " + had.e.Code, "changeset_id": had.id, "actor": had.who}}
@@ -450,6 +457,16 @@ func (f *fakes) save(who, key, sum string, size int, up upload) (int, any) {
 		status, v := refusal(400, "invalid", "nothing was written: %d problem(s)", len(problems))
 		v.(map[string]any)["errors"] = problems
 		return status, v
+	}
+	// A capture that was moved is taken again in neither of its two houses.
+	for _, e := range f.entities {
+		if up.Type == "capture" && e.from != "" && e.Gone == nil && e.Attrs["sha256"] == sum && (site == e.from || site == e.Site) {
+			status, v := refusal(409, "conflict", alreadySaved)
+			if _, sees := f.find(e.ID); sees {
+				v.(map[string]any)["conflicts"] = []any{map[string]any{"entity": e.summary(), "code": "already_saved", "message": "saved as " + e.Code}}
+			}
+			return status, v
+		}
 	}
 	n := 1
 	for _, e := range f.entities {

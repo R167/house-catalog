@@ -478,6 +478,50 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
         a.end(all)
     }
 
+    print("the app: moved to another house in the catalog")
+    do {
+        let a = try await App(capture)
+        await a.signIn(); a.send(photo1); await until("CP-1") { a.sender.sent(photo1) != nil }
+        a.send(walk); await until("CP-2") { a.sender.sent(walk) != nil && a.sender.queue.isEmpty }
+        try await control("move=CP-1"); await a.sender.lookAtSent()
+        let hidden = a.sender.sent(photo1)
+        check("to one that is not shared with the person: the row says so, and the other stays as it was", hidden?.away == true && hidden?.code == "CP-1" && a.sender.sent(walk)?.away == nil && a.sender.sent(walk)?.house == "Example House")
+        let sure = await a.sender.confirmed()
+        check("it is still sent, but not confirmed", a.sender.notSent == 1 && a.sender.lost == 0 && sure == [walk])
+        try await control("sites=2"); await a.sender.readHouses(); await a.sender.lookAtSent()
+        check("shared now: the row names the new house", a.sender.sent(photo1)?.site == "site_b" && a.sender.sent(photo1)?.house == "Example Cabin" && a.sender.sent(photo1)?.away == nil && a.sender.sent(photo1)?.moved == nil)
+
+        // The phone still takes the walk to be in the old house when Upload again is tapped.
+        try await control("unread=CP-2"); _ = await a.sender.confirmed()
+        try await control("move=CP-2")
+        check("the phone does not know of the move yet", a.sender.sent(walk)?.lost == true && a.sender.sent(walk)?.site == "site_a")
+        a.sender.sendAgain(a.dir(walk))
+        await until("the same file is not taken twice, and the row says why") { a.sender.queue.isEmpty && a.sender.sent(walk)?.why == "The catalog still has only the damaged file." }
+        check("it stays to be sent again", try await codes() == ["CP-1", "CP-2"] && a.sender.lost == 1)
+        let more = a.dir(walk).appendingPathComponent("new.txt")
+        try Data("x".utf8).write(to: more)
+        a.sender.sendAgain(a.dir(walk))
+        await until("another file goes") { a.sender.queue.isEmpty && a.sender.sent(walk)?.code == "CP-3" }
+        check("to the house that the walk is in now", a.sender.sent(walk)?.site == "site_b" && a.sender.sent(walk)?.house == "Example Cabin" && a.sender.sent(walk)?.lost == false)
+        try FileManager.default.removeItem(at: more)
+
+        // Out of the person's sight, and nobody told the phone.
+        try await control("unread=CP-3"); _ = await a.sender.confirmed()
+        a.sender.choose(a.sender.sites.first { $0.id == "site_a" }!)
+        a.send(photo3); await until("CP-4") { a.sender.sent(photo3)?.site == "site_a" && a.sender.queue.isEmpty }
+        try await control("unread=CP-4"); _ = await a.sender.confirmed()
+        try await control("move=CP-4&sites=1")
+        a.sender.sendAgain(a.dir(photo3))
+        await until("one that is out of sight is not sent to the old house") { a.sender.queue.isEmpty && a.sender.sent(photo3)?.away == true && a.sender.house(of: photo3) == nil }
+        check("nothing new", try await codes() == ["CP-1", "CP-2", "CP-3", "CP-4"])
+        // As on a phone that never heard of having sent it.
+        try a.restart { try FileManager.default.removeItem(at: $0.support.appendingPathComponent("sent.json")) }
+        await until("signed in") { a.sender.account.ready }
+        a.send(photo3)
+        await until("it is not said to be deleted") { a.sender.queue.isEmpty && a.sender.failed(photo3) == Uploader.elsewhere }
+        a.end(all)
+    }
+
     // The rule of all of these: a capture goes to the house that was chosen for it, or waits.
     func pick(_ a: App, _ id: String) { a.sender.choose(a.sender.sites.first { $0.id == id }!) }
     func byDefault(_ a: App, _ id: String?) { a.sender.setDefault(id.flatMap { id in a.sender.sites.first { $0.id == id } }) }

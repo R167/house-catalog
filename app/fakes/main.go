@@ -451,7 +451,7 @@ func (f *fakes) control(w http.ResponseWriter, r *http.Request) {
 						at := time.Now().UTC()
 						e.Rev, e.Updated = e.Rev+1, at
 						if k == "move" {
-							e.Site = "site_b"
+							e.from, e.Site = e.Site, "site_b"
 						} else {
 							e.Gone = &at
 						}

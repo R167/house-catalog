@@ -105,7 +105,11 @@ struct SessionsView: View {
 
     /// Not sent, waiting and for what, sending, sent and to where, or why it was not.
     @ViewBuilder private func status(_ row: Row) -> some View {
-        if let s = sender.sent(row.id), !sender.isQueued(row.id) {
+        if let s = sender.sent(row.id), s.away == true, !sender.isQueued(row.id) {
+            // No link: the catalog would not show it.
+            Text("\(Image(systemName: "checkmark.circle.fill")) Uploaded, \(s.code)").font(.caption).foregroundStyle(.green)
+            Text("Moved to a house that isn\u{2019}t shared with you.").font(.caption).foregroundStyle(.secondary)
+        } else if let s = sender.sent(row.id), !sender.isQueued(row.id) {
             let good = s.read != .nothing && s.read != .part, text = s.moved == true ? "Already in \(s.house ?? "another house"), \(s.code)" : s.house != nil ? "Uploaded to \(s.house!), \(s.code)" : "Uploaded, \(s.code)"
             Button { openURL(sender.config.catalog.appendingPathComponent("e/\(s.id)")) } label: {
                 Text("\(Image(systemName: good ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")) \(Text(text).underline())").font(.caption).multilineTextAlignment(.leading).frame(minHeight: 32, alignment: .leading)

@@ -8,6 +8,7 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- When a capture was moved to another house in the catalog, Captures shows the house it is in now, and "Upload again" sends it there. If that house isn't shared with you, the app says so. Before, it said that the capture was deleted.
 - A walk now also notes when its position jumps in the first second.
 
 ## [1.0 (2026.1223.2)] - 2026-12-23
