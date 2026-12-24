@@ -6,6 +6,11 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- A walk on a hot iPhone keeps its video and depth to the end, with fewer pictures a second. Before, the video stopped after a minute and the app took photos by itself instead.
+- The camera screen is drawn 30 times a second instead of 60, so that the iPhone warms up more slowly.
+
 ## [1.0 (2026.1223.1)] - 2026-12-23
 
 ### Added

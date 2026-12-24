@@ -382,10 +382,12 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
 
     // MARK: dots and hints
 
+    private var heat: ProcessInfo.ThermalState?     // as last logged in this walk
+
     func startGuide() {
         let g = ScanGuide(), dots = dots
         g.onDots = { dots.show($0) }
-        (guide, windows, windowsDue) = (g, [], 0)
+        (guide, windows, windowsDue, heat) = (g, [], 0, nil)
     }
 
     /// Reads what it needs of the frame and returns; the work is done elsewhere, and left out when it falls behind.
@@ -394,7 +396,9 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         let t = frame.timestamp, normal = tracking.state == "normal"
         let said = guide.hint(t: t, turning: speed.angular, light: (frame.lightEstimate?.ambientIntensity).map(Double.init), quiet: !normal || review != nil)?.rawValue ?? ""
         if said != hint { hint = said }
-        guard guide.wants(t: t, heat: ProcessInfo.processInfo.thermalState, free: free) else { return }
+        let now = ProcessInfo.processInfo.thermalState
+        if now != heat { heat = now; log("heat", now.name) }
+        guard guide.wants(t: t, heat: now, free: free) else { return }
         if t >= windowsDue { windowsDue = t + 1; windows = frame.anchors.compactMap { ($0 as? ARPlaneAnchor).flatMap(ScanWindow.init) } }
         if let r = ScanReading(frame, turning: speed.angular, tracked: normal, windows: windows) { guide.take(r) }
     }

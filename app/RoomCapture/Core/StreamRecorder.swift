@@ -138,7 +138,7 @@ final class StreamRecorder: @unchecked Sendable {
             guard !ended else { return nil }
             guard waitingRows < Self.mostRows else { lost.rows += 1; return nil }
             // A little early counts as due: frames do not come to the microsecond.
-            var v = level.video && f.t - lastVideo >= 1 / Double(CaptureSettings.Video.picturesPerSecond) - 0.005
+            var v = level.picturesPerSecond.map { f.t - lastVideo >= 1 / $0 - 0.005 } ?? false
             // Depth goes by a timetable, not by the map before: its rate stays right though the pictures it waits for come at another.
             let every = level.depthEvery ?? 0
             var d = f.depth != nil && every > 0 && f.t >= depthDue - 0.008

@@ -97,7 +97,7 @@ A block of `depth.bin` is `RCD1`, width and height (uint16), length of the rest 
 
 `T` is as tracked at the time. For what ARKit corrected later, take it from the photos and pins before and after (`T_refined`); the reader does that.
 
-A second video begins after an interruption or an error of the encoder. Under heat, on a phone that is nearly full, or in a capture that gets near the 4 GiB the catalog takes, the app first takes depth 3 times a second, then leaves out the video, then records photos only. Event `stream_level` says so. A line without `video` or `depth` is normal: not every frame has them. `stream_end` counts what was recorded and what had to be left out.
+A second video begins after an interruption or an error of the encoder. On a phone that is nearly full, or in a capture that gets near the 4 GiB the catalog takes, the app first takes depth 3 times a second, then leaves out the video, then records photos only. On a hot phone it takes 5 pictures of video a second, each with a depth map, and 2 when it is very hot; the camera then gives 30 frames a second. Up to build 2026.1223.1 heat did what little space does, so a walk may have no video from a minute after the phone got hot. Event `stream_level` says so. A line without `video` or `depth` is normal: not every frame has them. `stream_end` counts what was recorded and what had to be left out.
 
 `roomcapture.py start` goes through a whole capture, `roomcapture.py depth` shows what the depth holds and what it leaves open, `roomcapture.py fuse` puts all depth together into one cloud, `roomcapture.py frames` takes pictures out of the video. All need `ffmpeg` for the video.
 
@@ -124,7 +124,7 @@ While it records, a walk shows dots on what was scanned well, and hints. None of
 
 ## Events
 
-`t`, `type`, `world`, and where they apply `detail`, `still`, `hit`, `T`. Types: `world_begin`, `tracking`, `press`, `still`, `interrupted`, `interruption_ended`, `relocalized`, `pose_jump`, `pin`, `highres_failed`, `session_failed`, `audio_interrupted`, `audio_resumed`, `audio_failed`, `transcript_unavailable`, `stream_level`, `stream_failed`, `stream_end`, `video_restarted`, `compass_failed`, `session_end`.
+`t`, `type`, `world`, and where they apply `detail`, `still`, `hit`, `T`. Types: `world_begin`, `tracking`, `press`, `still`, `interrupted`, `interruption_ended`, `relocalized`, `pose_jump`, `pin`, `highres_failed`, `session_failed`, `audio_interrupted`, `audio_resumed`, `audio_failed`, `transcript_unavailable`, `stream_level`, `heat` (what iOS says of it, at the start of a walk and at each change: `nominal`, `fair`, `serious` or `critical`; absent up to build 2026.1223.1), `stream_failed`, `stream_end`, `video_restarted`, `compass_failed`, `session_end`.
 
 A `press` without a matching still means the app died before the photo was saved; its hit is still good.
 

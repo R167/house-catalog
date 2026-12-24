@@ -90,23 +90,28 @@ enum PoseJump {
 
 /// How much of the sensors a walk keeps beside its photos.
 enum StreamLevel: Int {
-    case full, lessDepth, noVideo, off
-    var video: Bool { self == .full || self == .lessDepth }
+    case full, lessDepth, hot, veryHot, noVideo, off
+    var video: Bool { picturesPerSecond != nil }
+    var picturesPerSecond: Double? {
+        switch self { case .full, .lessDepth: Double(CaptureSettings.Video.picturesPerSecond); case .hot: CaptureSettings.Heat.hotPerSecond; case .veryHot: CaptureSettings.Heat.veryHotPerSecond; case .noVideo, .off: nil }
+    }
     /// Seconds.
-    var depthEvery: Double? { switch self { case .full: 1 / CaptureSettings.Depth.mapsPerSecond; case .lessDepth, .noVideo: 1 / CaptureSettings.Depth.fewerMapsPerSecond; case .off: nil } }
-    var name: String { switch self { case .full: "everything"; case .lessDepth: "less depth"; case .noVideo: "no video, less depth"; case .off: "photos only" } }
+    var depthEvery: Double? {
+        switch self { case .full: 1 / CaptureSettings.Depth.mapsPerSecond; case .hot, .veryHot: picturesPerSecond.map { 1 / $0 }; case .lessDepth, .noVideo: 1 / CaptureSettings.Depth.fewerMapsPerSecond; case .off: nil }
+    }
+    var name: String { switch self { case .full: "everything"; case .lessDepth: "less depth"; case .hot: "less video, less depth"; case .veryHot: "little video, little depth"; case .noVideo: "no video, less depth"; case .off: "photos only" } }
 }
 
-/// Gives way to heat, a full phone, and the 4 GiB the catalog takes: first the depth rate, then the video, then the rest. Photos never.
+/// Gives way to heat, a full phone, and the 4 GiB the catalog takes. For space: first the depth rate, then the video, then the rest. Heat only makes video
+/// and depth slower and never ends them: without video the walk takes large photos by itself, which show less and did not cool a phone in ten minutes. Photos never go.
 struct StreamPolicy {
     private(set) var level = StreamLevel.full
-    private var hotSince: Double?, betterSince: Double?
+    private var betterSince: Double?
     private typealias Set = CaptureSettings.Limits
 
     /// The new level and why, if it changes.
     mutating func next(t: Double, heat: ProcessInfo.ThermalState, free: Int64, used: Int64) -> (StreamLevel, String)? {
-        hotSince = heat == .serious ? hotSince ?? t : nil
-        let hot: StreamLevel = heat == .critical ? .off : heat == .serious ? (t - hotSince! >= Set.patienceSeconds ? .noVideo : .lessDepth) : .full
+        let hot: StreamLevel = heat == .critical ? .veryHot : heat == .serious ? .hot : .full
         let room: StreamLevel = free < Set.photosOnlyBytes ? .off : free < Set.noVideoBytes ? .noVideo : free < Set.lowBytes ? .lessDepth : .full
         let size: StreamLevel = used > Set.photosOnlyAboveBytes ? .off : used > Set.noVideoAboveBytes ? .noVideo : used > Set.largeBytes ? .lessDepth : .full
         let want = [(hot, "the phone is hot"), (room, "the phone is nearly full"), (size, "the capture is getting large")].max { $0.0.rawValue < $1.0.rawValue }!
