@@ -6,6 +6,8 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.0 (2026.1223.2)] - 2026-12-23
+
 ### Added
 
 - Hold the photo button to say what the photo shows. Start talking when the phone taps and the button turns red. The sound is recorded only while you hold it, for up to a minute, and a quick tap still takes a photo without sound.
@@ -102,7 +104,8 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Tap Capture, or press a volume button, to save a photo of a thing and its exact place. You can also take a single photo without a walk.
 - Share a capture, or send it to your house catalog after signing in.
 
-[unreleased]: https://github.com/R167/house-catalog/compare/app-1.0-2026.1223.1...HEAD
+[unreleased]: https://github.com/R167/house-catalog/compare/app-1.0-2026.1223.2...HEAD
+[1.0 (2026.1223.2)]: https://github.com/R167/house-catalog/compare/app-1.0-2026.1223.1...app-1.0-2026.1223.2
 [1.0 (2026.1223.1)]: https://github.com/R167/house-catalog/compare/app-1.0-218...app-1.0-2026.1223.1
 [1.0 (218)]: https://github.com/R167/house-catalog/compare/app-1.0-33...app-1.0-218
 [1.0 (33)]: https://github.com/R167/house-catalog/compare/app-1.0-31...app-1.0-33
