@@ -6,6 +6,8 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.0 (2026.1223.3)] - 2026-12-23
+
 ### Added
 
 - "Show a close-up after each photo", in Settings: for two seconds after you tap Capture or Take photo, see up close what was under the crosshair. If you can't read a label, take it again. Off at first.
@@ -113,7 +115,8 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Tap Capture, or press a volume button, to save a photo of a thing and its exact place. You can also take a single photo without a walk.
 - Share a capture, or send it to your house catalog after signing in.
 
-[unreleased]: https://github.com/R167/house-catalog/compare/app-1.0-2026.1223.2...HEAD
+[unreleased]: https://github.com/R167/house-catalog/compare/app-1.0-2026.1223.3...HEAD
+[1.0 (2026.1223.3)]: https://github.com/R167/house-catalog/compare/app-1.0-2026.1223.2...app-1.0-2026.1223.3
 [1.0 (2026.1223.2)]: https://github.com/R167/house-catalog/compare/app-1.0-2026.1223.1...app-1.0-2026.1223.2
 [1.0 (2026.1223.1)]: https://github.com/R167/house-catalog/compare/app-1.0-218...app-1.0-2026.1223.1
 [1.0 (218)]: https://github.com/R167/house-catalog/compare/app-1.0-33...app-1.0-218
