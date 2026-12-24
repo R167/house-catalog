@@ -70,11 +70,12 @@ final class SendTests: XCTestCase {
         see("Not signed in"); see("3 not uploaded."); see("tap Register to connect this app"); shot("01-signed-out")
         control("speed=1000000")                    // slow enough that it is still on its way when the page has closed
         button("Upload Walk").tap(); register()
-        see("Uploading 1 of 1", 30); see("Uploading, ")
+        see("Uploading 1 of 1", 30); see("Uploading to Example House, ")
         shot("02-uploading")
         control("speed=0"); see("Uploaded to Example House, CP-1", 30); see("2 not uploaded"); see("Upload to, Example House"); shot("03-two-left")
 
-        control("down=1&sites=2")
+        control("sites=2"); button("Done").tap(); button("Captures, 2 not uploaded").tap(); see("Upload to, Choose a house")
+        control("down=1")
         button("Upload all 2").tap()
         see("The catalog isn\u{2019}t responding (503). Retrying while the app is open."); see("Waiting for the catalog"); shot("04-waiting")
         button("Done").tap(); see("Waiting for the catalog. 2 not uploaded"); shot("05-camera-waiting")

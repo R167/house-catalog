@@ -564,6 +564,26 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
         a.end(all)
     }
 
+    print("the app: another person signs in")
+    do {
+        let a = try await App(capture, "sites=2")
+        await a.signIn(); byDefault(a, "site_a")
+        try await control("down=1"); a.send(walk, photo1)
+        await until("they wait") { if case .catalog? = a.sender.hold { true } else { false } }
+        a.sender.signOut(); await until("signed out") { a.sender.account == .signedOut }
+        try await control("down=0"); await a.signIn()
+        check("the same person again: the house of each is as it was", a.sender.house(of: walk)?.id == "site_a" && a.sender.house(of: photo1)?.id == "site_a")
+        a.sender.signOut(); await until("signed out") { a.sender.account == .signedOut }
+        try await control("person=other@example.com&sites=1")
+        a.send(walk)                    // signs in on the way
+        await until("somebody else: it asks, although there is only one") { a.sender.account == .signedIn(email: "other@example.com") && a.sender.hold == .house && a.sender.house(of: walk) == nil }
+        await idle()
+        check("nothing went, and the other has no house any more", try await codes().isEmpty && a.sender.house(of: photo1) == nil && a.sender.house == nil)
+        pick(a, "site_a"); await until("the answer sends it") { a.sender.sent(walk)?.site == "site_a" }
+        try await control("person=you@example.com")
+        a.end(all)
+    }
+
     print("the app: a house that is no longer shared")
     do {
         let a = try await App(capture, "sites=2")

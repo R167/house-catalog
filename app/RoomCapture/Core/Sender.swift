@@ -187,10 +187,17 @@ final class Sender: ObservableObject {
         set { phone.defaults.set(newValue, forKey: "rooms") }
     }
 
+    /// Who signed in last. It outlives signing out: whether the houses in `bound` were chosen by the one who signs in next.
+    private var person: String? {
+        get { phone.defaults.string(forKey: "person") }
+        set { phone.defaults.set(newValue, forKey: "person") }
+    }
+
     private func readAccount() async {
         do {
             guard let r = try await iap.registration() else { account = .signedOut; expires = nil; return }
             account = r.refresh.isEmpty ? .ended(email: r.email) : .signedIn(email: r.email)
+            if person == nil { person = r.email }
             expires = r.expires.flatMap { try? Date($0, strategy: .iso8601) }
         } catch { problem = SendError.access(error as? IAPError ?? .refused("Couldn\u{2019}t read the sign-in from the Keychain.")).text }
     }
@@ -251,10 +258,15 @@ final class Sender: ObservableObject {
     }
 
     private func signedIn() async {
-        let was = account.email
+        let was = person ?? account.email, waited = account.email != nil
         (problem, dropped, stopped) = (nil, ([], [:]), false)
         await readAccount()
-        if let was, !was.isEmpty, was != account.email { (house, pick, sites) = (nil, nil, []) }
+        if let was, !was.isEmpty, was != account.email {        // somebody else: the choices were not theirs
+            (house, pick, sites) = (nil, nil, [])
+            let ids = queue.map(\.lastPathComponent).filter { waited || bound[$0] != nil }
+            bound = Dictionary(uniqueKeysWithValues: ids.map { ($0, Self.ask) })
+        }
+        person = account.email
         await checkAccess()
         if account.ready { go() }
     }
@@ -339,9 +351,12 @@ final class Sender: ObservableObject {
     private func keep(_ v: some Encodable, _ key: String) { phone.defaults.set(try? JSONEncoder().encode(v), forKey: key) }
     private static func kept<T: Decodable>(_ d: UserDefaults, _ key: String) -> T? { (d.object(forKey: key) as? Data).flatMap { try? JSONDecoder().decode(T.self, from: $0) } }
 
-    /// Forgets the sign-in on this phone, and which house it was for. Sessions, and what is known to be sent, stay.
+    /// Forgets the sign-in on this phone, and which house is the default. Sessions, and what is known to be sent, stay,
+    /// and the houses of what waited, for when the same person signs in again.
     func signOut() {
+        let meant = bound
         stop()
+        bound = meant
         (house, pick, sites) = (nil, nil, [])
         Task {
             do { try await iap.signOut(); problem = nil } catch { say(error) }

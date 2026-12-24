@@ -21,14 +21,14 @@ struct UploadTo: View {
         HStack(spacing: 12) {
             Image(systemName: "house.fill").font(.title2).foregroundStyle(asks ? .yellow : .orange).frame(width: 40).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Upload to").font(.subheadline).foregroundStyle(.secondary)
-                Text(asks ? "Choose a house" : sender.target?.name ?? "House not loaded yet").font(.title2.bold()).foregroundStyle(asks ? .yellow : .primary)
-                if let note { Text(note).font(.caption).foregroundStyle(.secondary) }
+                Text("Upload to").font(.subheadline).foregroundStyle(Color.secondary)
+                Text(asks ? "Choose a house" : sender.target?.name ?? "House not loaded yet").font(.title2.bold()).foregroundStyle(asks ? Color.yellow : .primary)
+                if let note { Text(note).font(.caption).foregroundStyle(sender.gone == nil ? Color.secondary : .yellow) }
                 if elsewhere > 0 { Text("\(elsewhere) capture\(elsewhere == 1 ? " goes" : "s go") to another house, shown below.").font(.caption).foregroundStyle(.yellow) }
             }
             .multilineTextAlignment(.leading)
             Spacer(minLength: 0)
-            if sender.sites.count > 1 || asks { Image(systemName: "chevron.up.chevron.down").foregroundStyle(.secondary).accessibilityHidden(true) }
+            if sender.sites.count > 1 || asks { Image(systemName: "chevron.up.chevron.down").foregroundStyle(Color.secondary).accessibilityHidden(true) }
         }
         .contentShape(.rect).accessibilityElement(children: .combine)
     }

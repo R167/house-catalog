@@ -17,12 +17,13 @@ import UserNotifications
     /// A personal hotspot is somebody's cellular data, and iOS calls it expensive.
     func watchNetwork(_ changed: @escaping @MainActor (Bool, Bool) -> Void) {
         net.pathUpdateHandler = { p in
-            var wifi = p.status == .satisfied && !p.isExpensive && !p.usesInterfaceType(.cellular)
-            #if DEBUG && targetEnvironment(simulator)
-            if Staged.env["CELLULAR"] != nil { wifi = false }
-            #endif
             let up = p.status == .satisfied
-            MainActor.assumeIsolated { changed(up, wifi) }
+            #if DEBUG && targetEnvironment(simulator)
+            let free = Staged.env["CELLULAR"] == nil
+            #else
+            let free = !p.isExpensive && !p.usesInterfaceType(.cellular)
+            #endif
+            MainActor.assumeIsolated { changed(up, up && free) }
         }
         net.start(queue: .main)
     }
