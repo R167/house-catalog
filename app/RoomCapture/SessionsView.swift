@@ -20,7 +20,7 @@ struct SessionsView: View {
     @State private var which = false
     @Environment(\.openURL) private var openURL
 
-    struct Row: Identifiable { var id: String; var url: URL; var stills: Int; var bytes: Int64; var cut: Bool; var preview: URL?; var thumb: UIImage? }
+    struct Row: Identifiable { var id: String; var url: URL; var stills: Int; var bytes: Int64; var cut: Bool; var preview: URL?; var thumb: UIImage?; var words: PhotoWords? }
     struct Shared: Identifiable { let urls: [URL]; var id: [URL] { urls } }
     static let exports = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("exports")
 
@@ -50,6 +50,7 @@ struct SessionsView: View {
                         if let things = made(row)?.captured ?? (sender.unnamed.contains(row.id) ? " " : nil) { Text(things).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                         Text("\(row.stills) photo\(row.stills == 1 ? "" : "s"), \(ByteCountFormatter.string(fromByteCount: row.bytes, countStyle: .file))\(row.cut ? ", interrupted" : "")")
                             .font(.caption).foregroundStyle(.secondary)
+                        if let words = row.words { WordsLines(words: words, dir: row.url, name: full(row), mayChange: { sender.sent(row.id) == nil && !busy(row) }, changed: load) }
                         status(row)
                     }
                     Spacer(minLength: 0)
@@ -175,7 +176,7 @@ struct SessionsView: View {
                 let info = (try? Data(contentsOf: url.appendingPathComponent("session.json"))).flatMap { try? JSONDecoder().decode(SessionInfo.self, from: $0) }
                 let preview = KeyFrame.make(url)
                 return Row(id: url.lastPathComponent, url: url, stills: files.count { Photo.isPhoto($0.name) }, bytes: files.reduce(0) { $0 + $1.bytes },
-                           cut: info?.ended_cleanly == false, preview: preview, thumb: preview.flatMap(Self.thumbnail))
+                           cut: info?.ended_cleanly == false, preview: preview, thumb: preview.flatMap(Self.thumbnail), words: PhotoWords.read(url, info))
             }
             DispatchQueue.main.async { let now = Set(Engine.sessions().map(\.lastPathComponent)); rows = found.filter { now.contains($0.id) } }      // one may have been deleted meanwhile
         }

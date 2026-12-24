@@ -1,4 +1,4 @@
-# What a capture zip holds (format 1.5)
+# What a capture zip holds (format 1.6)
 
 The Room Capture app writes it. The scripts named here are in the toolkit
 ([local.md](local.md)). `scripts/capture/synth.py` writes one of two rooms
@@ -6,7 +6,7 @@ that do not exist, to try things on.
 
 One session is one folder, exported as one `.zip` of the same name that unpacks to that folder: `2030-01-01_100000-walk`, or `-photo` for a single picture. `scripts/capture/roomcapture.py` reads the zip or the folder.
 
-`session.json` says `format: 1` and `format_minor`, absent before 1.1. 1.6 adds `feedback.map`, and 1.5 `feedback` to the `session.json` of a walk, see "What the feedback cost". In 1.4 photos are HEIC of 3264x2448 instead of JPEG of 4032x3024, or of 4032x3024 where the person chose large ones (go by `photo.width`, `photo.height` and `photo.K`, which belong to the file), walks have 15 pictures of video a second and `heading.jsonl`, and `session.json` has `settings`: the values the app recorded with, among them the sizes that the person chose, such as `photo.longest_px` (3264 or 4032), `video.tallest_px` (720, 1080 or 1440), `video.pictures_per_s`, `video.bits_per_s`, `photo.quality` and `depth.maps_per_s`. Heat or a full phone lowers some on the way; `stream_level` in `events.jsonl` says when. 1.3 adds `app` to `session.json`: the `version` and `build` of the app that recorded it, absent if unknown. 1.2 adds `pins.json`, and a walk with video has hardly any automatic photos. 1.1 adds `frames.jsonl`, `depth.bin` and `video/` to walks and changes nothing else, so a reader of format 1 works as before.
+`session.json` says `format: 1` and `format_minor`, absent before 1.1. 1.6 adds words to a single photo: `audio.m4a`, `audio` in `session.json` and `transcript.jsonl`, all as in a walk, if the owner spoke while taking it, and `note` in `session.json`, what the owner typed later. Each is absent without. It also adds `feedback.map`, and 1.5 added `feedback`, to the `session.json` of a walk, see "What the feedback cost". In 1.4 photos are HEIC of 3264x2448 instead of JPEG of 4032x3024, or of 4032x3024 where the person chose large ones (go by `photo.width`, `photo.height` and `photo.K`, which belong to the file), walks have 15 pictures of video a second and `heading.jsonl`, and `session.json` has `settings`: the values the app recorded with, among them the sizes that the person chose, such as `photo.longest_px` (3264 or 4032), `video.tallest_px` (720, 1080 or 1440), `video.pictures_per_s`, `video.bits_per_s`, `photo.quality` and `depth.maps_per_s`. Heat or a full phone lowers some on the way; `stream_level` in `events.jsonl` says when. 1.3 adds `app` to `session.json`: the `version` and `build` of the app that recorded it, absent if unknown. 1.2 adds `pins.json`, and a walk with video has hardly any automatic photos. 1.1 adds `frames.jsonl`, `depth.bin` and `video/` to walks and changes nothing else, so a reader of format 1 works as before.
 
 | File | Content |
 |---|---|
@@ -19,7 +19,7 @@ One session is one folder, exported as one `.zip` of the same name that unpacks 
 | `heading.jsonl` | walks: the compass, 4 lines per second, see "The compass". Absent before 1.4 and on a device without one |
 | `pins.json` | walks: places marked on the way, without a photo: `id`, `t`, `world`, `T`, and `T_refined` as for photos. Absent before 1.2 |
 | `transcript.jsonl` | one finished phrase per line: `t0`, `t1`, `text`, `words` (`t0`, `t1`, `w`, `conf`). Absent if speech recognition was not available |
-| `audio.m4a` | the recording, AAC mono 48 kHz. Absent in a `-photo` session |
+| `audio.m4a` | the recording, AAC mono 48 kHz. Of a single photo only while its button was held, a minute at most; absent if it was only tapped, and before 1.6 |
 | `preview.jpg` | what to recognise the session by: an upright copy of its photo, or of the first thing marked on a walk. Not for measuring. Shared next to the zip too, as `<session>.jpg` |
 | `stills/NNNN.heic` | the photo, 3264x2448. Before 1.4: `.jpg`, a JPEG, 4032x3024. A JPEG also where the phone could not make HEIC: `photo.file` in the `.json` beside it has the name |
 | `stills/NNNN.json` | everything about that photo |

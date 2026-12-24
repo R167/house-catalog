@@ -93,6 +93,22 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     private lazy var stopping = StopQuestion(later: { s, run in DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: run) },
         show: { [weak self] m in self?.map = m; self?.hint = ""; self?.guide?.answered("none") },
         finish: { [weak self] in MainActor.assumeIsolated { self?.finishWalk() } })
+    /// A single photo: when it is over, and the sound while its button is held.
+    @MainActor private(set) lazy var hold = HoldToTalk(later: { s, run in DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: run) },
+        record: { [weak self] in MainActor.assumeIsolated { self?.startTalk() ?? false } },
+        quiet: { [weak self] in
+            guard let self else { return }
+            audio?.stop()
+            (audio, talking) = (nil, nil)
+            if stills > 0 { result.notificationOccurred(.success) }     // saved while it was held; else the photo tells it itself
+            #if DEBUG && targetEnvironment(simulator)
+            cameraLog += " quiet"
+            #endif
+        },
+        over: { [weak self] full in self?.photoOver(full) })
+    @Published var talking: Date?                   // a photo's sound is being recorded since then
+    @Published var unheard = 0                      // photos whose button was held without access to the microphone
+    private var phrases = "", photoSaved = false
     private var free = Int64.max, windows: [ScanWindow] = [], windowsDue = 0.0
     private var locale: Locale?
     private var policy = ContextPolicy(), pins = PinPolicy(), nextPin = 1
@@ -150,6 +166,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         }
         camera.ready = !cameraOff
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.stopping.end(); self?.flush(); self?.camera.away = true; self?.settleCamera() }
+        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.hold.release() } }
         NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in self?.camera.away = false; self?.settleCamera() }
         guard Self.supported else { problem = "Room Capture requires an iPhone Pro with LiDAR."; settleCamera(); return }
         session.delegate = self
@@ -157,7 +174,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
         settleCamera()
         #if DEBUG
         // A check from the Mac: take one photo without anyone touching the phone.
-        if CommandLine.arguments.contains("--photo-test") { DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.takePhoto() } }
+        if CommandLine.arguments.contains("--photo-test") { DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.takePhoto(); self.hold.release() } }
         #endif
     }
 
@@ -216,10 +233,16 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     /// The big button: a photo when idle, Capture while walking.
     @MainActor func bigButton() { map != nil ? () : mode == .idle ? takePhoto() : mode == .walk ? mark() : () }
 
-    func takePhoto() {
-        guard mode == .idle, camera.isOn, begin("photo") else { return }
+    /// `hold.release()` has to follow. `talk`: with sound from the start, for who cannot hold the button.
+    @MainActor func takePhoto(talk: Bool = false) {
+        guard mode == .idle, camera.isOn else { return }
+        #if DEBUG && targetEnvironment(simulator)
+        if Staged.on { return stagedPhoto(talk) }
+        #endif
+        guard begin("photo") else { return }
         press.impactOccurred()
         mode = .photo
+        hold.press(talk: talk)
         photoDeadline = CACurrentMediaTime() + CaptureSettings.Photo.holdStillSeconds       // give tracking a moment to settle, then take it anyway
         notice = "Hold still"
     }
@@ -411,38 +434,60 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
 
     private var transcriber: Transcriber?
 
+    /// The words appear as they are recognised, not only once a phrase is finished.
+    @MainActor private func startTalk() -> Bool {
+        phrases = ""
+        if microphoneOff { unheard += 1 }
+        #if DEBUG && targetEnvironment(simulator)
+        if Staged.on { if !microphoneOff { talking = Date(); cameraLog += " sound" }; return !microphoneOff }
+        #endif
+        startAudio()
+        return audio != nil
+    }
+
     private func startAudio() {
         guard let w = writer else { return }
+        let single = mode == .photo
         guard !microphoneOff else { log("audio_failed", "no access to the microphone"); return }
         let a = AudioRecorder(), start = t0
         let feed = SpeechFeed()
-        a.onSamples = { samples, uptime, fresh in
+        a.onSamples = { [weak self, weak a] samples, uptime, fresh in
+            // Only now does the screen say that it records, so that nobody speaks too early.
+            if single, fresh { DispatchQueue.main.async { MainActor.assumeIsolated { if let self, let a, self.audio === a, self.talking == nil { self.talking = Date(); self.press.impactOccurred(intensity: 1) } } } }
             w.audio(samples, t: uptime - start, newSegment: fresh)
             feed.add(samples, uptime - start)
         }
-        a.onEvent = { [weak self] type, detail in self?.log(type, detail) }
+        a.onEvent = { [weak self] type, detail in
+            self?.log(type, detail)
+            if type != "audio_resumed" { MainActor.assumeIsolated { self?.hold.release() } }     // a call ends the sound of a photo; a walk goes on after it
+        }
         do { try a.start(); audio = a } catch {
             problem = "Audio isn\u{2019}t being recorded: \(error.localizedDescription)"
             log("audio_failed", error.localizedDescription)
             return
         }
         guard let locale else { log("transcript_unavailable", speech); return }
+        let id = w.dir.lastPathComponent
+        late[id, default: 0] += 1                   // the button may be let go before the recognition is up
+        let show: @Sendable (String) -> Void = { text in DispatchQueue.main.async { if self.writer === w { self.said = single ? HoldToTalk.end(of: self.phrases + text) : text } } }
         Task { @MainActor in
             do {
-                let t = try await Transcriber(locale: locale)
-                try await t.start { p in
+                let t = try await Transcriber(locale: locale, live: single)
+                try await t.start(guess: single ? show : nil) { p in
                     w.append(p, to: "transcript.jsonl")
-                    DispatchQueue.main.async { if self.writer === w { self.said = p.text } }
+                    show(p.text)
+                    if single { DispatchQueue.main.async { self.phrases += p.text + " " } }
                 }
                 feed.connect(t)
                 if self.writer === w { self.transcriber = t } else { await t.finish(limit: CaptureSettings.Sound.lastWordsSeconds) }
             } catch { self.log("transcript_unavailable", error.localizedDescription); self.speech = error.localizedDescription }
+            self.late[id, default: 1] -= 1
         }
     }
 
     // MARK: stills
 
-    private var late: [String: Int] = [:]           // stills requested but not yet handed to the writer, per session
+    private var late: [String: Int] = [:]           // stills and words that the writer still has to get, per session
 
     private func request(_ kind: String, _ frame: ARFrame) {
         guard let w = writer else { return }
@@ -563,18 +608,38 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
 
     private func saved(_ kind: String, ok: Bool) {
         if ok { stills += 1 } else { problem = problem ?? "A photo wasn\u{2019}t saved" }
-        if kind != "context" || !ok { result.notificationOccurred(ok ? .success : .error) }
+        // While a photo's button is held, one tap means that the sound is on; that the photo is saved is told at the end.
+        if (kind != "context" && !(kind == "photo" && MainActor.assumeIsolated { hold.sounding })) || !ok { result.notificationOccurred(ok ? .success : .error) }
         if mode == .photo, kind == "photo" {
+            photoSaved = ok
             // One more second lets the mesh take in what the photo shows.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                guard self.mode == .photo else { return }
-                self.mode = .idle
-                self.notice = ok ? "Saved" : ""
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if self.notice == "Saved" { self.notice = "" } }
-                self.end()
+                MainActor.assumeIsolated {
+                    if self.hold.sounding { self.flush() }      // before the phone is somewhere else
+                    self.hold.photoTaken()
+                }
             }
         }
     }
+
+    /// The photo is saved, and its button was let go.
+    private func photoOver(_ full: Bool) {
+        guard mode == .photo else { return }
+        mode = .idle
+        let text = !photoSaved ? "" : full ? "Saved. Recording stops after a minute." : "Saved"
+        notice = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + (full ? 5 : 2)) { if self.mode == .idle, self.notice == text { (self.notice, self.said) = ("", "") } }
+        end()
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    @MainActor private func stagedPhoto(_ talk: Bool) {
+        (mode, stills, photoSaved) = (.photo, 1, true)
+        cameraLog += " photo"
+        hold.press(talk: talk)
+        hold.photoTaken()
+    }
+    #endif
 
     // MARK: surroundings
 
@@ -625,6 +690,8 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
     func sessionWasInterrupted(_ session: ARSession) {
         log("interrupted", utc: true)
         if mode == .walk { (paused, hint) = (true, "") }
+        MainActor.assumeIsolated { hold.release() }
+        if mode == .photo, photoDeadline != nil, let frame = currentFrame { takeNow(frame) }     // afterwards the phone may show something else
         flush()
         stream?.cut()
     }
@@ -683,9 +750,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
             w.append(PathRow(t: t - t0, world: world, T: T.rows, tracking: tracking.reason ?? tracking.state), to: "poses.jsonl")
         }
         if mode == .photo, let by = photoDeadline, (normal && speed.angular < CaptureSettings.Photo.stillRadiansPerSecond) || t > by {
-            photoDeadline = nil
-            notice = ""
-            request("photo", frame)
+            takeNow(frame)
         }
         if mode == .walk {
             if storage == .critical { problem = "Storage full. The walk was stopped and saved."; MainActor.assumeIsolated { finishWalk() }; return }
@@ -698,6 +763,11 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate, @unchecked Se
             if t - lastFlush > CaptureSettings.Mesh.saveEverySeconds { flush() }
             guide(frame)
         }
+    }
+
+    private func takeNow(_ frame: ARFrame) {
+        (photoDeadline, notice) = (nil, "")
+        request("photo", frame)
     }
 
     /// In pixels of the large photo as it is saved, if it is taken now.

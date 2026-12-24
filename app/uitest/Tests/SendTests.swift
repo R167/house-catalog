@@ -112,6 +112,10 @@ final class SendTests: XCTestCase {
         XCTAssertTrue(name.shows(5)); name.tap(); name.typeText(" and lamp"); app.alerts.buttons["Save"].tap()
         see("and lamp"); delete("Walk"); see("Walk deleted"); see("2 not uploaded."); XCTAssertEqual(app.alerts.count + app.sheets.count, 0); XCTAssertFalse(row("Walk").exists); shot("30-walk-deleted")
         button("Undo").tap(); see("3 not uploaded."); see("and lamp"); XCTAssertFalse(app.buttons["Undo"].exists)
+        see("You said: "); button("Add note").tap(); see("What you said")
+        let note = app.descendants(matching: .any).matching(NSPredicate(format: "placeholderValue == 'What is it, and where?'")).firstMatch
+        XCTAssertTrue(note.shows(5)); note.tap(); note.typeText("Outlet left of the kitchen sink. It is dead."); shot("31-note"); button("Save").tap()
+        see("Note: Outlet left of the kitchen sink"); shot("32-note-in-the-list")
 
         button("Sign in").tap()
         let done = app.buttons.matching(NSPredicate(format: "label IN {'Cancel','Close'}")).firstMatch
@@ -163,9 +167,15 @@ final class SendTests: XCTestCase {
         see("camera: on off"); button("Done").tap(); see("camera: on off on")
         button("Captures").tap(); see("Not signed in"); shot("44-list-large"); button("Done").tap()
         see("camera: on off on off on")
+        // A tap has no sound; holding has, until the finger goes.
+        button("Take photo").tap(); see("off on photo"); see("Take photo"); XCTAssertFalse(text("photo sound").exists)
+        button("Take photo").press(forDuration: 1); see("photo photo sound quiet"); see("Take photo")
         // Left and opened again.
         XCUIDevice.shared.press(.home); XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.state != .runningForeground); app.activate()
-        see("camera: on off on off on off on"); see("Take photo")
+        see("camera: on off on off on photo photo sound quiet off on"); see("Take photo")
+        start("talk", ["MAY": "1"]); see("Let go when"); shot("45-held-large")
+        app.launchArguments = []; start("talk", ["MAY": "1"]); see("Let go when"); shot("46-held")
+        start("idle", ["MAY": "1"]); see("Take photo"); shot("47-photo-button")
     }
 
     /// Stop stops at once. With the map turned on in Settings it shows that first, and the walk goes on until Done, or until the app is left.
@@ -211,6 +221,11 @@ final class SendTests: XCTestCase {
         button("Continue").tap()
         answer("camera", true); answer("microphone", false)
         see("Take photo"); see("camera: on"); XCTAssertFalse(app.buttons["Continue"].exists)
+        for n in 1...2 {                                        // held: the photo is taken, and it says once why there is no sound
+            button("Take photo").press(forDuration: 1); see("on" + String(repeating: " photo", count: n)); see("Take photo")
+            let a = app.alerts["Microphone access is off"]
+            if n == 1 { XCTAssertTrue(a.shows(5)); shot("58-photo-without-sound"); a.buttons["OK"].tap(); XCTAssertTrue(a.goes(5)) } else { XCTAssertFalse(a.exists) }
+        }
         button("Start walk").tap()
         let a = app.alerts["Microphone access is off"]
         XCTAssertTrue(a.shows(5) && a.buttons["Open Settings"].exists && a.buttons["Cancel"].exists); shot("51-no-microphone"); a.buttons["Start walk"].tap()

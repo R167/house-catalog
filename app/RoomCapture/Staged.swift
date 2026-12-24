@@ -7,7 +7,7 @@ import UIKit
 ///   FAKES=PORT     the stand-ins of fakes/ on that port of the Mac instead of the login page and the catalog; no animations, and iOS is not
 ///                  asked whether the app may notify: in a simulator it may take minutes to answer, or never does
 ///   FRESH=FOLDER   as after an installation, with three copies of the capture in that folder of the Mac
-///   SHOW=list|help|walk|poor     what is open at the start
+///   SHOW=list|help|walk|talk|poor     what is open at the start
 ///   MAY=1          the camera and the microphone are allowed, whatever iOS says; ASK=1: neither was asked for yet, and Continue on
 ///                  the welcome screen allows both without iOS
 ///   HOUSE=1        a walk is one through the invented house of Core/, with its dots; one room is only seen from its door
@@ -47,6 +47,7 @@ extension Engine {
     @MainActor func showcase(_ what: String) {
         problem = nil; tracking = Tracking(state: "normal"); distance = 2.31; speech = "ready"
         if what == "walk" { mode = .walk; startedAt = Date().addingTimeInterval(-83); marks = 4; stills = 19; said = microphoneOff ? "" : "So this here is the bed in the back bedroom." }
+        if what == "talk" { mode = .photo; stills = 1; talking = Date().addingTimeInterval(-4); said = "The outlet left of the kitchen sink, it\u{2019}s dead." }
         if what == "walk", Staged.env["HOUSE"] != nil { inventedWalk() }
         if what == "poor" { mode = .walk; startedAt = Date(); tracking = Tracking(state: "limited", reason: "insufficient_features"); storage = .low }
     }

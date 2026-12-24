@@ -67,7 +67,7 @@ struct CaptureView: View {
         .background(.black)
         .statusBarHidden()
         // The volume and Camera Control buttons do the same as the big one, for a thumb that cannot see.
-        .onCameraCaptureEvent(isEnabled: !showList && !showHelp) { if $0.phase == .began { engine.bigButton() } }
+        .onCameraCaptureEvent(isEnabled: !showList && !showHelp) { $0.phase == .began ? engine.bigButton() : engine.hold.release() }
         .onChange(of: showList || showHelp, initial: true) { engine.pageOpen = $1 }
         #if DEBUG && targetEnvironment(simulator)
         .overlay { if ProcessInfo.processInfo.environment["CAMERA"] != nil { Text(engine.cameraLog).font(.system(size: 10)).background(.black).allowsHitTesting(false) } }
@@ -85,15 +85,18 @@ struct CaptureView: View {
     @ViewBuilder private var controls: some View {
         let walking = engine.mode == .walk
         VStack(spacing: 12) {
-            Button { engine.bigButton() } label: {
-                Text(walking ? "Capture" : engine.mode == .photo ? "Hold still" : "Take photo")
-                    .font(.system(size: walking ? 30 : 34, weight: .heavy)).lineLimit(1).minimumScaleFactor(0.5)
-                    .frame(maxWidth: .infinity).frame(height: walking ? 92 : 190)
-                    .background(walking ? Color.orange : .white, in: .rect(cornerRadius: 28))
-                    .foregroundStyle(.black)
+            Group {
+                if walking {
+                    Button { engine.bigButton() } label: {
+                        Text("Capture").font(.system(size: 30, weight: .heavy)).lineLimit(1).minimumScaleFactor(0.5)
+                            .frame(maxWidth: .infinity).frame(height: 92)
+                            .background(.orange, in: .rect(cornerRadius: 28))
+                            .foregroundStyle(.black)
+                    }
+                    .buttonStyle(Pressed())
+                    .disabled(engine.cameraOff).opacity(engine.cameraOff ? 0.4 : 1)
+                } else { PhotoButton() }
             }
-            .buttonStyle(Pressed())
-            .disabled(engine.mode == .photo || engine.cameraOff).opacity(engine.cameraOff ? 0.4 : 1)
             .sensoryFeedback(.selection, trigger: engine.mode)
             if !walking {
                 HStack(spacing: 12) {

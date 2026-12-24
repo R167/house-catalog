@@ -14,8 +14,9 @@ final class Transcriber: @unchecked Sendable {
     private var heardUntil: Double?         // where the caller's audio has got to
     private var givenUntil = 0.0            // where the analyzer's audio has got to
 
-    static func module(_ locale: Locale) -> SpeechTranscriber {
-        SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [],
+    /// `live`: also what it takes a phrase for before that is finished.
+    static func module(_ locale: Locale, live: Bool = false) -> SpeechTranscriber {
+        SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: live ? [.volatileResults] : [],
                           attributeOptions: [.audioTimeRange, .transcriptionConfidence])
     }
 
@@ -41,20 +42,20 @@ final class Transcriber: @unchecked Sendable {
     static let pcm = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(SessionWriter.audioRate),
                                    channels: 1, interleaved: true)!
 
-    init(locale: Locale) async throws {
-        transcriber = Self.module(locale)
+    init(locale: Locale, live: Bool = false) async throws {
+        transcriber = Self.module(locale, live: live)
         analyzer = SpeechAnalyzer(modules: [transcriber])
         (stream, input) = AsyncStream.makeStream()
         format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber], considering: Self.pcm) ?? Self.pcm
         converter = format == Self.pcm ? nil : AVAudioConverter(from: Self.pcm, to: format)
     }
 
-    /// `emit` gets finished phrases with times on the same clock as the `t` given to `feed`.
-    func start(emit: @escaping @Sendable (Phrase) -> Void) async throws {
+    /// `emit` gets finished phrases with times on the same clock as the `t` given to `feed`. `guess`, if `live`, gets the one being said, again and again.
+    func start(guess: (@Sendable (String) -> Void)? = nil, emit: @escaping @Sendable (Phrase) -> Void) async throws {
         let transcriber = transcriber
         results = Task {
-            for try await r in transcriber.results where r.isFinal {
-                if let p = Self.phrase(r) { emit(p) }
+            for try await r in transcriber.results {
+                if let p = Self.phrase(r) { if r.isFinal { emit(p) } else { guess?(p.text) } }
             }
         }
         try await analyzer.start(inputSequence: stream)
