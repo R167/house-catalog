@@ -1,6 +1,8 @@
 """sights.py: the same spot is known again in a photo from elsewhere, by what is on it. `python -m pytest`, from skill/.
 
 A wall of the capture, z = -2 m, with a picture painted on it: dabs of light and dark. It is seen from two places, and each photo is what a pinhole there sees."""
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -65,6 +67,32 @@ def test_what_is_there_twice_is_no_match(x, found):
     a, b = made_up([[k + .5, 0, 0] for k in range(10)] + [[x, 0, 0]], np.r_[d, d[-1:]]), made_up([[k, 0, 0] for k in range(10)], d)
     i, j = sights.matches(a, b)
     assert len(i) == found and (d[i.clip(max=9)] == d[j]).all()
+
+
+@pytest.mark.parametrize("twin, found", [(30., 9), (9.5, 10)])
+def test_what_the_second_walk_has_twice_is_no_match(twin, found):
+    """as above, with the eleventh in the other walk: each of the two is like one thing in the first, which is like both"""
+    d = np.eye(128)[:10]
+    a, b = made_up([[k, 0, 0] for k in range(10)], d), made_up([[k, 0, 0] for k in range(10)] + [[twin, 0, 0]], np.r_[d, d[-1:]])
+    assert len(set(sights.matches(a, b)[0])) == found
+
+
+def test_a_match_is_the_best_both_ways():
+    """the eleventh looks somewhat like the tenth, and like nothing else in the first walk. But the tenth of the first has a better one"""
+    d, weak = np.eye(128)[:10], np.eye(128)[9:10] * .9
+    weak[0, 20] = np.sqrt(1 - .81)
+    a, b = made_up([[k, 0, 0] for k in range(10)], d), made_up([[k, 0, 0] for k in range(10)] + [[30, 0, 0]], np.r_[d, weak])
+    i, j = sights.matches(a, b)
+    assert sorted(j) == list(range(10)) and (i == j).all()
+
+
+def test_it_says_how_far_it_is(monkeypatch):
+    """21 photos and 1 picture of the video"""
+    from PIL import Image
+    monkeypatch.setattr(sights, "spots", lambda *_: [])
+    said, still = [], SimpleNamespace(photo=lambda small: Image.new("L", (8, 6)), cam=rc.Camera(LENS, AHEAD, 8, 6), row=dict(turn_rps=0.))
+    s = sights.of([still] * 21, [None] * 21, [(33., None, None, None)], said.append)
+    assert said == ["photo 1 of 21", "photo 21 of 21", "the video at second 33"] and s.film == [33.]
 
 
 def test_what_was_found_is_kept(tmp_path, monkeypatch, ahead):

@@ -347,7 +347,8 @@ def join(opt):
     names=[os.path.splitext(os.path.basename(f.rstrip('/')))[0] for f in opt.captures]
     if len(set(names))<len(names): stop('two of the captures have one name, and each gives a file of its name: rename one')
     if len(names)<2: stop('join takes two captures at least. For one walk there is align')
-    S={}
+    if not opt.limit>0: stop('--limit is a number of minutes')
+    S={}; watch=together.Watch(opt.limit)
     for n,f in zip(names,opt.captures):
         if not os.path.exists(f): stop(f'there is no capture {f}')
         try: S[n]=rc.Session(f)
@@ -360,7 +361,11 @@ def join(opt):
         p=places.load(f,S[n],S[n].main_world())
         if {'x','y'}<=set(p.held): placed[n]=p
         else: slid[n]=p; print(f"{f} has no place in the house itself: {n} is placed by what it saw"+('' if p.drift is None else f', put right by the moves in the file, up to {np.linalg.norm(p.drift[:,1:4],axis=1).max():.1f} ft'))
-    walks=[together.walk(s,n) for n,s in S.items()]
+    walks=[]
+    for n,s in S.items():
+        try: watch(f'reads {n}, walk {len(walks)+1} of {len(S)}')
+        except together.Late: stop(f"the {opt.limit:g} minutes of --limit were up, and nothing was placed. Not read: {', '.join(names[len(walks):])}")
+        walks.append(together.walk(s,n,tell=watch))
     if blind:=[w.name for w in walks if not len(w.p)]: stop(f"{', '.join(blind)}: no depth to go by. Leave it out")
     def told(rows,what):
         "the walks and the place of --same and --not"
@@ -387,8 +392,9 @@ def join(opt):
         (a,p),(b,q)=spot(*v[:4]),spot(*v[4:])
         if a==b: stop('--spot names one thing in the photos of two walks, not of one')
         spots.append((a,b,p,q))
-    try: units,rest=together.join(walks,placed,list(told(opt.same,'--same')),list(told(opt.no,'--not')),told=spots)
+    try: units,rest=together.join(walks,placed,list(told(opt.same,'--same')),list(told(opt.no,'--not')),spots,watch)
     except together.Clash as e: stop(f'these answers cannot all be right, so nothing was placed:\n{e}\nLook at the photos of each again, and leave out the wrong one')
+    if any(together.OVER.lower() in why.lower() for _,why,_ in rest): print(f'THE TIME WAS UP after {opt.limit:g} minutes: what was not done is listed below. What was found in the photos is kept, so it goes faster the next time. Run it again with fewer walks, or a longer --limit')
     asked=[]
     def look(q):
         "what to compare, and how to give the answer back"
@@ -407,7 +413,8 @@ def join(opt):
     os.makedirs(opt.out,exist_ok=True); print('\nFeet.')
     for u in units:
         for w,p in u.places():
-            out=os.path.join(opt.out,w.name+'.npz'); c=fusion.kept(S[w.name],w.world,say=lambda m: None if 'used again' in m else print(f'{w.name}: {m}')); held='xyz' if placed and u.fixed else 'z'; p=slid[w.name].moved(p.turn,p.move,held) if w.name in slid else places.Place(p.turn,p.move,held,w.world,p.drift)
+            watch.say(f'writes {w.name} and its cloud')
+            out=os.path.join(opt.out,w.name+'.npz'); c=fusion.kept(S[w.name],w.world,say=lambda m: None if 'used again' in m else print(f'{w.name}: {m}',flush=True)); held='xyz' if placed and u.fixed else 'z'; p=slid[w.name].moved(p.turn,p.move,held) if w.name in slid else places.Place(p.turn,p.move,held,w.world,p.drift)
             np.savez(out,th=p.turn,t=p.move,P=p.points(c['p']).astype('f4'),N=p.ways(c['n']).astype('f4'),src=np.zeros(len(c['p']),'u1'),held=p.held,**({} if p.drift is None else dict(drift=p.drift)),capture=w.id,world=w.world)
             why='its place was given' if w.name in placed else 'confirmed, or of one ARKit world with a walk whose place is' if u.fixed and placed else 'the others are laid on this one, or it was confirmed beside it' if u.fixed else f'FITS HERE, not confirmed: {u.fit}'
             print(f'{out}: turned {np.degrees(p.turn)%360:.2f} degrees, moved by x {p.move[0]:.2f}, y {p.move[1]:.2f}, z {p.move[2]:.2f}; {why}')
@@ -820,6 +827,7 @@ that contradict each other, or what the walks saw, are refused. All others are l
     a.add_argument('out',metavar='OUTDIR'); a.add_argument('captures',nargs='+',metavar='CAPTURE.zip'); a.add_argument('--place',action='append',metavar='WALK.npz',help='the file of align for one of these walks: one with a place in the house stays there, one without is only put right for its drift. May be given several times')
     for flag,what in (('--same','a place that two photos confirmed'),('--not','a place that they ruled out: the next one is looked for')): a.add_argument(flag,dest='no' if flag=='--not' else 'same',action='append',nargs=6,metavar=('A','B','DEG','X','Y','Z'),help=what+', as join printed it. May be given several times')
     a.add_argument('--spot',action='append',nargs=8,metavar=('A','PHOTO','X','Y','B','PHOTO','X','Y'),help='one thing that a photo of each shows: PHOTO is its number, or a second of the video with a point (26.2), and X Y the pixel as roomcapture.py point takes it. Two such spots, 3 ft or more apart, say where a walk lies; one is enough where the walls say how it is turned')
+    a.add_argument('--limit',type=float,default=60,metavar='MINUTES',help='when to end it (default 60): what was placed by then stays, and the rest is listed as not done. Writing the clouds of the placed walks comes after that, and is not counted')
     a=s.add_parser('faces',formatter_class=argparse.RawDescriptionHelpFormatter,help='each wall, floor and ceiling of the model beside the scan',description="""Each wall, floor and ceiling of the model's rooms beside where the walks have it, one line for each walk and source.
 
   missed.py faces house.json walk.npz walk2.npz --room kitchen

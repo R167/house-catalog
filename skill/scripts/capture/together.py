@@ -8,6 +8,8 @@ What passes only fits. Two bedrooms of one shape cannot be told apart by their w
 looks at them, and says so: `same` ties two walks together at a place, `never` rules a place out.
 
 Feet, z up. A walk's own frame has 0 where the phone began; place.Place takes it into the common one."""
+import functools
+import time
 from types import SimpleNamespace
 
 import numpy as np
@@ -22,6 +24,7 @@ FINE = .2                                   # feet: one point is kept in each cu
 CELL, BLUR, ROUND = .15, 1.5, 7             # feet, a cell of the picture of the walls; how far that is blurred, and how far apart two places are at least, in cells
 BANDS = .5, 2.7, 4.9, 7.1                   # feet over the floor: low, middle, high. What stands at one height is not in what is empty at another
 AIR = 1.                                    # what a foot of wall in the empty takes away, beside a foot of wall that lies on a wall
+KEEP = 1e9                                  # bytes of such pictures that are held at a time
 TRIES = 24                                  # places from the picture that are looked into
 WIDE = 1.2, .8, .6, .4, .25, .2             # feet: how far a surface may be from its partner, from round to round
 SETTLE = (.4,) * 10 + (.25,) * 5 + (.2,)    # and then until it stands still, or its place depends on where it began
@@ -32,7 +35,10 @@ HELD = 36.                                  # square feet, a piece of wall 3 ft 
 NEAR = .5                                   # feet between two spots that look alike, for them to be one
 SEEN, SURE, PIN = 4, 12, 20                 # separate spots: fewer can be chance; so many never were; how many points of a wall one holds as much as
 OPEN = {SEEN: .1, SURE: .15}                # with so many spots, a place holds by itself, and may look through that much: things were moved, and lidar goes through glass.
-                                            # Wrong places in two buildings had up to 8 spots, but none with 4 or more looked through less than 17 %
+                                            # Of the wrong places with 4 spots or more, those that 10 square feet of wall held looked through 16 % at least; with less wall one had 2 %
+PATCH, BROAD = 10., 6.                      # square feet of wall, below which the spots alone hold a place: then two pairs of photos have to show them, and they lie so many feet apart
+                                            # on the plan. That wrong one had its 4 spots on the head of one window, 2 feet apart, in one pair of photos. Two places outdoors with 23 and 26
+                                            # spots, 4.5 and 4.9 feet across, were near the right one, but turned by 5 degrees and 4 feet off: NEAR over so little is as much as that
 MANY = 300                                  # what a walk has of them, at least, where its photos would show what both saw. A closet has thousands
 TOLD, NAMED = 3., 1.                        # feet: how far apart two spots that somebody named have to be to say how a walk is turned; how far each may be off its fellow
 ALONE = 300                                 # seen points, below which there is nothing to judge
@@ -42,6 +48,26 @@ NOT = 1.5, 10.                              # feet and degrees around a place th
 CLASH = 1., 3.                              # feet and degrees between two ways to a walk, along what was confirmed, that are too much for a photo or a drift
 MET = .1, .5                                # feet and degrees between two that go on to the same place
 STILL = 5e-4, 5e-5                          # feet and radians
+OVER = "The time was up"
+
+
+class Late(Exception):
+    """The time is up"""
+
+
+class Watch:
+    """Says what is being done, with the seconds since the start, and raises Late instead when the time is up. minutes: None for no limit"""
+
+    def __init__(self, minutes=None, say=functools.partial(print, flush=True), clock=time.monotonic):
+        self.minutes, self.say, self.clock, self.began = minutes, say, clock, clock()
+
+    def over(self):
+        return self.minutes is not None and self.clock() - self.began >= self.minutes * 60
+
+    def __call__(self, what):
+        if self.over():
+            raise Late(what)
+        self.say(f"{self.clock() - self.began:5.0f} s  {what}")
 
 
 def rot(p, turn):
@@ -101,15 +127,15 @@ def cloud(name, p, n):
     return w
 
 
-def walk(s, name, rate=1.7):
-    """The walk of a capture. rate: depth maps a second, of the recording if there is one"""
+def walk(s, name, rate=1.7, tell=lambda what: None):
+    """The walk of a capture. rate: depth maps a second, of the recording if there is one. tell: is told what is being done, when the spots in its photos are looked for"""
     world, maps, photos, look = s.main_world(), [], [], None
     film = "frames.jsonl" in s.names and "depth.bin" in s.names
     if s.stills:
         maps += fusion.still_maps(s, world)
         stills, own = [t for t in s.usable(world) if t.row.get("depth")], list(maps)
         photos = [(t.row["photo"]["file"], t.t, m) for t, m in zip(stills, own)]
-        look = lambda: sights.kept(s, world, lambda: sights.of(stills, own, sights.frames(s, world) if film else ()))
+        look = lambda: sights.kept(s, world, lambda: sights.of(stills, own, sights.frames(s, world) if film else (), lambda what: tell(f"{name}: looks for spots to know again, {what}")))
     if film:
         maps += fusion.stream_maps(s, world, rate=rate)
     return Walk(name, str(s.info["id"]), str(world), sorted(maps, key=lambda m: m.t), [f.y * FT for f in s.floors(world)], photos, look)
@@ -165,46 +191,41 @@ class Body:
                 out.append(z)
         return out
 
-    def picture(self, turn, size, floor, keep=True):
+    def picture(self, turn, size, floor):
         """The spectra of its plan, turned: its walls, a picture for each of 8 ways to look; its walls again, and what it saw to be empty, each at three heights
         over the floor. And what is in the middle of the pictures"""
-        key = round(turn, 6), size, floor
-        out = self.kept.get(key)
-        if out is None:
-            import scipy.fft
-            import scipy.ndimage
-            z = self.p[:, 2] - floor
-            k = (abs(self.n[:, 2]) < .3) & (z > BANDS[0]) & (z < BANDS[-1])
-            p, n, z = rot(self.p[k], turn), rot(self.n[k], turn), z[k]
-            q, own = rot(self.air, turn), rot(self.p, turn)[:, :2]
-            mid = (own.min(0) + own.max(0)) / 2 if len(own) else np.zeros(2)
+        import scipy.fft
+        import scipy.ndimage
+        z = self.p[:, 2] - floor
+        k = (abs(self.n[:, 2]) < .3) & (z > BANDS[0]) & (z < BANDS[-1])
+        p, n, z = rot(self.p[k], turn), rot(self.n[k], turn), z[k]
+        q, own = rot(self.air, turn), rot(self.p, turn)[:, :2]
+        mid = (own.min(0) + own.max(0)) / 2 if len(own) else np.zeros(2)
 
-            def count(kind, kinds, xy, z, step):                           # at how many heights there is something, in each cell
-                x, y = (np.floor((xy - mid) / CELL).astype(int) + size // 2).T % size
-                at, high = np.unique(np.unique(((kind * size + x) * size + y) * 64 + (z / step).astype(int)) // 64, return_counts=True)
-                h = np.zeros((kinds, size, size), "f4")
-                h.ravel()[at] = high
-                return h
+        def count(kind, kinds, xy, z, step):                           # at how many heights there is something, in each cell
+            x, y = (np.floor((xy - mid) / CELL).astype(int) + size // 2).T % size
+            at, high = np.unique(np.unique(((kind * size + x) * size + y) * 64 + (z / step).astype(int)) // 64, return_counts=True)
+            h = np.zeros((kinds, size, size), "f4")
+            h.ravel()[at] = high
+            return h
 
-            band = np.searchsorted(BANDS, z) - 1
-            sides = np.minimum(count(np.round(np.arctan2(n[:, 1], n[:, 0]) / (np.pi / 4)).astype(int) % 8, 8, p[:, :2], z, .3) / 10, 1)
-            sides[1::2] *= 3                                               # a slanted wall says more than one of the many that run along the axes
-            solid = count(band, 3, p[:, :2], z, .3) >= 3
-            z = q[:, 2] - floor
-            k = (z > BANDS[0]) & (z < BANDS[-1])
-            free = count(np.searchsorted(BANDS, z[k]) - 1, 3, q[k, :2], z[k], .3) >= 2
-            x, y = (slice(max(0, i.min() - 3), i.max() + 4) if len(i) else slice(0, 1) for i in np.nonzero((free | solid).any(0)))
-            free[:, x, y] = scipy.ndimage.binary_closing(free[:, x, y], np.ones((1, 3, 3))) & ~scipy.ndimage.binary_dilation(solid[:, x, y], np.ones((1, 5, 5)))
-            half, wave = size // 4, np.exp(-2 * (np.pi * BLUR * scipy.fft.fftfreq(size)) ** 2)      # the blur leaves nothing of the finer waves
-            few = np.r_[:half, size - half:size]
+        band = np.searchsorted(BANDS, z) - 1
+        sides = count(np.round(np.arctan2(n[:, 1], n[:, 0]) / (np.pi / 4)).astype(int) % 8, 8, p[:, :2], z, .3)
+        sides = np.minimum(np.divide(sides, 10, out=sides), 1, out=sides)
+        sides[1::2] *= 3                                               # a slanted wall says more than one of the many that run along the axes
+        solid = count(band, 3, p[:, :2], z, .3) >= 3
+        z = q[:, 2] - floor
+        k = (z > BANDS[0]) & (z < BANDS[-1])
+        free = count(np.searchsorted(BANDS, z[k]) - 1, 3, q[k, :2], z[k], .3) >= 2
+        x, y = (slice(max(0, i.min() - 3), i.max() + 4) if len(i) else slice(0, 1) for i in np.nonzero((free | solid).any(0)))
+        free[:, x, y] = scipy.ndimage.binary_closing(free[:, x, y], np.ones((1, 3, 3))) & ~scipy.ndimage.binary_dilation(solid[:, x, y], np.ones((1, 5, 5)))
+        half, wave = size // 4, np.exp(-2 * (np.pi * BLUR * scipy.fft.fftfreq(size)) ** 2)      # the blur leaves nothing of the finer waves
+        few = np.r_[:half, size - half:size]
 
-            def spectra(h):
-                f = scipy.fft.fft(scipy.fft.rfft(h.astype("f4"), axis=2)[:, :, :half + 1], axis=1)[:, few]
-                return f * (wave[few][:, None] * wave[None, :half + 1]).astype("f4")
-            out = spectra(sides), spectra(solid), spectra(free), mid
-            if keep:
-                self.kept[key] = out
-        return out
+        def spectra(h):                                                # one after the other: all at once take four times the memory
+            blur = (wave[few][:, None] * wave[None, :half + 1]).astype("f4")
+            return np.stack([scipy.fft.fft(scipy.fft.rfft(one_.astype("f4"), axis=1)[:, :half + 1], axis=0)[few] * blur for one_ in h])
+        return spectra(sides), spectra(solid), spectra(free), mid
 
 
 def turns(a, b, most=3):
@@ -228,25 +249,39 @@ def heights(a, b):
     return out
 
 
-def tries(a, b, most=TRIES):
+def tries(a, b, most=TRIES, tell=lambda what: None):
     """Places for body b where, on the plan, its walls lie best on those of a and least in what the other saw to be empty: (goodness, turn, move), the best first"""
     import scipy.fft
     need = sum(np.linalg.norm(np.ptp(q.p[:, :2], axis=0)) for q in (a, b)) / CELL
     size, out = 1 << int(np.ceil(np.log2(max(need, 64)))), []
     half = size // 4
     ups, own_way = heights(a, b), np.radians(a.ways().argmax() / 2)        # the plan is drawn with most walls of a along its edges: only a slanted one counts as such
-    for v, turn in ((v, t + q * np.pi / 2) for v in dict.fromkeys(v for *_, v in ups) for t in turns(a, b) for q in range(4)):
-        B, Bs, Bf, own = b.picture(turn - own_way, size, v, keep=False)              # a dozen of a large walk take gigabytes
+    held = {}
+
+    def plan(u):
+        """The picture of a over one of its floors. A walk outdoors can have a dozen floors, and hundreds of megabytes for each: what is over KEEP is made anew each time"""
+        if u in held:
+            return held[u]
+        out = a.picture(-own_way, size, u)
+        if sum(v.nbytes for of in (*held.values(), out) for v in of) <= KEEP:
+            held[u] = out
+        return out
+
+    drawn = [(v, t + q * np.pi / 2) for v in dict.fromkeys(v for *_, v in ups) for t in turns(a, b) for q in range(4)]
+    for i, (v, turn) in enumerate(drawn):
+        if i % 12 == 0:                                                    # two long walks outdoors can take two minutes
+            tell(f"lays the plans on each other, {i + 1} of {len(drawn)}")
+        B, Bs, Bf, own = b.picture(turn - own_way, size, v)
         for up, u in ((up, u) for up, u, w in ups if w == v):
-            A, As, Af, mid = a.picture(-own_way, size, u)
+            A, As, Af, mid = plan(u)
             f = np.zeros((size, half + 1), "c8")
             f[np.r_[:half, size - half:size]] = 5 * np.einsum("dij,dij->ij", A, np.conj(B)) - AIR * (np.einsum("dij,dij->ij", As, np.conj(Bf)) + np.einsum("dij,dij->ij", Af, np.conj(Bs)))
             c = scipy.fft.irfft(scipy.fft.ifft(f, axis=0), n=size, axis=1)
             for _ in range(8):
-                i = np.unravel_index(np.argmax(c), c.shape)
-                x, y = ((np.array(i) + size // 2) % size - size // 2) * CELL + mid - own
-                out.append((float(c[i]), turn, rot(np.array([[x, y, up]]), own_way)[0]))
-                c[np.ix_(*(np.arange(j - ROUND, j + ROUND + 1) % size for j in i))] = -np.inf
+                top = np.unravel_index(np.argmax(c), c.shape)
+                x, y = ((np.array(top) + size // 2) % size - size // 2) * CELL + mid - own
+                out.append((float(c[top]), turn, rot(np.array([[x, y, up]]), own_way)[0]))
+                c[np.ix_(*(np.arange(j - ROUND, j + ROUND + 1) % size for j in top))] = -np.inf
     return sorted(out, key=lambda r: -r[0])[:most]
 
 
@@ -280,6 +315,11 @@ class Pins:
     def separate(self, k):
         """How many separate spots, a foot apart, these are in the walk that has fewer"""
         return min(len(np.unique(np.floor(v[k]), axis=0)) for v in (self.p, self.q))
+
+    def spread(self, k):
+        """Whether these are more than one small patch: two pairs of photos show them, and they lie BROAD feet apart on the plan in both walks. Those above each other say little of how a walk is turned"""
+        across = lambda p: np.linalg.norm(p[:, None] - p[None], axis=2).max(initial=0)
+        return len(np.unique(self.who[k], axis=0)) > 1 and min(across(v[k][:, :2]) for v in (self.p, self.q)) >= BROAD
 
     def hold(self, turn, move):
         """Which spots hold the second body at the first there: (where, where, how many points of a wall each is worth)"""
@@ -376,6 +416,7 @@ class Fit:
     """What speaks for a place of body b, and against it. some: which of the points of both are asked. seen: how many separate spots look alike in the photos of both there.
     named: 1 where somebody named spots in the photos, 2 where those alone say how it is turned"""
     seen = named = 0
+    spread = False                                                         # whether these spots are more than one small patch
     could = False                                                          # whether the photos of both show enough that some of it would look alike there
 
     def __init__(self, a, b, turn, move, some=1, pins=None):
@@ -399,7 +440,9 @@ class Fit:
         self.mid = q.mean(0)
         m = n[both, :2]
         self.held = float(np.linalg.eigvalsh(m.T @ m)[0]) * some * FINE ** 2                             # square feet of wall seen by both that hold it, in the direction that has least
-        self.seen = pins.separate(pins.on(turn, move)) if pins else 0      # spots a foot apart that look alike in the photos of both
+        if pins:
+            alike = pins.on(turn, move)
+            self.seen, self.spread = pins.separate(alike), pins.spread(alike)
         self.good = self.agree / (self.agree + 20 * self.through + 800) + self.seen / SURE
 
     def __str__(self):
@@ -425,12 +468,16 @@ def said(fit):
     return str(fit), verdict([fit])
 
 
-def best(a, b, least=0, told=()):
+def best(a, b, least=0, told=(), tell=lambda what: None):
     """The places of body b on a that are worth a look, the best first; a part of the points finds them. least: points that have to lie on a, for the place to be of use.
-    told: spots that somebody named in photos of both, (name, name, point, point); a place has to bring them within a foot of each other"""
+    told: spots that somebody named in photos of both, (name, name, point, point); a place has to bring them within a foot of each other.
+    tell: is told how far it is, as this can take a minute and more for long walks, and may raise to end it"""
     some = max(1, len(b.p) // 3000)
     out, met, pins = [], [], Pins(a, b, told)
-    for sure, turn, move in [(True, *t) for t in pins.tries([t + q * np.pi / 2 for t in turns(a, b) for q in range(4)])] + [(False, *t[1:]) for t in tries(a, b)]:
+    todo = [(True, *t) for t in pins.tries([t + q * np.pi / 2 for t in turns(a, b) for q in range(4)])] + [(False, *t[1:]) for t in tries(a, b, tell=tell)]
+    for i, (sure, turn, move) in enumerate(todo):
+        if i % 8 == 0:
+            tell(f"looks closer at place {i + 1} of {len(todo)} that are possible")
         turn, move, on = lay(a, b.p[::some], b.n[::some], turn, move, SETTLE if sure else WIDE, 1, pins if sure else None)
         if on * some <= least or any(same(turn, move, m, b, *MET) for m in met):      # one that came to where another was goes on as that one did
             continue
@@ -452,8 +499,9 @@ def allowed(f):
     return max([THROUGH] + [most for seen, most in OPEN.items() if f.seen >= seen] + [max(OPEN.values())] * (f.named > 1))
 
 
-def verdict(fits):
-    """Whether a body fits in the first of the places that were found, and in no other: None, or why not"""
+def verdict(fits, patch=False):
+    """Whether a body fits in the first of the places that were found, and in no other: None, or why not. patch: whether one small patch of spots is enough where little wall
+    holds it. It is not for a walk to be placed there, but it is to doubt another place"""
     f = fits[0] if fits else None
     if f is None or f.agree < ALONE and f.seen < SURE and f.named < 2:
         return "the placed walks saw next to nothing of what it saw"
@@ -462,6 +510,8 @@ def verdict(fits):
     need = HELD / 2 if f.named else HELD                                   # a spot that somebody named holds it too
     if f.held < need and f.seen < SEEN and f.named < 2:
         return f"only {f.held:.0f} square feet of wall that both saw hold it in one direction, {need:.0f} are needed: it could lie further along"
+    if f.held < PATCH and f.named < 2 and not (f.spread or patch):
+        return f"only {f.held:.0f} square feet of wall hold it in one direction, and what looks alike in the photos is one small patch: {BROAD:.0f} ft from side to side, in two photos of a walk, would be enough"
     if f.could and f.seen < SEEN and not f.named:
         return "its walls fit there, but nothing looks alike in the photos of both, and walls alone also fit a wrong room"
     if r := next(iter(rivals(fits)), None):
@@ -473,7 +523,7 @@ def verdict(fits):
 def rivals(fits):
     """The other places that a body fits: they pass by themselves, or say nearly as much as the first. Where photos show the first, only one that they show about as well"""
     f = fits[0]
-    return [r for r in fits[1:] if (f.seen < SEEN or r.seen >= f.seen * RIVAL) and (verdict([r]) is None or r.share <= 2 * THROUGH and r.agree >= f.agree * RIVAL)]
+    return [r for r in fits[1:] if (f.seen < SEEN or r.seen >= f.seen * RIVAL) and (verdict([r], patch=True) is None or r.share <= 2 * THROUGH and r.agree >= f.agree * RIVAL)]
 
 
 class Unit:
@@ -494,12 +544,14 @@ def one(units):
     return out
 
 
-def settle(units, rounds=12, told=()):
-    """Lays each on all the others until none moves: where it ends does not depend on who came first"""
-    for _ in range(rounds):
+def settle(units, rounds=12, told=(), watch=Watch(say=lambda _: None)):
+    """Lays each on all the others until none moves, or the time is up: where it ends does not depend on who came first"""
+    for i in range(rounds):
         most = 0.
+        if i:
+            watch.say(f"settles them, round {i + 1} of {rounds} at most")
         for u in units:
-            if u.fixed or len(units) < 2:
+            if u.fixed or len(units) < 2 or watch.over():
                 continue
             mid = u.body.p.mean(0)[None]
             others = one([v for v in units if v is not u])
@@ -659,12 +711,14 @@ def apart_again(u):
     return u.parts
 
 
-def join(walks, placed=(), same=(), never=(), say=print, told=()):
+def join(walks, placed=(), same=(), never=(), told=(), watch=None):
     """walks: Walks. placed: {name: Place} of those whose place is known; without one, the largest body stays where it is, turned so that its walls run along the axes.
     same, never: (name, name, Place of the second in the frame of the first) of what was confirmed and ruled out. Clash where they cannot all be right.
     told: (name, name, point, point) of spots that somebody named in photos of both, as each capture has them: metres, y up.
     What does not fit the placed walks is laid beside each other, and tried again together: two walks hold more than one.
+    watch: a Watch. When its time is up, what was placed and looked at again beside all others stays, and the rest is left out, with a word on what was not done.
     Gives the placed Units, and [(body, why not, questions about the places that it may have)] of the rest"""
+    watch = watch or Watch()
     for i, (a, b, p, q) in enumerate(told):
         for c, d, u, v in told[:i]:
             here, there = (np.linalg.norm(np.subtract(*x)) * FT for x in (((p, u), (q, v)) if (a, b) == (c, d) else ((p, v), (q, u)) if (a, b) == (d, c) else ((p, p), (p, p))))
@@ -679,25 +733,28 @@ def join(walks, placed=(), same=(), never=(), say=print, told=()):
         first.move = np.array([0, 0, -first.body.floors()[0]])
         known.append(first)
     rest = [u for u in rest if not u.fixed]
-    say(f"begins with {one(known).name}")
-    known, out = grow(known, rest, never, told, say, asked)
-    while len(out) > 1:
+    watch.say(f"begins with {one(known).name}")
+    known, out = grow(known, rest, never, told, watch, asked)
+    while len(out) > 1 and not watch.over():
         left, groups = sorted((u for u, *_ in out), key=lambda u: -len(u.body.p)), []
         while left:
             base = left.pop(0)
             begin = Unit(base.body, fixed=True)
             begin.parts = base.parts
-            some, others = grow([begin], left, never, told, lambda *_: None, asked)
+            some, others = grow([begin], left, never, told, watch, asked)
             left = sorted((u for u, *_ in others), key=lambda u: -len(u.body.p))
             groups.append(group([v for u in some for v in (apart_again(u) if u.parts else [u])]) if len(some) > 1 else base)
+        if watch.over():
+            out = [(u, f"{why}. {OVER} before it was tried together with the others that are left out", asks) for u, why, asks in out]
+            break
         if len(groups) == len(out):
             break
         for u in groups:
             if len(u.body.walks) > 1:
-                say(f"beside each other: {u.body.name}")
-        known, out = grow(known, groups, never, told, say, asked)
+                watch.say(f"beside each other: {u.body.name}")
+        known, out = grow(known, groups, never, told, watch, asked)
         known = [v for u in known for v in (apart_again(u) if u.parts else [u])]
-        settle(known, told=told)
+        settle(known, told=told, watch=watch)
     for u in known:
         if not u.fixed:
             base = one([v for v in known if v is not u])
@@ -711,8 +768,8 @@ def join(walks, placed=(), same=(), never=(), say=print, told=()):
     return known, left
 
 
-def grow(known, rest, never, told, say, looks):
-    """Places what fits on what is known, until nothing more does. looks: what was found for the same bodies before is not looked for again.
+def grow(known, rest, never, told, watch, looks):
+    """Places what fits on what is known, until nothing more does or the time is up. looks: what was found for the same bodies before is not looked for again.
     Gives the placed Units, and [(unit, why not, the places that it may have: (body, Fit))]"""
     known, rest, why, asks, out, made, pairs = list(known), list(rest), {}, {}, set(), {}, {}
 
@@ -725,7 +782,8 @@ def grow(known, rest, never, told, say, looks):
     def find(units, u):
         key, base = body(units)
         if (key, u.body) not in looks:
-            looks[key, u.body] = [f for f in best(base, u.body, told=told) if not ruled_out(base, u.body, f, never)]
+            watch(f"looks for the place of {u.body.name} on {base.name}")
+            looks[key, u.body] = [f for f in best(base, u.body, told=told, tell=watch) if not ruled_out(base, u.body, f, never)]
         fits = looks[key, u.body]
         no = verdict(fits)
         why[u], asks[u] = no, []
@@ -740,14 +798,17 @@ def grow(known, rest, never, told, say, looks):
     def several(v, u):
         """Whether u fits more than one place in what v saw, wherever the two are"""
         if (v, u) not in pairs:
-            pairs[v, u] = len([f for f in best(v.body, u.body, HELD / FINE ** 2 / 4, told) if verdict([f]) is None and not ruled_out(v.body, u.body, f, never)]) > 1
+            watch(f"looks whether {u.body.name} fits more than one place in {v.body.name}")
+            pairs[v, u] = len([f for f in best(v.body, u.body, HELD / FINE ** 2 / 4, told, watch) if verdict([f], patch=True) is None and not ruled_out(v.body, u.body, f, never)]) > 1
         return pairs[v, u]
 
-    while True:
-        sure = [(f, u) for u in rest if u not in out and (f := find(known, u))]
+    def round_():
+        """One round: whether another one could bring something"""
+        sure = [(f, u) for u in list(rest) if u not in out and (f := find(known, u))]
         n = len(known)
         for f, u in sorted(sure, key=lambda x: (-x[0].seen, -x[0].held)):
             base = body(known)[1]
+            watch(f"lays {u.body.name} down on {base.name}")
             pins = Pins(base, u.body, told)
             u.turn, u.move = firm(base, u.body, f.turn, f.move, pins)
             u.fit = Fit(base, u.body, u.turn, u.move, pins=pins)
@@ -756,9 +817,10 @@ def grow(known, rest, never, told, say, looks):
             if no is None:
                 known.append(u)
                 rest.remove(u)
-                say(f"{u.body.name} fits: {u.fit}")
+                watch.say(f"{u.body.name} fits on {base.name}: {u.fit}")
         if len(known) > n:
-            settle(known, told=told)
+            watch(f"settles {', '.join(u.body.name for u in known)}")
+            settle(known, told=told, watch=watch)
         gone = 0
         for u in [u for u in known if not u.fixed]:                        # all once more: what came later can speak against it, or show a second place for it
             others = [v for v in known if v is not u]
@@ -772,6 +834,21 @@ def grow(known, rest, never, told, say, looks):
             rest.append(u)
             out.add(u)                                                     # it does not come back in this run, or the two could go on for ever
             gone += 1
-        if len(known) == n and not gone or not rest:
-            break
+        if not gone:
+            good[:] = [(u, u.turn, u.move, u.fit) for u in known]
+        return rest and (len(known) > n or gone)
+
+    good = [(u, u.turn, u.move, u.fit) for u in known]                     # as they were when each had last been looked at beside all others
+    try:
+        while round_():
+            pass
+    except Late as e:
+        stays = [v for v in good if v[0] not in out]                       # what later spoke against one still does
+        rest = [u for u in known + rest if all(u is not v[0] for v in stays)]
+        known = [v[0] for v in stays]
+        for u, turn, move, fit in stays:
+            u.turn, u.move, u.fit = turn, move, fit
+        for u in rest:
+            asks.setdefault(u, [])
+            why[u] = f"{why[u]}. {OVER} before it was looked at again" if why.get(u) else f"not done: {OVER.lower()}, at the step: {e}"
     return known, [(u, why[u], asks[u]) for u in rest]

@@ -88,11 +88,14 @@ class Sights:
         self.p, self.n = (np.c_[v[:, 0], -v[:, 2], v[:, 1]] for v in (self.p * FT, self.n))
 
 
-def of(stills, maps, frames=()):
-    """The Sights of photos and the depth map of each. frames: (second, grey picture, its Camera, the depth map) of the video, which looks where no photo was taken"""
+def of(stills, maps, frames=(), tell=lambda what: None):
+    """The Sights of photos and the depth map of each. frames: (second, grey picture, its Camera, the depth map) of the video, which looks where no photo was taken.
+    tell: is told before the first photo and each 20th, and may raise to end it"""
     from roomcapture import Camera
     parts = []
-    for t, m in zip(stills, maps):
+    for i, (t, m) in enumerate(zip(stills, maps)):
+        if i % 20 == 0:
+            tell(f"photo {i + 1} of {len(stills)}")
         im = t.photo(small=(WIDE, WIDE * 3 // 4)).convert("L")
         im = im.reduce(max(1, round(im.width / WIDE)))
         k, K = im.width / t.cam.w, t.cam.K.copy()
@@ -101,6 +104,8 @@ def of(stills, maps, frames=()):
         parts.append(spots(np.asarray(im, "f4"), Camera(K, t.cam.T, im.width, im.height), m) if t.row["turn_rps"] < fusion.TURNING else [])
     film = []
     for t, *f in frames:
+        if len(film) % 20 == 0:
+            tell(f"the video at second {t:.0f}")
         film.append(t)
         parts.append(spots(*f))
     return Sights(parts, film)

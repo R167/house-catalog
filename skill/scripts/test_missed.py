@@ -564,8 +564,8 @@ def two_walks(monkeypatch):
     import together
     asked, photos = {}, made.capture(made.still("0003", picture=np.zeros((300, 400, 3))), made.still("0008", picture=np.zeros((300, 400, 3)))).stills
 
-    def join(walks, placed, same, never, told=()):
-        asked.update(told=told, names=[w.name for w in walks], placed=placed, same=same, never=never)
+    def join(walks, placed, same, never, told, watch):
+        asked.update(told=told, watch=watch, names=[w.name for w in walks], tells=[w.tell for w in walks], placed=placed, same=same, never=never)
         a, b, c = (together.alone(w, placed.get(w.name)) for w in walks[:3])
         moved = together.Unit(b, 0, [7, 0, 0], fixed=bool(same))
         moved.ask = "a", "b", place.Place(np.radians(90), [7, 0, .5]), (("stills/0003.jpg", 3., np.array([0, 0, -2.])), ("stills/0008.jpg", 61., np.array([.5, 0, -2])))
@@ -573,7 +573,7 @@ def two_walks(monkeypatch):
     path = SimpleNamespace(**{**vars(missed.os.path), "exists": lambda f: True})   # for missed alone: pathlib asks os.path too
     monkeypatch.setattr(missed, "os", SimpleNamespace(**{**vars(missed.os), "path": path}))
     monkeypatch.setattr(roomcapture, "Session", lambda f: SimpleNamespace(info=dict(id="id-" + f[:-4]), main_world=lambda: "w", stills=photos))
-    monkeypatch.setattr(together, "walk", lambda s, name: SimpleNamespace(name=name, id=s.info["id"], world="w", p=np.zeros((9, 3)), n=np.zeros((9, 3)), air=np.zeros((0, 3))))
+    monkeypatch.setattr(together, "walk", lambda s, name, tell: SimpleNamespace(name=name, tell=tell, id=s.info["id"], world="w", p=np.zeros((9, 3)), n=np.zeros((9, 3)), air=np.zeros((0, 3))))
     monkeypatch.setattr(together, "join", join)
     monkeypatch.setattr(fusion, "kept", lambda s, world, say: dict(p=np.array([[1., 2, -3]]) * .3048, n=np.array([[0., 1, 0]])))
     asked["real"] = missed.capture_id, place.load
@@ -644,7 +644,7 @@ def test_a_walk_that_slid_and_has_no_place_is_put_right_and_placed_by_what_it_sa
     import together
     seen, walk = {}, together.walk
     monkeypatch.setattr(roomcapture, "Session", Drifting)
-    monkeypatch.setattr(together, "walk", lambda s, name: (seen.update({name: s.drift}), walk(s, name))[1])
+    monkeypatch.setattr(together, "walk", lambda s, name, tell: (seen.update({name: s.drift}), walk(s, name, tell))[1])
     monkeypatch.setattr(missed, "capture_id", two_walks["real"][0])
     monkeypatch.setattr(place, "load", two_walks["real"][1])
     np.savez(tmp_path / "b.npz", th=np.pi / 2, t=np.zeros(3), held="z", capture="id-b", world="w", drift=np.array([[0., 0, 0, 0, 0], [9, 1, 0, .5, .1]]))
@@ -703,6 +703,14 @@ def test_a_spot_may_be_named_in_the_video(two_walks, monkeypatch, tmp_path):
     assert (*p, *q) == (20, 15, 7.25, 21, 16, 26.2)
 
 
+def test_one_limit_is_for_reading_and_joining(two_walks, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(missed.sys, "argv", ["missed.py", "join", str(tmp_path), "a.zip", "b.zip", "c.zip", "--limit", "7"])
+    missed.main()
+    assert two_walks["watch"].minutes == 7 and two_walks["tells"] == [two_walks["watch"]] * 3
+    said = capsys.readouterr().out
+    assert "reads b, walk 2 of 3" in said and "writes b and its cloud" in said and "THE TIME WAS UP" not in said
+
+
 def test_without_a_place_the_walks_are_not_in_the_house(two_walks, monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(missed.sys, "argv", ["missed.py", "join", str(tmp_path), "a.zip", "b.zip", "c.zip"])
     missed.main()
@@ -713,6 +721,18 @@ def test_without_a_place_the_walks_are_not_in_the_house(two_walks, monkeypatch, 
 @pytest.mark.parametrize("words, why", [(["a.zip"], "two captures at least"), (["a.zip", "x/a.zip"], "one name"), (["a.zip", "b.zip", "--place", "d.npz"], "is of none of these"), (["a.zip", "b.zip", "--same", "a", "d", "0", "0", "0", "0"], "--same: d is none of the captures"), (["a.zip", "b.zip", "--not", "a", "b", "0", "x", "0", "0"], "--not is A B DEG X Y Z")])
 def test_what_join_refuses(two_walks, monkeypatch, tmp_path, words, why):
     monkeypatch.setattr(missed.sys, "argv", ["missed.py", "join", str(tmp_path), *words])
+    with pytest.raises(SystemExit, match=why):
+        missed.main()
+
+
+@pytest.mark.parametrize("limit, why", [("0", "a number of minutes"), ("1", "1 minutes of --limit were up, and nothing was placed. Not read: b, c$")])
+def test_a_limit_ends_the_reading(two_walks, monkeypatch, tmp_path, limit, why):
+    """each walk takes a minute and a half to read"""
+    import together
+    now, walk, Watch = [0.], together.walk, together.Watch
+    monkeypatch.setattr(together, "Watch", lambda minutes: Watch(minutes, clock=lambda: now[0]))
+    monkeypatch.setattr(together, "walk", lambda s, name, tell: (now.append(now.pop() + 90), walk(s, name, tell))[1])
+    monkeypatch.setattr(missed.sys, "argv", ["missed.py", "join", str(tmp_path), "a.zip", "b.zip", "c.zip", "--limit", limit])
     with pytest.raises(SystemExit, match=why):
         missed.main()
 

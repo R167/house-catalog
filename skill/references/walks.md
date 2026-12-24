@@ -214,11 +214,16 @@ $PY -I $M join placed A.zip B.zip C.zip --place a.npz          # in the house, a
 $PY -I $M align a.npz A.zip D.zip d.ply d.npz --floor 0 --at X0 X1 Y0 Y1
 ```
 
-**What to tell those who record in parts:** begin each part in the room where the last one ended, look at two walls that meet and at what hangs or stands there, and
-then go on through the door; a doorway alone, seen from one side, is not enough.
+**What to tell those who record in parts:** "Start each walk in the room where the last one ended: slowly film two walls that meet, about 8 ft of each from floor to ceiling,
+with whatever hangs or stands there, then go through the door. A doorway alone is not enough."
+
+**`join` is meant for indoors.** Of 41 pairs of one-minute parts of walks that shared something and of which one or both were outdoors, it placed two right and left the rest out. A long walk outdoors also slides,
+and can come to lie 2 to 4 ft off. Place such walks with `align`, or name spots with `--spot`.
 
 `join` goes by two things: the walls that both walks saw, and spots that look alike in the photos and the video of both, such as a picture, an outlet or a label. Four such spots a
-foot apart hold a walk where walls alone would not. The first `join` of a walk looks for them, which takes up to a minute for each walk; they are kept. Walks that fit each other but not
+foot apart hold a walk where walls alone would not. Where both saw less than 10 square feet of wall in one direction, the spots also have to be in two pairs of photos and 6 ft apart from side to side:
+one window or picture frame looks like the next. The first `join` of a walk looks for the spots, which takes 14 to 257 seconds for each walk on one busy core; they are kept. Run it in the background: it says what it is
+doing, and ends after an hour, or after `--limit MINUTES`. What was placed by then stays, and the rest is listed with what was not done; the clouds of the placed walks are written after that. Walks that fit each other but not
 yet the placed ones are laid beside each other first, and tried again together. Where the walls fit and the photos of both show nothing alike, it places nothing, and asks you.
 
 `join` says where a walk fits, never that it belongs there: rooms of one shape, as in a hotel, an office or beside each other in a
@@ -241,6 +246,7 @@ What does not fit is listed as `NOT PLACED`, with the reason and what would help
 - **Its walls fit, but nothing looks alike.** It may be another room of that shape. Look at the two photos: `--same`, or `--spot` below.
 - **It looks through walls.** The place is wrong, or a door was open in one walk and shut in the other.
 - **Too little wall holds it.** Both walks saw one long wall, and it could slide along that, or only a doorway.
+- **What looks alike is one small patch.** Its few spots could be on another thing of the same make. Look at the two photos, or name two spots that lie further apart.
 - **They saw next to nothing of the same.** A door was shut between them, or one is outside.
 - **It fits another place too.** Each place then has its own two photos.
 
