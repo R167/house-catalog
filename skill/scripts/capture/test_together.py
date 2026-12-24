@@ -18,6 +18,7 @@ import fusion
 import made
 import place as places
 import roomcapture as rc
+import sights
 import together
 
 FT = .3048
@@ -151,6 +152,106 @@ def test_what_is_certain(fits, why):
         made_up.append(f)
     said = together.verdict(made_up)
     assert said is None if why is None else why in said
+
+
+@pytest.mark.parametrize("fits, why", [
+    ([(5000, 400, 5, 4, 0)], None), ([(5000, 400, 5, 3, 0)], "looks through"), ([(5000, 50, 5, 3, 0)], "hold it"), ([(5000, 700, 5, 4, 0)], "looks through"), ([(5000, 700, 5, 12, 0)], None),
+    ([(5000, 1100, 5, 40, 0)], "looks through"), ([(200, 0, 0, 12, 0)], None), ([(5000, 50, 40, 8, 0), (5000, 50, 40, 3, 0)], None), ([(5000, 50, 40, 8, 0), (5000, 50, 40, 4, 0)], "another place"),
+    ([(200, 0, 0, 0, 2)], None), ([(5000, 700, 5, 0, 2)], None), ([(5000, 1100, 5, 0, 2)], "looks through"), ([(5000, 50, 5, 0, 1)], "hold it"), ([(5000, 50, 20, 0, 1)], None), ([(5000, 400, 40, 0, 1)], "looks through")])
+def test_what_photos_add(fits, why):
+    """agree, through, held, spots that look alike in photos, and what the spots that somebody named say. 400, 700 and 1100 of 5000: 7.4, 12.3 and 18 % looked through"""
+    made_up = []
+    for i, numbers in enumerate(fits):
+        f = object.__new__(together.Fit)
+        f.agree, f.through, f.held, f.seen, f.named = numbers
+        f.turn, f.mid = i * np.pi, np.zeros(3)
+        made_up.append(f)
+    said = together.verdict(made_up)
+    assert said is None if why is None else why in said
+
+
+@pytest.mark.parametrize("seen, named, why", [(0, 0, "walls alone"), (3, 0, "walls alone"), (4, 0, None), (0, 1, None)])
+def test_walls_alone_are_not_enough_where_photos_could_tell(seen, named, why):
+    f = object.__new__(together.Fit)
+    f.agree, f.through, f.held, f.seen, f.named, f.could = 5000, 50, 60, seen, named, True
+    said = together.verdict([f])
+    assert said is None if why is None else why in said
+
+
+def test_photos_that_show_little_cannot_tell(monkeypatch):
+    """six spots in each walk, or as many as are asked for"""
+    pair = with_spots(monkeypatch)
+    assert not together.Pins(*pair).could
+    monkeypatch.setattr(together, "MANY", 6)
+    assert together.Pins(*pair).could
+
+
+SPOTS = np.array([[0, 0, 5], [4, 0, 2], [8, 0, 6], [8, 3, 4], [0, 5, 3], [3, 8, 5.]])      # feet, in the common frame
+
+
+def known_again(walk_, at, points, film=()):
+    """Gives a walk these spots, as it has them, each unlike all others"""
+    s = sights.Sights(film=film)
+    s.p, s.n = together.rot(np.array(points) - at.move, -at.turn), together.rot(np.tile([0., 1, 0], (len(points), 1)), -at.turn)
+    s.d, s.size, s.photo = np.eye(128, dtype="f4")[:len(points)], np.zeros(len(points), int), np.zeros(len(points), int)
+    walk_.look = s
+    return walk_
+
+
+def with_spots(monkeypatch, points=SPOTS):
+    """Two walks of which only the spots are there; the second began at BEGAN"""
+    monkeypatch.setattr(sights, "matches", lambda a, b: (np.arange(len(a.p)), np.arange(len(b.p))))
+    return together.alone(known_again(bare("a"), KNOWN, points)), together.alone(known_again(bare("b"), BEGAN, points))
+
+
+def test_spots_that_look_alike_give_the_place(monkeypatch):
+    pins = together.Pins(*with_spots(monkeypatch))
+    (turn, move), *others = pins.tries([BEGAN.turn + q * np.pi / 2 for q in range(4)])
+    assert not others and turn == BEGAN.turn and np.allclose(move, BEGAN.move) and pins.on(turn, move).all() and pins.separate(pins.on(turn, move)) == 6
+    assert not together.Pins(*with_spots(monkeypatch, SPOTS[:3])).tries([BEGAN.turn])                          # three can be chance
+
+
+def metres(at, p):
+    return at.back(np.array(p, float)[None])[0]
+
+
+@pytest.mark.parametrize("points, turns", [(SPOTS[:2], [33]), (SPOTS[[1, 1]], [10, 100])])
+def test_spots_that_somebody_named_give_the_place(points, turns):
+    """two that are 4 ft apart say how it is turned; one place twice leaves the turns that the walls allow. Named from the one or from the other walk"""
+    told = [("a", "b", metres(KNOWN, points[0]), metres(BEGAN, points[0])), ("b", "a", metres(BEGAN, points[1]), metres(KNOWN, points[1]))]
+    pins = together.Pins(together.alone(bare("a")), together.alone(bare("b")), told)
+    found = pins.tries(np.radians([10, 100]))
+    assert np.allclose(np.degrees([t for t, _ in found]), turns) and all(pins.off(*f) < 1e-6 for f in found) and pins.sure() == (len(turns) == 1)
+    assert pins.off(found[0][0], found[0][1] + [0, 3, 4]) == pytest.approx(5)
+
+
+def test_named_spots_that_are_not_one_thing(first, second):
+    """4 ft apart in the first walk, 9 in the second"""
+    told = [("first", "second", metres(KNOWN, p), metres(BEGAN, q)) for p, q in (([0, 0, 5], [0, 0, 5]), ([4, 0, 5], [9, 0, 5]))]
+    with pytest.raises(together.Clash, match="4.0 ft from each other in first and 9.0 ft in second"):
+        together.join([first, second], told=told, say=len)
+
+
+def test_a_named_spot_places_a_walk_that_walls_leave_open(first):
+    """Of the second walk only the wall along x and the floor are there: it could lie anywhere along them. Two spots say where"""
+    part = walk("part", (12, 4), at=BEGAN)
+    own = BEGAN.points(together.rot_back(part.p))
+    k = own[:, 1] < .1
+    part.p, part.n = part.p[k], part.n[k]
+    told = [("first", "part", metres(KNOWN, p), metres(BEGAN, p)) for p in ([5, 2, 3], [9, 2, 3])]
+    assert "part" in ran([first, part], first=KNOWN)[1]
+    units, rest = together.join([first, part], dict(first=KNOWN), told=told, say=len)
+    assert not rest and off(units[1].places()[0][1], BEGAN) < .1
+
+
+def test_the_photos_that_share_most_are_asked_about(monkeypatch):
+    a, b = with_spots(monkeypatch)
+    for w, photos in ((a.walks[0], [0, 1, 1, 1, 1, 1]), (b.walks[0], [2, 2, 2, 2, 2, 0])):
+        w.look.photo, w.photos, w.look.film = np.array(photos), [("stills/0.jpg", 0., None), ("stills/1.jpg", 1., None)], [44.]
+    fit = object.__new__(together.Fit)
+    fit.turn, fit.move, fit.at = BEGAN.turn, BEGAN.move, [BEGAN]
+    one, two, at, ((f, t, p), (g, u, q)) = together.question(a, b, fit, together.Pins(a, b))
+    assert (one, two, f, t, g, u) == ("a", "b", "stills/1.jpg", 1., None, 44.) and np.allclose(KNOWN.points(p), BEGAN.points(q)) and np.isclose(KNOWN.points(p), SPOTS[1:5]).all(1).any()
 
 
 def test_what_a_placed_walk_says(first, second):
@@ -373,12 +474,12 @@ def scripted(monkeypatch, finds, fits):
         f.agree, f.through, f.held = numbers
         f.turn, f.move, f.mid, f.by, f.good, f.at = 0., np.zeros(3), np.zeros(3), {"a": 1}, 1., [KNOWN]
         return f
-    monkeypatch.setattr(together, "best", lambda a, b, *_: [fit(finds(a.name, b.name))])
-    monkeypatch.setattr(together, "Fit", lambda a, b, *_: fit(fits(a.name, b.name)))
+    monkeypatch.setattr(together, "best", lambda a, b, *_, **__: [fit(finds(a.name, b.name))])
+    monkeypatch.setattr(together, "Fit", lambda a, b, *_, **__: fit(fits(a.name, b.name)))
     monkeypatch.setattr(together, "firm", lambda *_: (0., np.zeros(3)))
-    monkeypatch.setattr(together, "question", lambda *_: None)
+    monkeypatch.setattr(together, "question", lambda *_, **__: None)
     settled = []
-    monkeypatch.setattr(together, "settle", lambda units: settled.append([u.body.name for u in units]))
+    monkeypatch.setattr(together, "settle", lambda units, **_: settled.append([u.body.name for u in units]))
     return settled
 
 
@@ -399,11 +500,31 @@ def test_what_was_placed_in_the_same_round_has_a_say(monkeypatch):
     assert sorted(at) == ["a", "b"] and "looks through" in rest["c"]
 
 
-@pytest.mark.parametrize("by, agree, where", [({"a": 5, "b": 900}, 5000, "placed walk, perhaps of b, into"), ({"a": 5}, 100, "placed walk into")])
+def test_what_would_help_after_one_named_spot():
+    f = object.__new__(together.Fit)
+    f.named, f.by = 1, {}
+    assert "one more spot" in together.helps(None, [f])
+    f.named = 2
+    assert "look at them again" in together.helps(None, [f])
+
+
+@pytest.mark.parametrize("by, agree, where", [({"a": 5, "b": 900}, 5000, "a placed walk, perhaps of b, both show"), ({"a": 5}, 100, "a placed walk both show")])
 def test_what_would_help(by, agree, where):
     f = object.__new__(together.Fit)
     f.agree, f.through, f.by = agree, 0, by
-    assert where in together.helps(None, [f]) and "placed walk into" in together.helps(None, [])
+    assert where in together.helps(None, [f]) and "a placed walk both show" in together.helps(None, [])
+
+
+def test_what_fits_only_together_is_tried_again_together(monkeypatch):
+    """b and c fit neither on a, but on each other, and both of them on a. d fits nowhere"""
+    good = {("b", "c"), ("a", "b + c"), ("a + c", "b"), ("a + b", "c")}
+    scripted(monkeypatch, lambda a, b: GOOD if (a, b) in good else BAD, lambda a, b: GOOD)
+    walks = [bare(n) for n in "abcd"]
+    at, rest, _ = ran(walks, a=KNOWN)
+    assert sorted(at) == ["a", "b", "c"] and list(rest) == ["d"]
+    good.remove(("a", "b + c"))
+    at, rest, _ = ran(walks, a=KNOWN)
+    assert sorted(at) == ["a"] and sorted(rest) == ["b + c", "d"]
 
 
 def test_nothing_is_looked_for_twice(monkeypatch):
@@ -420,7 +541,7 @@ def test_a_second_place_that_was_ruled_out_does_not_count(monkeypatch, never, at
     scripted(monkeypatch, lambda a, b: BAD if b == "c" else GOOD, lambda a, b: GOOD)
     one = together.best
 
-    def best(a, b, *_):
+    def best(a, b, *_, **__):
         here, there = one(a, b) + one(a, b)
         there.at = [moved(50)]
         there.mid = np.array([50., 0, 0])

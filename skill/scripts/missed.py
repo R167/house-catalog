@@ -5,8 +5,8 @@
          missed.py face WALK.npz... 'x+;X0,X1;Y0,Y1;Z0,Z1'... [--fit | --step FEET]
   align  place one fused cloud in the house frame, by the model or by walls that are known
          missed.py align [MODEL.glb | PLACED.npz [ITS_CAPTURE.zip]] [CAPTURE.zip] CLOUD.ply OUT.npz [--drift] [--floor Z] [--at X0 X1 Y0 Y1] [--face 'x+=12.5']... [--init DEG X Y]
-  join   place several walks of one storey beside each other, by what they saw of the same rooms, without a model. For each place it names two photos to compare
-         missed.py join OUTDIR CAPTURE.zip CAPTURE2.zip... [--place WALK.npz]... [--same|--not A B DEG X Y Z]...
+  join   place several walks of one storey beside each other, by the walls and by what their photos show of the same rooms, without a model. For each place it names two photos to compare
+         missed.py join OUTDIR CAPTURE.zip CAPTURE2.zip... [--place WALK.npz]... [--same|--not A B DEG X Y Z]... [--spot A PHOTO X Y B PHOTO X Y]...
   faces  each wall, floor and ceiling of the model beside where the walks have it, and whether all of it is off or which part
          missed.py faces house.json [LAYER.glb...] WALK.npz... [--room SLUG]        (reads house.glb beside house.json)
   find   list flat patches of all walks that nothing explains, largest first
@@ -370,7 +370,24 @@ def join(opt):
             try: d,*move=map(float,v)
             except ValueError: stop(f'{what} is A B DEG X Y Z, as join prints it')
             yield a,b,places.Place(np.radians(d),move)
-    try: units,rest=together.join(walks,placed,list(told(opt.same,'--same')),list(told(opt.no,'--not')))
+    def spot(name,photo,x,y):
+        "the point that a pixel of a photo shows, or of the video at a second"
+        import measure
+        n=re.sub(r'\.zip$','',os.path.basename(name)); i=os.path.splitext(os.path.basename(photo))[0]
+        if n not in names: stop(f"--spot: {n} is none of the captures given: {', '.join(names)}")
+        t=measure.filmed(S[n],S[n].main_world(),float(photo))[0] if re.fullmatch(r'\d+\.\d+',photo) else next((t for t in S[n].stills.values() if i in (str(t.id),os.path.splitext(os.path.basename(t.row['photo']['file']))[0])),None)
+        if t is None: stop(f'--spot: {n} has no photo {photo}')
+        if t.world!=S[n].main_world(): stop(f'--spot: photo {photo} of {n} is from before the phone lost its place: take another')
+        try: p=t.point_at(float(x),float(y))
+        except ValueError: stop('--spot is A PHOTO X Y B PHOTO X Y, PHOTO its number or the second of the video with a point (26.2), X and Y the pixel as join prints it and point takes it')
+        if p['source'] is None: stop(f'--spot: no depth in photo {photo} of {n} at {x} {y}: glass, shiny metal and what is over 15 ft away have none. Take a spot beside it')
+        return n,np.array(p['position'],float)
+    spots=[]
+    for v in opt.spot or []:
+        (a,p),(b,q)=spot(*v[:4]),spot(*v[4:])
+        if a==b: stop('--spot names one thing in the photos of two walks, not of one')
+        spots.append((a,b,p,q))
+    try: units,rest=together.join(walks,placed,list(told(opt.same,'--same')),list(told(opt.no,'--not')),told=spots)
     except together.Clash as e: stop(f'these answers cannot all be right, so nothing was placed:\n{e}\nLook at the photos of each again, and leave out the wrong one')
     asked=[]
     def look(q):
@@ -379,9 +396,10 @@ def join(opt):
         if photos:
             asked.append(out:=os.path.join(opt.out,f'compare-{len(asked)+1}.jpg')); cells=[]
             for w,(f,second,p) in zip((a,b),photos):
-                t=next(t for t in S[w].stills.values() if t.row['photo']['file']==f)
-                *xy,far=t.cam.project(p); x,y=t.to_view(*xy); cells.append((measure.ringed(t,t.upright(t.photo()),x,y,far),f'{w} {t.id}'))
-                print(f"  {w}.zip {f} (second {second:.1f}), pixel {x:.0f} {y:.0f}")
+                if f: t=next(t for t in S[w].stills.values() if t.row['photo']['file']==f); im=t.photo()
+                else: t,im=measure.filmed(S[w],S[w].main_world(),second)
+                *xy,far=t.cam.project(p); x,y=t.to_view(*xy); cells.append((measure.ringed(t,t.upright(im),x,y,far),f'{w} {t.id}'))
+                print(f"  {w}.zip {f or 'video'} (second {second:.2f}), pixel {x:.0f} {y:.0f}")
             rc.write_sheets(out,cells)
             print('  Is the ring on the same spot of the same thing in both? Rooms that are alike look alike: a scratch, an outlet, a picture or what stands there decides, a bare wall does not')
         else: print(f'  no photo can confirm this: {a} and {b} have no two that show the same thing. It stays open')
@@ -798,9 +816,10 @@ The files may come in any order, but for OUT.npz, which is last. Without the zip
 
 A walk fits where both saw the same walls in both directions, do not look through each other's, and nothing fits a second place. Rooms of one shape still look
 alike, so each place names two photos, with a ring on one spot in both: OUTDIR/compare-1.jpg and on. Answer with --same or --not, as printed, and run it again. Answers
-that contradict each other, or what the walks saw, are refused. All others are listed, with what would help. Walks of one ARKit world stay together. Two storeys are two runs: rooms above each other look alike.""")
+that contradict each other, or what the walks saw, are refused. All others are listed, with what would help. Walks of one ARKit world stay together. Two storeys are two runs, each with the walk over the stairs: rooms above each other look alike.""")
     a.add_argument('out',metavar='OUTDIR'); a.add_argument('captures',nargs='+',metavar='CAPTURE.zip'); a.add_argument('--place',action='append',metavar='WALK.npz',help='the file of align for one of these walks: one with a place in the house stays there, one without is only put right for its drift. May be given several times')
     for flag,what in (('--same','a place that two photos confirmed'),('--not','a place that they ruled out: the next one is looked for')): a.add_argument(flag,dest='no' if flag=='--not' else 'same',action='append',nargs=6,metavar=('A','B','DEG','X','Y','Z'),help=what+', as join printed it. May be given several times')
+    a.add_argument('--spot',action='append',nargs=8,metavar=('A','PHOTO','X','Y','B','PHOTO','X','Y'),help='one thing that a photo of each shows: PHOTO is its number, or a second of the video with a point (26.2), and X Y the pixel as roomcapture.py point takes it. Two such spots, 3 ft or more apart, say where a walk lies; one is enough where the walls say how it is turned')
     a=s.add_parser('faces',formatter_class=argparse.RawDescriptionHelpFormatter,help='each wall, floor and ceiling of the model beside the scan',description="""Each wall, floor and ceiling of the model's rooms beside where the walks have it, one line for each walk and source.
 
   missed.py faces house.json walk.npz walk2.npz --room kitchen

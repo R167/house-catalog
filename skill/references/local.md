@@ -155,7 +155,7 @@ What lies there goes by the content of the walk, so the name and the folder of y
 
   Use the path that `left` prints, as `--place` or as a WALK.npz. When somebody leaves a newer one of the same name, the
   commands refuse the old one and name the new one. When a file of `--from` has changed, they say `OUTDATED`: ask who left it.
-- **On another computer**, or in another pod, there is another shared folder. `pack` and `unpack` take what was left and the clouds
+- **On another computer**, or in another pod, there is another shared folder. `pack` and `unpack` take what was left, the clouds and what `join` found in the photos
   there ([walks.md](walks.md), "Several walks"). Do not copy the folder by hand: its notes name the paths of the first computer.
 - **Do not save all points of a walk** as a pickle or npz in your own folder: that is gigabytes. Reading
   every depth map again (`fusion.stream_maps`) takes about 10 s for a walk of 8 minutes. Keep the numbers that you got from them.

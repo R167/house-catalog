@@ -205,7 +205,7 @@ E
 | What you have | Command |
 |---|---|
 | A model, or a wall or two that you know | `missed.py align` for each walk, with the model or `--face` |
-| Walks of rooms that open into each other, and no model yet | `missed.py join`, all of one storey at once |
+| Walks of rooms that open into each other, and no model yet | `missed.py join`, all of one storey at once, and the walk over the stairs with each storey |
 | One walk is placed, the others are beside it | `join` with `--place`; `align PLACED.npz` for a walk that it leaves out and of which you know roughly where it goes |
 
 ```bash
@@ -213,6 +213,13 @@ $PY -I $M join placed A.zip B.zip C.zip                        # beside each oth
 $PY -I $M join placed A.zip B.zip C.zip --place a.npz          # in the house, as A was placed by align
 $PY -I $M align a.npz A.zip D.zip d.ply d.npz --floor 0 --at X0 X1 Y0 Y1
 ```
+
+**What to tell those who record in parts:** begin each part in the room where the last one ended, look at two walls that meet and at what hangs or stands there, and
+then go on through the door; a doorway alone, seen from one side, is not enough.
+
+`join` goes by two things: the walls that both walks saw, and spots that look alike in the photos and the video of both, such as a picture, an outlet or a label. Four such spots a
+foot apart hold a walk where walls alone would not. The first `join` of a walk looks for them, which takes up to a minute for each walk; they are kept. Walks that fit each other but not
+yet the placed ones are laid beside each other first, and tried again together. Where the walls fit and the photos of both show nothing alike, it places nothing, and asks you.
 
 `join` says where a walk fits, never that it belongs there: rooms of one shape, as in a hotel, an office or beside each other in a
 house, cannot be told apart by their walls. So for each place it names two photos, one of each walk, and writes both side by side as
@@ -231,10 +238,22 @@ A walk that went through two such rooms takes the place of the others back: sett
 
 What does not fit is listed as `NOT PLACED`, with the reason and what would help. That is no fault of the walk:
 
+- **Its walls fit, but nothing looks alike.** It may be another room of that shape. Look at the two photos: `--same`, or `--spot` below.
 - **It looks through walls.** The place is wrong, or a door was open in one walk and shut in the other.
-- **Too little wall holds it.** Both walks saw one long wall, and it could slide along that. Walk through the door between
-  the rooms, and look at two walls that meet in each.
+- **Too little wall holds it.** Both walks saw one long wall, and it could slide along that, or only a doorway.
+- **They saw next to nothing of the same.** A door was shut between them, or one is outside.
 - **It fits another place too.** Each place then has its own two photos.
+
+**You can say what both walks show.** Look through the photos of both for one thing that is in each, and name its pixel, as `point` takes it. A second of the video, with a
+point in it, may stand for a photo:
+
+```bash
+$PY -I $M join placed A.zip B.zip --spot A 0012 830 1110 B 0003 460 704 --spot A 0014 300 950 B 26.2 1210 680
+```
+
+Two spots, 3 ft or more apart sideways, give the place; with one, or two above each other, the walls have to say how the walk is turned. "Through this door is the hall" becomes such a pair: the two
+foot corners of the frame of that door, each in a photo of both walks. Take corners of things, no spot on glass or shiny metal, nothing over 15 ft away: there is no depth. Spots that lie further apart in one
+walk than in the other are refused, and so is a place that looks through walls. Where no two photos show the same, the walks do not touch: only another walk through that door helps.
 
 **A walk that slid has to be put right first** ("A long walk slides away" below), or `join` lays it down as crooked as it was recorded. Give
 every `walk.npz` that `align` wrote as a `--place` of its own. One with a place in the house holds the walk there. One without only takes the slide out,
@@ -258,7 +277,7 @@ $PY -I $M join placed A.zip B.zip --place .../left-...-walk.npz --place .../left
 No cloud is made and no drift is looked for again. The zips have to be there: `join` reads their cameras and photos. It does not matter what they are called or where they
 lie, but they stay zips: an unpacked folder counts as another walk. `MADE AGAIN` means that the versions differ.
 
-Give each storey its own run: rooms above each other are often of one shape. Walks of one ARKit world keep their places to each other.
+Give each storey its own run, and the walk over the stairs to both: rooms above each other are often of one shape. That walk keeps the two storeys at their heights. Walks of one ARKit world keep their places to each other.
 With another walk in place of the model, `align` says how much of the walls the two walks look through, and `not seen by the placed walk` where
 they have nothing in common. Give the capture of the placed walk too: then its cameras count as well. That a place passes there is no proof either.
 

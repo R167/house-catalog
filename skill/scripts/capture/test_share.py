@@ -15,6 +15,8 @@ import made
 import missed
 import place
 import share
+import sights
+import together
 
 WALK = b"a whole walk"
 SHA = hashlib.sha256(WALK).hexdigest()
@@ -314,6 +316,20 @@ def test_another_version_says_that_it_makes_the_cloud_again(away, monkeypatch):
     assert "MADE AGAIN" not in unpacked(away)
     monkeypatch.setattr(fusion, "house_capture", types.SimpleNamespace(__version__="another"))
     assert "MADE AGAIN" in unpacked(away)
+
+
+def test_what_can_be_known_again_goes_along(away, monkeypatch):
+    """so that the agent that joins the walks does not look through all photos again"""
+    asked = []
+    look = lambda t, name: types.SimpleNamespace(sights=sights.kept(t, t.main_world(), lambda: asked.append(1) or sights.Sights()))
+    monkeypatch.setattr(together, "walk", look)
+    share.pack(away.session, away.pack, len)
+    away.move()
+    path = unpacked(away).split("first.zip: ")[1].splitlines()[0]
+    s = away.session()
+    place.load(path, s)                                                    # as join has it from --place
+    look(s, "")
+    assert len(asked) == 1
 
 
 def test_without_a_place_the_cloud_goes_as_the_phone_had_it(tmp_path, monkeypatch, away):
