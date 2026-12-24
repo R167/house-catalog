@@ -8,7 +8,7 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- Help says how much two walks must overlap so that they can be joined: start in the room where the last walk ended, and film two walls that meet there before you go through the door. It also says to keep an outdoor walk in one piece.
+- Help says how much two walks must overlap so that they can be joined: start in a room that another walk has too, and film two walls that meet there before you go through the door. It also says to keep an outdoor walk in one piece.
 
 ## [1.0 (2026.1223.3)] - 2026-12-23
 
