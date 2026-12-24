@@ -52,14 +52,15 @@ final class SendTests: XCTestCase {
     }
     let largest = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
 
-    /// The system asks first, then shows the page.
-    func openPage() { let go = springboard.buttons["Continue"]; if go.shows(10) { go.tap() } }
-    func register(line: UInt = #line) {
-        openPage()
-        let b = app.webViews.buttons["Register"]
-        if !b.shows(30) { fail("no page", line) }
-        b.tap()
+    /// The system asks first, then shows the page. On a busy Mac the question may take long to come, so it is answered whenever it does.
+    func openPage(_ until: XCUIElement, line: UInt = #line) {
+        let go = springboard.buttons["Continue"], end = Date().addingTimeInterval(60)
+        while !until.exists {
+            if Date() > end { return fail("no page", line) }
+            if go.exists { go.tap(); _ = go.goes(10) } else { _ = until.shows(0.2) }
+        }
     }
+    func register(line: UInt = #line) { let b = app.webViews.buttons["Register"]; openPage(b, line: line); b.tap() }
 
     override func setUp() { continueAfterFailure = false }
 
@@ -112,10 +113,9 @@ final class SendTests: XCTestCase {
         see("and lamp"); delete("Walk"); see("Walk deleted"); see("2 not uploaded."); XCTAssertEqual(app.alerts.count + app.sheets.count, 0); XCTAssertFalse(row("Walk").exists); shot("30-walk-deleted")
         button("Undo").tap(); see("3 not uploaded."); see("and lamp"); XCTAssertFalse(app.buttons["Undo"].exists)
 
-        button("Sign in").tap(); openPage()
+        button("Sign in").tap()
         let done = app.buttons.matching(NSPredicate(format: "label IN {'Cancel','Close'}")).firstMatch
-        if !done.shows(20) { fail("no page", #line) }
-        done.tap()
+        openPage(done); done.tap()
         see("Sign-in wasn\u{2019}t finished"); shot("20-closed")
         button("Sign in with a code").tap(); button("Open sign-in page").tap(); register()
         see("Paste this code")                                  // not photographed: the code is on it
