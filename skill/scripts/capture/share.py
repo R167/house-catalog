@@ -192,6 +192,8 @@ def check(path):
 def pack(session, out, say=print):
     """Writes one file with what was left for a walk, and the clouds that go with it. session: opens the capture, anew each time, as a drift can be put into it only once"""
     import place
+    import sights
+    import together
     s = session()
     if os.path.isdir(s.path):
         raise SystemExit("pack takes the zip of the walk: a folder counts as another walk on each computer, and nothing would be found again there")
@@ -203,7 +205,9 @@ def pack(session, out, say=print):
         t = session()
         world = place.load(path, t).world if path else None
         fusion.kept(t, world, say=lambda *_: None)                          # made now where it was deleted
-        files += [f for f in (os.path.join(d, fusion.cloud_of(t, world)) for d in fusion.folders(t)) if os.path.exists(f)][:1]
+        together.walk(t, "").sights                                         # what `join` knows again in the photos and the video
+        for name in fusion.cloud_of(t, world), sights.name_of(t, t.main_world()):
+            files += [f for f in (os.path.join(d, name) for d in fusion.folders(t)) if os.path.exists(f)][:1]
     texts = {}
     for path, note in results:
         mine = {f: sha for f, sha in note["made_from"].items() if _note(f)[0] is not None}
@@ -220,7 +224,7 @@ def pack(session, out, say=print):
                 info.size = len(data)
                 tar.addfile(info, io.BytesIO(data))
     _write(out, fill)
-    say(f"{out}: {os.path.getsize(out) / 1e6:.0f} MB, {len(results)} results that were left and {len(set(files)) - len(results)} clouds. The zip of the walk is not in it, and is needed there too")
+    say(f"{out}: {os.path.getsize(out) / 1e6:.0f} MB, {len(results)} results that were left, and {len(set(files)) - len(results)} files of clouds and of what can be known again in the photos. The zip of the walk is not in it, and is needed there too")
     if not places:
         say("NO PLACE OF THE WALK IS IN IT: if align or walls wrote a walk.npz, leave that first, and pack again")
 
@@ -253,7 +257,7 @@ def _unpacked(tar, folder):
     """Writes the files. Gives what pack.json says of them, and a line for each result"""
     about, said = None, []
     for m in tar:
-        if not m.isreg() or not re.fullmatch(r"pack\.json|(left|cloud|note)-[\w.-]+", m.name):
+        if not m.isreg() or not re.fullmatch(r"pack\.json|(left|cloud|sights|note)-[\w.-]+", m.name):
             raise ValueError(f"it holds {m.name[:80]!r}")
         source, to = tar.extractfile(m), os.path.join(folder, m.name)
         if m.name == "pack.json":

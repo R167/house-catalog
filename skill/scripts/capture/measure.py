@@ -54,6 +54,17 @@ def written(s, path):
     return Shot(s, os.path.basename(path), m["t"], m["world"], rc.Camera(m["K"], T, *m["size"]), m["turned_cw_deg"], got, stream.camera(r, *got[0].shape[::-1]) if got else None)
 
 
+def filmed(s, world, second):
+    """The picture of the video at a second of `world`, as a Shot, and the picture itself as it was stored"""
+    stream = fusion.Stream(s)
+    r = min((r for r in stream.rows if r["world"] == world and r.get("video") is not None), key=lambda r: abs(r["t"] - second), default=None)
+    r, rgb = next(iter(stream.pictures([r])), (None, None)) if r else (None, None)
+    if r is None:
+        raise SystemExit(f"the video has no picture at second {second:g}")
+    cam, got = stream.camera(r, rgb.shape[1], rgb.shape[0]), stream.depth(r) if r.get("depth") else None
+    return Shot(s, f"video {r['t']:.2f} s", r["t"], world, cam, fusion.turned(cam), got, stream.camera(r, *got[0].shape[::-1]) if got else None), Image.fromarray(rgb)
+
+
 def picture(s, id):
     """A photo by its number, or a picture out of the video by its file"""
     return written(s, id) if os.path.sep in id or re.fullmatch(r"t\d+\.\d+(-photo)?\.jpg", id) else s.still(id)

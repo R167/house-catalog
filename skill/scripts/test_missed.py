@@ -564,8 +564,8 @@ def two_walks(monkeypatch):
     import together
     asked, photos = {}, made.capture(made.still("0003", picture=np.zeros((300, 400, 3))), made.still("0008", picture=np.zeros((300, 400, 3)))).stills
 
-    def join(walks, placed, same, never):
-        asked.update(names=[w.name for w in walks], placed=placed, same=same, never=never)
+    def join(walks, placed, same, never, told, watch):
+        asked.update(told=told, watch=watch, names=[w.name for w in walks], tells=[w.tell for w in walks], placed=placed, same=same, never=never)
         a, b, c = (together.alone(w, placed.get(w.name)) for w in walks[:3])
         moved = together.Unit(b, 0, [7, 0, 0], fixed=bool(same))
         moved.ask = "a", "b", place.Place(np.radians(90), [7, 0, .5]), (("stills/0003.jpg", 3., np.array([0, 0, -2.])), ("stills/0008.jpg", 61., np.array([.5, 0, -2])))
@@ -573,7 +573,7 @@ def two_walks(monkeypatch):
     path = SimpleNamespace(**{**vars(missed.os.path), "exists": lambda f: True})   # for missed alone: pathlib asks os.path too
     monkeypatch.setattr(missed, "os", SimpleNamespace(**{**vars(missed.os), "path": path}))
     monkeypatch.setattr(roomcapture, "Session", lambda f: SimpleNamespace(info=dict(id="id-" + f[:-4]), main_world=lambda: "w", stills=photos))
-    monkeypatch.setattr(together, "walk", lambda s, name: SimpleNamespace(name=name, id=s.info["id"], world="w", p=np.zeros((9, 3)), n=np.zeros((9, 3)), air=np.zeros((0, 3))))
+    monkeypatch.setattr(together, "walk", lambda s, name, tell: SimpleNamespace(name=name, tell=tell, id=s.info["id"], world="w", p=np.zeros((9, 3)), n=np.zeros((9, 3)), air=np.zeros((0, 3))))
     monkeypatch.setattr(together, "join", join)
     monkeypatch.setattr(fusion, "kept", lambda s, world, say: dict(p=np.array([[1., 2, -3]]) * .3048, n=np.array([[0., 1, 0]])))
     asked["real"] = missed.capture_id, place.load
@@ -593,7 +593,7 @@ def test_join_writes_what_is_placed_and_names_the_rest(two_walks, monkeypatch, t
     assert np.allclose(w.P, [[8, 3, 2]], atol=1e-5) and np.allclose(w.N, [[0, 0, 1]])
     assert w.held == "z" and "catalog_apply" not in said and "FITS HERE, not confirmed" in said
     (f, _, x), (_, _, y), _ = made.LENS                                # half a metre to the right, two ahead
-    assert f"a.zip stills/0003.jpg (second 3.0), pixel {x:.0f} {y:.0f}\n" in said and f"b.zip stills/0008.jpg (second 61.0), pixel {x + f / 4:.0f} {y:.0f}\n" in said and "Is the ring on the same spot" in said
+    assert f"a.zip stills/0003.jpg (second 3.00), pixel {x:.0f} {y:.0f}\n" in said and f"b.zip stills/0008.jpg (second 61.00), pixel {x + f / 4:.0f} {y:.0f}\n" in said and "Is the ring on the same spot" in said
     assert "--same a b 90.00 7.00 0.00 0.50 " in said
     assert "no photo can confirm this: a and c" in said and "--not a c 0.00 1.00 2.00 3.00" in said
 
@@ -644,7 +644,7 @@ def test_a_walk_that_slid_and_has_no_place_is_put_right_and_placed_by_what_it_sa
     import together
     seen, walk = {}, together.walk
     monkeypatch.setattr(roomcapture, "Session", Drifting)
-    monkeypatch.setattr(together, "walk", lambda s, name: (seen.update({name: s.drift}), walk(s, name))[1])
+    monkeypatch.setattr(together, "walk", lambda s, name, tell: (seen.update({name: s.drift}), walk(s, name, tell))[1])
     monkeypatch.setattr(missed, "capture_id", two_walks["real"][0])
     monkeypatch.setattr(place, "load", two_walks["real"][1])
     np.savez(tmp_path / "b.npz", th=np.pi / 2, t=np.zeros(3), held="z", capture="id-b", world="w", drift=np.array([[0., 0, 0, 0, 0], [9, 1, 0, .5, .1]]))
@@ -674,6 +674,43 @@ def test_what_the_placed_walk_says_goes_by_its_place(monkeypatch, tmp_path):
         assert against is None and "0.0% looked through" in words and "looks through" in other
 
 
+@pytest.mark.parametrize("spot, says", [
+    (["a.zip", "0003", "200", "150", "b", "stills/0008.jpg", "210", "160"], None), (["a", "0004", "1", "1", "b", "0008", "1", "1"], "a has no photo 0004"),
+    (["d", "0003", "1", "1", "b", "0008", "1", "1"], "d is none of the captures"), (["a", "0003", "9", "9", "b", "0008", "1", "1"], "no depth in photo 0003 of a at 9 9"), (["a", "0003", "x", "1", "b", "0008", "1", "1"], "A PHOTO X Y"),
+    (["a", "0003", "200", "150", "a", "0008", "1", "1"], "two walks, not of one")])
+def test_named_spots_go_to_join_as_points(two_walks, monkeypatch, tmp_path, spot, says):
+    import roomcapture
+    monkeypatch.setattr(roomcapture.Still, "point_at", lambda t, x, y: dict(source="depth", position=np.array([x, y, int(t.id)])) if x != 9 else dict(source=None))
+    monkeypatch.setattr(roomcapture, "Session", lambda f, make=roomcapture.Session: SimpleNamespace(**{**vars(make(f)), "main_world": lambda: "w-a"}))
+    monkeypatch.setattr(missed.sys, "argv", ["missed.py", "join", str(tmp_path / "out"), "a.zip", "b.zip", "c.zip", "--spot", *spot])
+    if says:
+        with pytest.raises(SystemExit, match=says):
+            missed.main()
+        return
+    missed.main()
+    (a, b, p, q), = two_walks["told"]
+    assert (a, b, *p, *q) == ("a", "b", 200, 150, 3, 210, 160, 8)
+
+
+def test_a_spot_may_be_named_in_the_video(two_walks, monkeypatch, tmp_path):
+    import measure
+    import roomcapture
+    monkeypatch.setattr(roomcapture, "Session", lambda f, make=roomcapture.Session: SimpleNamespace(**{**vars(make(f)), "main_world": lambda: "w-a"}))
+    monkeypatch.setattr(measure, "filmed", lambda s, world, second: (SimpleNamespace(world=world, point_at=lambda x, y: dict(source="depth", position=np.array([x, y, second]))), None))
+    monkeypatch.setattr(missed.sys, "argv", ["missed.py", "join", str(tmp_path / "out"), "a.zip", "b.zip", "c.zip", "--spot", "a", "7.25", "20", "15", "b", "26.2", "21", "16"])
+    missed.main()
+    (_, _, p, q), = two_walks["told"]
+    assert (*p, *q) == (20, 15, 7.25, 21, 16, 26.2)
+
+
+def test_one_limit_is_for_reading_and_joining(two_walks, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(missed.sys, "argv", ["missed.py", "join", str(tmp_path), "a.zip", "b.zip", "c.zip", "--limit", "7"])
+    missed.main()
+    assert two_walks["watch"].minutes == 7 and two_walks["tells"] == [two_walks["watch"]] * 3
+    said = capsys.readouterr().out
+    assert "reads b, walk 2 of 3" in said and "writes b and its cloud" in said and "THE TIME WAS UP" not in said
+
+
 def test_without_a_place_the_walks_are_not_in_the_house(two_walks, monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(missed.sys, "argv", ["missed.py", "join", str(tmp_path), "a.zip", "b.zip", "c.zip"])
     missed.main()
@@ -688,10 +725,22 @@ def test_what_join_refuses(two_walks, monkeypatch, tmp_path, words, why):
         missed.main()
 
 
+@pytest.mark.parametrize("limit, why", [("0", "a number of minutes"), ("1", "1 minutes of --limit were up, and nothing was placed. Not read: b, c$")])
+def test_a_limit_ends_the_reading(two_walks, monkeypatch, tmp_path, limit, why):
+    """each walk takes a minute and a half to read"""
+    import together
+    now, walk, Watch = [0.], together.walk, together.Watch
+    monkeypatch.setattr(together, "Watch", lambda minutes: Watch(minutes, clock=lambda: now[0]))
+    monkeypatch.setattr(together, "walk", lambda s, name, tell: (now.append(now.pop() + 90), walk(s, name, tell))[1])
+    monkeypatch.setattr(missed.sys, "argv", ["missed.py", "join", str(tmp_path), "a.zip", "b.zip", "c.zip", "--limit", limit])
+    with pytest.raises(SystemExit, match=why):
+        missed.main()
+
+
 def test_answers_that_clash_place_nothing(two_walks, monkeypatch, tmp_path):
     import together
 
-    def join(*_):
+    def join(*_, **__):
         raise together.Clash("a made-up reason")
     monkeypatch.setattr(together, "join", join)
     monkeypatch.setattr(missed.sys, "argv", ["missed.py", "join", str(tmp_path / "out"), "a.zip", "b.zip"])
