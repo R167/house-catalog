@@ -194,7 +194,7 @@ final class SendTests: XCTestCase {
         XCTAssertFalse(folder.isEnabled); folder.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
         button("Help").tap()
         XCTAssertTrue(hint.shows(30)); shot("42-walk-hint-large")
-        let stop = button("Stop"), here = app.buttons["Capture"], aim = app.coordinate(withNormalizedOffset: .zero).withOffset(.init(dx: app.frame.midX, dy: (stop.frame.minY - 20 + here.frame.minY - 12) / 2))
+        let stop = button("Stop"), here = app.buttons["Capture"], aim = app.coordinate(withNormalizedOffset: .zero).withOffset(.init(dx: app.frame.midX, dy: (here.frame.minY - 12) / 2))
         XCTAssertTrue(stop.isHittable && here.isHittable)
         XCTAssertGreaterThanOrEqual(here.frame.height, 60); XCTAssertGreaterThan(here.frame.minY - stop.frame.maxY, 200)
         XCTAssertFalse(hint.frame.intersects(stop.frame) || hint.frame.intersects(here.frame))

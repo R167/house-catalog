@@ -37,7 +37,8 @@ struct CaptureView: View {
         VStack(spacing: 0) {
             ZStack {
                 CameraView(engine: engine, on: engine.cameraOn).ignoresSafeArea(edges: .top)
-                Crosshair(good: engine.tracking.state == "normal")
+                // In the middle of the camera's picture, which goes up behind the status bar: what is measured is the middle of the photo.
+                Crosshair(good: engine.tracking.state == "normal").frame(maxWidth: .infinity, maxHeight: .infinity).ignoresSafeArea(edges: .top)
                 VStack {
                     if engine.mode == .idle {
                         Button { showHelp = true } label: { Image(systemName: "info.circle").font(.title2).frame(width: 48, height: 48).background(.black.opacity(0.5), in: .circle) }
