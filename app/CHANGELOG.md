@@ -6,6 +6,18 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.0 (2026.1224.1)] - 2026-12-24
+
+### Changed
+
+- Help says how much two walks must overlap so that they can be joined: start in a room that another walk has too, and film two walls that meet there before you go through the door. It also says to keep an outdoor walk in one piece.
+
+### Fixed
+
+- In large rooms the dots of a walk stayed faint, whatever you did, and looked as if they had stopped. Now a dot also turns bright when you scan that spot for about a second from 6 feet or closer.
+- Faint dots are easier to see, also on a white wall.
+- When the dots go off because the iPhone is hot or storage is low, the screen says so, and that the walk is still being recorded. Before, they just stopped.
+
 ## [1.0 (2026.1223.3)] - 2026-12-23
 
 ### Added
@@ -115,7 +127,8 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Tap Capture, or press a volume button, to save a photo of a thing and its exact place. You can also take a single photo without a walk.
 - Share a capture, or send it to your house catalog after signing in.
 
-[unreleased]: https://github.com/R167/house-catalog/compare/app-1.0-2026.1223.3...HEAD
+[unreleased]: https://github.com/R167/house-catalog/compare/app-1.0-2026.1224.1...HEAD
+[1.0 (2026.1224.1)]: https://github.com/R167/house-catalog/compare/app-1.0-2026.1223.3...app-1.0-2026.1224.1
 [1.0 (2026.1223.3)]: https://github.com/R167/house-catalog/compare/app-1.0-2026.1223.2...app-1.0-2026.1223.3
 [1.0 (2026.1223.2)]: https://github.com/R167/house-catalog/compare/app-1.0-2026.1223.1...app-1.0-2026.1223.2
 [1.0 (2026.1223.1)]: https://github.com/R167/house-catalog/compare/app-1.0-218...app-1.0-2026.1223.1

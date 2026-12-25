@@ -13,6 +13,7 @@ final class ScanDots: NSObject, ARSCNViewDelegate, @unchecked Sendable {
         var map = SIMD2<Float>()                // 0: no depth, nothing is hidden
         var size = SIMD3<Float>()               // width in metres, least and most pixels
         var hidden = SIMD2<Float>()
+        var faint = SIMD2<Float>()              // of a faint dot: how much its white covers, and its rim
     }
     struct Depth { var camera: PinholeCamera; var copy: (MTLTexture) -> Void }
 
@@ -48,6 +49,7 @@ final class ScanDots: NSObject, ARSCNViewDelegate, @unchecked Sendable {
         typealias Set = CaptureSettings.Feedback
         u.size = [Set.dotWidth, Set.leastPoints * scale, Set.mostPoints * scale]
         u.hidden = [Set.hiddenMeters, Set.hiddenShare]
+        u.faint = [Set.faintWhite, Set.faintRim]
         var map: MTLTexture?
         if let d = depth(), let t = texture(d.camera.width, d.camera.height) {
             d.copy(t)
@@ -101,14 +103,15 @@ final class ScanDots: NSObject, ARSCNViewDelegate, @unchecked Sendable {
     private static let shader = """
     #include <metal_stdlib>
     using namespace metal;
-    struct Uniforms { float4x4 view, projection, toDepth; float4 lens; float2 screen, map; float3 size; float2 hidden; };
-    struct Out { float4 position [[position]]; float2 at; float bright [[flat]]; float pixels [[flat]]; };
+    struct Uniforms { float4x4 view, projection, toDepth; float4 lens; float2 screen, map; float3 size; float2 hidden, faint; };
+    struct Out { float4 position [[position]]; float2 at; float bright [[flat]]; float pixels [[flat]]; float2 faint [[flat]]; };
 
     vertex Out dot_vertex(uint corner [[vertex_id]], uint n [[instance_id]], constant float4 *dots [[buffer(0)]], constant Uniforms &u [[buffer(1)]],
                           texture2d<float> map [[texture(0)]]) {
         Out o;
         float4 p = float4(dots[n].xyz, 1), eye = u.view * p, clip = u.projection * eye;
         o.bright = dots[n].w;
+        o.faint = u.faint;
         o.at = float2(corner & 1, corner >> 1) * 2 - 1;
         o.pixels = 0;
         o.position = float4(2, 2, 0, 1);                 // outside of the screen
@@ -135,10 +138,9 @@ final class ScanDots: NSObject, ARSCNViewDelegate, @unchecked Sendable {
 
     fragment float4 dot_fragment(Out in [[stage_in]]) {
         float r = length(in.at) * in.pixels / 2, edge = in.pixels / 2 - 1, inside = saturate(edge - r + 0.5);
-        if (in.bright < 0.5) return float4(1, 1, 1, 0.45 * inside);
         // A dark rim, for white walls.
         float white = saturate(edge * 0.8 - r + 0.5);
-        return float4(float3(white), inside * mix(0.6, 1.0, white));
+        return float4(float3(white), inside * (in.bright > 0.5 ? mix(0.6, 1.0, white) : mix(in.faint.y, in.faint.x, white)));
     }
     """
 }

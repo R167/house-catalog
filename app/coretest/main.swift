@@ -633,6 +633,16 @@ do {
     let seen = dots(door, 5.8...8.1, 2.8...6.1)
     check("a room seen from its door stays faint", seen.n > 60 && seen.bright < 0.05, percent(seen))
 
+    // Somebody who stands in the middle of a large room and looks at its wall has passed near little of the floor.
+    func stands(_ z: Float) -> (n: Int, bright: Float) {
+        let c = ScanCoverage()
+        for n in 0..<40 { c.take(house.look(t: Double(n) / 5, [1.2, 1.45, z], at: [1.2, 1.2, 0])) }
+        return dots(c, 0.7...1.7, -0.1...0.1, 0.9...1.7)
+    }
+    let nigh = stands(1.7), far = stands(3.4)
+    check("a wall is done from close by, also in a large room", nigh.n > 10 && nigh.bright == 1, percent(nigh))
+    check("and not from far away", far.n > 10 && far.bright == 0, percent(far))
+
     let c = ScanCoverage(), tour = house.tour()
     var bright = 0, back = false
     for r in tour { c.take(r); let b = c.counts.bright; back = back || b < bright; bright = b }
@@ -794,6 +804,10 @@ do {
     let much = Int64(20_000_000_000)
     check("heat and little space end the dots before anything recorded", p.next(t: 0, heat: .fair, free: much) && !p.next(t: 5, heat: .serious, free: much) && !p.next(t: 10, heat: .fair, free: much) && !p.next(t: 69, heat: .nominal, free: much) && p.next(t: 70, heat: .nominal, free: much)
           && !p.next(t: 71, heat: .nominal, free: CaptureSettings.Feedback.leastFreeBytes - 1) && CaptureSettings.Feedback.leastFreeBytes > CaptureSettings.Limits.lowBytes)
+    // What the screen says while there are no dots, and that the reason goes when they come back.
+    let told = ScanGuide(), off: [(Double, ProcessInfo.ThermalState, Int64, HintPolicy.Hint?)] = [(0, .fair, much, nil), (5, .serious, much, .hot), (10, .fair, much, .hot), (69, .fair, much, .hot), (70, .fair, much, nil), (80, .fair, 3_000_000_000, .full)]
+    let saysSo = off.map { t, heat, free, want in _ = told.wants(t: t, heat: heat, free: free); return told.hint(t: t, turning: 0, light: 800, quiet: false) == want && told.hint(t: t, turning: 0, light: 800, quiet: true) == nil }
+    check("the screen says why the dots are off, for as long as they are", saysSo.allSatisfy { $0 }, "\(saysSo)")
     let g = ScanGuide()
     check("a guide wants five looks a second", (0..<60).filter { g.wants(t: Double($0) / 60, heat: .nominal, free: much) }.count == 5)
     // One look at a time, and the next one after it. The first is held up by whoever draws its dots.

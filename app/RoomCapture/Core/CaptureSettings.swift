@@ -133,7 +133,10 @@ enum CaptureSettings {
         static let dotMeters: Float = 0.2
         /// A bright dot was read this often, from this near, with this confidence at least (0 to 2), while the phone turned less than this.
         static let readings = 5, reachMeters: Float = 4, leastConfidence: UInt8 = 1, mostRadiansPerSecond: Float = .pi / 2
-        /// And the phone passed this near to this share of the floor in sight around the dot. In seven walks that told rooms walked through from those seen from the door.
+        /// From this near that is enough. Without it a walk through large rooms went on for half a minute at a time with no bright dot in sight. Farther
+        /// brings in what is only seen through a door.
+        static let closeMeters: Float = 2
+        /// From farther away the phone also passed this near to this share of the floor in sight around the dot. In seven walks that told rooms walked through from those seen from the door.
         static let passedMeters: Float = 0.8, aroundMeters: Float = 2, passedShare: Float = 0.8
         /// A dot shows after so many readings. One alone may be a mistake of the sensor.
         static let faintReadings = 2
@@ -143,6 +146,8 @@ enum CaptureSettings {
         static let drawnMeters: Float = 6, mostDrawn = 6000, mostDots = 40_000
         /// Of a dot, in metres and between these sizes on the screen.
         static let dotWidth: Float = 0.022, leastPoints: Float = 3, mostPoints: Float = 9
+        /// How much a faint dot covers of the picture, 0 to 1, and its dark rim, which makes it show on a white wall. Less was taken for no dots at all.
+        static let faintWhite: Float = 0.65, faintRim: Float = 0.4
         /// How far behind the surface that the depth map shows a dot may lie before it is hidden, and more with the distance.
         static let hiddenMeters: Float = 0.08, hiddenShare: Float = 0.03
         /// The side of the piece of a level that is remembered around the phone, and how many levels. 2.3 MB each.
