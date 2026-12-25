@@ -319,8 +319,10 @@ mod tests {
 
     #[test]
     fn the_sharper_of_two_is_taken() {
-        let a = found(&[shot(HERE, 0.0, 0.0, 0.0), shot(HERE, 32.0, 6.0, 0.0), shot(HERE, 30.0, 0.0, 0.0)], 1);
+        let a = found(&[shot(HERE, 0.0, 0.0, 0.0), shot(HERE, 30.0, 6.0, 0.0), shot(HERE, 32.0, 0.0, 0.0)], 1);
         assert_eq!(a.best[0].shot, 2);
+        let b = found(&[shot(HERE, 0.0, 0.0, 0.0), shot(HERE, 30.0, 0.0, 0.0), shot(HERE, 32.0, 0.0, 0.0)], 1);
+        assert_eq!(b.best[0].shot, 1);
     }
 
     #[test]
