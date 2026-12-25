@@ -30,11 +30,12 @@ remarks, rounds, heavy and notes can be left out, and walks for a house that was
 // ---- The same in all three scripts: a script cannot load another file. test_workflows.py compares them.
 const a = typeof args === 'string' ? JSON.parse(args) : args || {}
 const wrong = why => { throw new Error(`${why}. The example at the top of this script has the args.`) }
-for (const k of ['site', 'skill', 'files', 'parts']) if (!a[k] || !a[k].length) wrong(`args.${k} is missing`)
-if (!Array.isArray(a.walks || []) || !Array.isArray(a.parts)) wrong('args.walks and args.parts are lists')
-if (a.parts.length > 8) wrong(`${a.parts.length} parts are too many: 8 at most, so add small ones to a neighbor`)
-if (a.parts.some(p => !/^[a-z0-9-]{1,30}$/.test(p.key || '') || !p.what)) wrong('Each part has a key of up to 30 of a-z, 0-9 and -, and what')
-const KEYS = a.parts.map(p => p.key)
+for (const k of ['site', 'skill', 'files']) if (!a[k] || !a[k].length) wrong(`args.${k} is missing`)
+const PARTS = a.parts || []
+if (!Array.isArray(a.walks || []) || !Array.isArray(PARTS)) wrong('args.walks and args.parts are lists')
+if (PARTS.length > 8) wrong(`${PARTS.length} parts are too many: 8 at most, so add small ones to a neighbor`)
+if (PARTS.some(p => !/^[a-z0-9-]{1,30}$/.test(p.key || '') || !p.what)) wrong('Each part has a key of up to 30 of a-z, 0-9 and -, and what')
+const KEYS = PARTS.map(p => p.key)
 if (new Set(KEYS).size < KEYS.length) wrong('Two parts have the same key')
 const WALKS = a.walks || []
 const PLAN = `${a.files}/plan`
@@ -69,6 +70,7 @@ const run = async (label, phase, prompt, schema) => {
   return got
 }
 // ---- End of what is the same.
+if (!KEYS.length) wrong('args.parts is missing')
 if (a.dry) wrong('Only record-walk.js can be tried out with dry: this script saves')
 const remarks = (a.remarks || []).map((r, i) => ({ n: i + 1, from: 'the owner', ...r }))
 for (const r of remarks) if (!KEYS.includes(r.part) || !r.what) wrong(`Remark ${r.n} needs what, and the key of a part`)

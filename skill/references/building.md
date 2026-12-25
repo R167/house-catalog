@@ -76,7 +76,7 @@ sure something is: `laser`, `scan`, `printed` (on a plan), `derived`, `photo`,
 | `[[part]]` | anything else that stands in the house for good: `name`, `parent`, `material`, `solid`, `less`. Without `solid` it only holds other parts. |
 | `[[add]]`, `[[cut]]` | a `solid` joined `to`, or cut `from`, parts by name, such as `walls_main_interior`: a header, a low wall, a niche |
 | `[outlines]` | outlines with a name |
-| `[materials]` | colors, `name = [red, green, blue]` from 0 to 1, as a screen shows them (sRGB): a color picker's 128 of 255 is .5. Do not turn them into linear ones; `build.py` does. `build.py` has the usual ones. |
+| `[materials]` | colors, `name = [red, green, blue]` from 0 to 1, as a screen shows them (sRGB): a color picker's 128 of 255 is .5. Do not turn them into linear ones; `build.py` does. `build.py` has the usual ones. A beam or rafter in a color of bare or stained wood is drawn with a grain; where it is painted, a name with `painted` in it, such as `redwood_painted`, leaves that out. |
 
 A **solid** is a list of these, joined:
 

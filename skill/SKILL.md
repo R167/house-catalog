@@ -61,25 +61,32 @@ In the catalog's own repository, its `CLAUDE.md` says what is done differently t
 
 ## Run it as a workflow
 
-**Call Claude Code's Workflow tool for a whole walk, a new house, a check of a whole house, or a
-round of many remarks**, about ten or more or from several rooms. This skill asks for it, and that is
-the opt-in that the tool wants, so do not ask the user again. Tell them in one line what starts and
+**Recording the marks of a walk is one agent's job**, also for a whole walk: it makes the rooms, records,
+links things across rooms and closes the walk. Use `record-walk.js` instead when the walls should be measured
+at the same time, as for a new house. Split the recording into `parts` only for several walks or well over
+150 marks. That limit is a judgment, not measured. In a trial with about 90 marks, recording only, one agent
+did as well as five, sooner and with fewer tokens.
+
+**Call Claude Code's Workflow tool for a walk that has to be measured, a new house, a check of a whole
+house, or a round of many remarks**, about ten or more or from several rooms. This skill asks for it, and
+that is the opt-in that the tool wants, so do not ask the user again. Tell them in one line what starts and
 about how many agents it takes.
 
 **Not for** one remark, one question, one record, one photo, or a few remarks on one room. Do those
 yourself or with one agent.
 
-| Script in `scripts/workflows/` | What it does | Agents, for one walk in 3 parts |
+| Script in `scripts/workflows/` | What it does | Agents, for one walk and a house in 3 parts |
 |---|---|---|
-| `record-walk.js` | makes the rooms, measures the walks, draws the plan of the walls, records the marks | 6 |
+| `record-walk.js` | measures the walks and draws the plan of the walls, and beside that records the marks | 2 |
 | `build-model.js` | builds or changes the model, puts everything in its place, then runs `look-and-fix.js` | 7 to 21 |
 | `look-and-fix.js` | compares a house that is drawn already with its photos, fixes it, and looks again at what changed | 3 to 17 |
 
 At most 8 work at once. In the runs so far, one agent used about 250,000 tokens, and one step of a script
 took 15 to 40 minutes.
 
-1. **Make the parts.** Look at the walk's sheet and marks yourself. A part is some rooms beside each
-   other with 20 to 35 marks, 8 parts at most. A small room goes with its neighbor and gets no agent of its own.
+1. **Make the parts** for `build-model.js` and `look-and-fix.js`, whose work divides by rooms. Look at the walk's
+   sheet and marks yourself. A part is some rooms beside each other with 20 to 35 marks, 8 parts at most. A small
+   room goes with its neighbor and gets no agent of its own. `record-walk.js` takes no parts, except as said above.
 2. **Start it** with the full path of the script and the args as an object, not as a string:
    `Workflow({scriptPath: "/home/you/.claude/skills/house-capture/scripts/workflows/record-walk.js", args: {site: "ST-90", ...}})`.
    The top of each script has an example of its args. `heavy` says how slow commands are run here, `notes` what else

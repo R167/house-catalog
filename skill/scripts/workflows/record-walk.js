@@ -1,11 +1,11 @@
 export const meta = {
   name: 'record-walk',
   description: 'Measure the walks of a house, make a plan of its walls, and record what was marked',
-  whenToUse: 'A whole walk or several came in. build-model.js comes after it, once somebody has compared the plan with the photos.',
+  whenToUse: 'A walk or several came in and the walls have to be measured. build-model.js comes after it, once somebody has compared the plan with the photos.',
   phases: [
-    { title: 'Prepare', detail: 'one agent makes the levels and rooms' },
-    { title: 'Measure and record', detail: 'walls: one agent per walk; marks: one per part' },
-    { title: 'Join', detail: 'one plan of all walks; links between parts; the walks are closed' },
+    { title: 'Prepare', detail: 'only with parts: one agent makes the levels and rooms' },
+    { title: 'Measure and record', detail: 'walls: one agent per walk; marks: one agent, or one per part' },
+    { title: 'Join', detail: 'one plan of several walks; with parts, the links between them' },
   ],
 }
 /* Example args, of a house that does not exist:
@@ -14,14 +14,14 @@ export const meta = {
   "skill": "/home/you/.claude/skills/house-capture",
   "files": "/home/you/houses/example",
   "walks": ["CP-90", "CP-91"],
-  "parts": [
-    {"key": "kitchen-hall", "what": "CP-90, marks 0001 to 0031: kitchen, pantry, hall"},
-    {"key": "bedrooms", "what": "CP-90, marks 0032 to 0044, and all of CP-91: two bedrooms, bathroom"}
-  ],
   "heavy": "on this computer, each command in the background",
   "notes": "The words often have \"sink\" as \"zinc\"."
 }
-heavy and notes can be left out. A part is about 20 to 35 marks. The plan ends up in FILES/plan, where build-model.js looks for it.
+heavy and notes can be left out. The plan ends up in FILES/plan, where build-model.js looks for it.
+
+One agent records all marks. Only for several walks or well over 150 marks, split the recording with "parts", 8 at most:
+  "parts": [{"key": "kitchen-hall", "what": "CP-90, marks 0001 to 0090: kitchen, pantry, hall"}, {"key": "bedrooms", "what": "all of CP-91"}]
+One part is the same as none.
 
 To try the script out without the catalog, add "dry": "/home/you/houses/frozen", a folder with each walk as a zip (CP-90.zip, CP-91.zip) and, if you like,
 records.json with what the catalog knew before. The records then go to FILES/records, one .jsonl file for each agent, and nothing is saved. Give each try a new folder as files, and a site of its
@@ -30,11 +30,12 @@ own, such as TRY-1: the agents' names begin with it, so two tries at once do not
 // ---- The same in all three scripts: a script cannot load another file. test_workflows.py compares them.
 const a = typeof args === 'string' ? JSON.parse(args) : args || {}
 const wrong = why => { throw new Error(`${why}. The example at the top of this script has the args.`) }
-for (const k of ['site', 'skill', 'files', 'parts']) if (!a[k] || !a[k].length) wrong(`args.${k} is missing`)
-if (!Array.isArray(a.walks || []) || !Array.isArray(a.parts)) wrong('args.walks and args.parts are lists')
-if (a.parts.length > 8) wrong(`${a.parts.length} parts are too many: 8 at most, so add small ones to a neighbor`)
-if (a.parts.some(p => !/^[a-z0-9-]{1,30}$/.test(p.key || '') || !p.what)) wrong('Each part has a key of up to 30 of a-z, 0-9 and -, and what')
-const KEYS = a.parts.map(p => p.key)
+for (const k of ['site', 'skill', 'files']) if (!a[k] || !a[k].length) wrong(`args.${k} is missing`)
+const PARTS = a.parts || []
+if (!Array.isArray(a.walks || []) || !Array.isArray(PARTS)) wrong('args.walks and args.parts are lists')
+if (PARTS.length > 8) wrong(`${PARTS.length} parts are too many: 8 at most, so add small ones to a neighbor`)
+if (PARTS.some(p => !/^[a-z0-9-]{1,30}$/.test(p.key || '') || !p.what)) wrong('Each part has a key of up to 30 of a-z, 0-9 and -, and what')
+const KEYS = PARTS.map(p => p.key)
 if (new Set(KEYS).size < KEYS.length) wrong('Two parts have the same key')
 const WALKS = a.walks || []
 const PLAN = `${a.files}/plan`
@@ -80,10 +81,16 @@ This run is a trial, and what follows goes before all that stands above:
 - To search what others recorded, read all files in ${TRIAL}. To change or link a record of theirs, write that in your own file.
 - Set HOUSE_CAPTURE_CACHE to ${a.files}/cache for each command, or on another computer to a new folder that has your name, so that nothing made by an earlier run is used. Read nothing of this house outside ${a.dry} and ${a.files}.` : prompt, schema)
 
-phase('Prepare')
-const rooms = await ask('rooms', 'Prepare', `Your part is short, because others wait for it. Read walks.md, "Steps" 1 and 2. Look at the photos of the walks on their sheets, and make the levels and rooms that the walks go through. Use a place that exists where it is the same room, and keep its name. Do not guess where rooms are that no walk shows. Record no marks.`,
-  answer({ rooms: { type: 'array', items: object({ code: { type: 'string' }, name: { type: 'string' }, marks: { type: 'string', description: 'walk and marks that were taken in it' }, note: { type: 'string', description: 'what others have to know, such as records that exist already; else empty' } }) } }))
-const ROOMS = `Rooms: ${rooms ? JSON.stringify(rooms.rooms) : 'nobody made them. Search for each room that you need, and make it if there is none.'}\n\n`
+const SPLIT = PARTS.length > 1
+const MAKE_ROOMS = `Read walks.md, "Steps" 1 and 2. Look at the photos of the walks on their sheets, and make the levels and rooms that the walks go through. Use a place that exists where it is the same room, and keep its name. Do not guess where rooms are that no walk shows.`
+const ROOM_LIST = { type: 'array', items: object({ code: { type: 'string' }, name: { type: 'string' }, marks: { type: 'string', description: 'walk and marks that were taken in it' }, note: { type: 'string', description: 'what others have to know, such as records that exist already; else empty' } }) }
+let made = null
+if (SPLIT) {
+  phase('Prepare')
+  made = await ask('rooms', 'Prepare', `Your part is short, because others wait for it. ${MAKE_ROOMS} Record no marks.`, answer({ rooms: ROOM_LIST }))
+}
+const ROOMS = !SPLIT ? 'Another agent makes the rooms and records the marks at the same time: make no record, and call each room by the name that the catalog has, or else by what the photos show.\n\n'
+  : `Rooms: ${made ? JSON.stringify(made.rooms) : 'nobody made them. Search for each room that you need, and make it if there is none.'}\n\n`
 
 const MEASURE = `Read walks.md from "Start here" to "Find what the wall fit misses", and new-house.md, "Sizes out of a capture". Do not use laser readings: compare with them only at the end, as a list of its own. Write nothing to the catalog.`
 const DRAW = `Make the plan that the model will be built from:
@@ -100,18 +107,21 @@ const measure = async () => {
 }
 
 const CLOSE = `Close each walk that has no open mark: a plain name that says the rooms and what was marked, and its tag new-capture off. A walk with an open mark keeps the tag.`
-const RECORDED = answer({ done: texts('one line for each record: code, what, mark'), open: texts('marks that you could not settle, and links whose other end is in another part'), forModel: texts('what the photos show of walls, doors, windows, trim, cabinets and colors that a builder needs and no field holds') })
+const WHAT = { done: texts('one line for each record: code, what, mark'), open: texts('marks that you could not settle, and links whose other end another agent has'), forModel: texts('what the photos show of walls, doors, windows, trim, cabinets and colors that a builder needs and no field holds') }
+const RECORDED = answer(WHAT)
+const RECORD = `Read walks.md from "What an agent may write" on, and asking.md. Look at each photo closely, with a crop where there is something to read. The phone often heard a word wrong: the photo decides. Record each thing with its room, what the photo shows of it, and what the owner said about it, such as which switch works which light. Give no positions: the agents that come after the walls do that. Close each mark with the argument mark.`
 const record = async () => {
-  const each = await parallel(a.parts.map(p => () => ask(`record:${p.key}`, 'Measure and record', `${ROOMS}Your part: record ${p.what}. Read walks.md from "What an agent may write" on, and asking.md. Look at each photo closely, with a crop where there is something to read. The phone often heard a word wrong: the photo decides. Record each thing with its room, what the photo shows of it, and what the owner said about it, such as which switch works which light. Look for the other end of a link in other parts too. Give no positions: the agents that come after the walls do that. Close each mark with the argument mark.${a.parts.length === 1 ? ` ${CLOSE}` : ''}`, RECORDED)))
-  if (a.parts.length === 1) return { each, links: null }
-  const links = await ask('links', 'Join', `${ROOMS}Your part: what lies between the parts. Read walks.md from "What an agent may write" on. The agents that recorded: ${JSON.stringify(a.parts.map((p, i) => ({ part: p.what, open: each[i] ? each[i].open : 'no answer: its marks may be open' })))}\nMake the links whose two ends were recorded by different agents, such as the two switches of one light. Look for things that two agents recorded, and join those that are plainly one. Settle open marks where the photos allow it. ${CLOSE}`, RECORDED)
+  if (!SPLIT) return { each: [await ask('record:all', 'Measure and record', `Your part: record all marks of ${WALKS.join(', ')}. First the rooms: ${MAKE_ROOMS}\n\nThen the marks. ${RECORD} Make the links, also between rooms. ${CLOSE}`, answer({ rooms: ROOM_LIST, ...WHAT }))], links: null }
+  const each = await parallel(PARTS.map(p => () => ask(`record:${p.key}`, 'Measure and record', `${ROOMS}Your part: record ${p.what}. ${RECORD} Look for the other end of a link in other parts too.`, RECORDED)))
+  const links = await ask('links', 'Join', `${ROOMS}Your part: what lies between the parts. Read walks.md from "What an agent may write" on. The agents that recorded: ${JSON.stringify(PARTS.map((p, i) => ({ part: p.what, open: each[i] ? each[i].open : 'no answer: its marks may be open' })))}\nMake the links whose two ends were recorded by different agents, such as the two switches of one light. Look for things that two agents recorded, and join those that are plainly one. Settle open marks where the photos allow it. ${CLOSE}`, RECORDED)
   return { each, links }
 }
 const [plan, recorded] = await Promise.all([measure(), record()])
-const missing = a.parts.filter((_, i) => !recorded.each[i]).map(p => p.key)
-log(`${plan ? `The plan is in ${PLAN}` : 'There is no plan'}. Parts recorded: ${a.parts.length - missing.length} of ${a.parts.length}`)
+const keys = SPLIT ? KEYS : ['all']
+const missing = keys.filter((_, i) => !recorded.each[i])
+log(`${plan ? `The plan is in ${PLAN}` : 'There is no plan'}. Parts recorded: ${keys.length - missing.length} of ${keys.length}`)
 return {
   ...(a.dry ? { trial: `Nothing was saved in the catalog. The records are in ${TRIAL}.` } : {}),
   next: plan ? `Compare ${PLAN}/plan.png with the photos, room by room, before build-model.js: a wrong wall there spoils all that is built on it.` : 'Without a plan there is nothing to build from. Find out why the measuring failed.',
-  rooms, plan, missing, recorded: a.parts.map((p, i) => ({ part: p.key, ...recorded.each[i] })), links: recorded.links,
+  rooms: (SPLIT ? made : recorded.each[0])?.rooms, plan, missing, recorded: keys.map((part, i) => ({ part, ...recorded.each[i] })), links: recorded.links,
 }

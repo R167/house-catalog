@@ -25,6 +25,9 @@ def dry(name, answers=None, **changed):
     return json.loads(got.stdout)[0]
 
 
+PARTS = [{"key": "kitchen-hall", "what": "CP-90"}, {"key": "bedrooms", "what": "CP-91"}]
+
+
 def labels(got):
     return [c["label"] for c in got["calls"]]
 
@@ -61,14 +64,30 @@ def test_wrong_args_start_no_agent(changed, says):
     assert says in got["error"] and not got["calls"]
 
 
-def test_one_walk_in_one_part_needs_three_agents():
-    got = dry("record-walk.js", walks=["CP-90"], parts=[{"key": "all", "what": "all of it"}])
-    assert labels(got) == ["rooms", "measure", "record:all"]
-    assert "new-capture off" in got["calls"][2]["prompt"]
+@pytest.mark.parametrize("parts", [[], PARTS[:1]])
+def test_one_agent_records_a_whole_walk(parts):
+    got = dry("record-walk.js", walks=["CP-90"], parts=parts)
+    assert labels(got) == ["measure", "record:all"]
+    measure, record = got["calls"]
+    assert measure["beside"] == ["record:all"] and "make no record" in measure["prompt"]
+    assert "make the levels and rooms" in record["prompt"] and "new-capture off" in record["prompt"]
+
+
+def test_parts_split_the_recording():
+    got = dry("record-walk.js", parts=PARTS)
+    assert sorted(labels(got)) == sorted(["rooms", "measure:CP-90", "measure:CP-91", "plan", "record:kitchen-hall", "record:bedrooms", "links"])
+    closing = [c["label"] for c in got["calls"] if "new-capture off" in c["prompt"]]
+    assert closing == ["links"]
+
+
+@pytest.mark.parametrize("name", ["build-model.js", "look-and-fix.js"])
+def test_work_by_rooms_needs_parts(name):
+    got = dry(name, parts=[])
+    assert "args.parts" in got["error"] and not got["calls"]
 
 
 def test_what_failed_is_named():
-    got = dry("record-walk.js", {"record:bedrooms": None, "plan": None})
+    got = dry("record-walk.js", {"record:bedrooms": None, "plan": None}, parts=PARTS)
     assert got["result"]["missing"] == ["bedrooms"] and got["result"]["next"].startswith("Without a plan")
 
 
