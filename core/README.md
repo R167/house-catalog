@@ -35,6 +35,7 @@ These functions do single steps of the work. `help(house_capture)` describes the
 |---|---|
 | `Cells` | Averages points in small cells |
 | `crowd` | Counts the points around each place |
+| `around` | Picks the moments that together show the most around a photo |
 | `seen_through` | Counts the maps that show a place, and those that look past it |
 | `look_through` | Finds where the camera saw through a wall, for doors and windows |
 | `splat` | Paints points into an image |

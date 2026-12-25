@@ -255,3 +255,18 @@ def test_same_as_the_python_version():
     assert len(got["p"]) == len(want["p"]) > 100_000
     assert abs(got["p"] - want["p"]).max() < 1e-6 and abs(got["n"] - want["n"]).max() < 1e-5
     assert abs(got["c"].astype(int) - want["c"]).max() <= 1 and (got["maps"] == want["maps"]).all()
+
+
+def test_around():
+    """The phone turned to the left, 6 degrees from one map to the next, and nodded. The photo is as wide as a map, 65 degrees"""
+    maps = [(mm, K, T) for mm, T, _ in VIEWS[:11]]
+    best, moved = hc.around((W, H, K, VIEWS[5][1]), maps, [0.0] * 11, 5, 2)
+    assert sorted(i for i, *_ in best) == [0, 10] and moved == []
+    assert {i: x > 0 for i, _, x, _ in best} == {0: True, 10: False}
+    # Before map 3 something 0.5 m closer stood in the way of everything.
+    near = [(mm - np.uint16(500), *more) if i < 3 else (mm, *more) for i, (mm, *more) in enumerate(maps)]
+    best, moved = hc.around((W, H, K, VIEWS[5][1]), near, [0.0] * 11, 5, 2)
+    assert moved == [0, 1, 2] and min(i for i, *_ in best) >= 3
+    for smear, now in (([0.0], 5), ([0.0] * 11, 11), ([-1.0] * 11, 5)):
+        with pytest.raises(ValueError):
+            hc.around((W, H, K, VIEWS[5][1]), maps, smear, now)

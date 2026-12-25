@@ -6,6 +6,10 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), 
 
 ## [Unreleased]
 
+### Added
+
+- `around` picks the moments of a walk that together show the most around a photo, and leaves out those before something moved. The skill's new command `around` needs it.
+
 ## [0.3.0] - 2026-12-22
 
 ### Changed

@@ -5,6 +5,7 @@
 //!
 //! Units are metres, y is up, and a camera looks along its own -z, as in ARKit.
 
+mod around;
 mod camera;
 mod depth;
 mod fusion;
@@ -13,6 +14,7 @@ mod picture;
 pub mod threads;
 mod tools;
 
+pub use around::{Around, Beside, Shot, around};
 pub use camera::{Camera, Lens, Pose};
 pub use depth::{DepthMap, FAR, MAX_PIXELS, NEAR, sure_depth, unpack_depth};
 pub use fusion::{Cloud, Fusion, Settings, View};

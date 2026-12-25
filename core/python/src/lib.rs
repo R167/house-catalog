@@ -229,6 +229,34 @@ fn look_through<'py>(
         .collect()
 }
 
+/// The moments of a walk that together show the most around a photo.
+///
+/// `photo` is (width, height, k, pose) of the photo as it is stored. `maps` are the depth maps of the moments, as in `seen_through`,
+/// and `smear` by how many pixels the picture of each is unsharp. `now` is the number of the map nearest to the photo in time.
+/// Gives a list of (number of the map, how much it adds, right, down), the best first, and the numbers of those left out as something
+/// moved between them and `now`. What one adds is 1 where it is as much as the photo shows; right and down say where that lies,
+/// as the photo is stored.
+#[pyfunction]
+#[pyo3(signature = (photo, maps, smear, now, most=3))]
+#[expect(clippy::type_complexity, reason = "two lists")]
+fn around<'py>(
+    py: Python<'py>,
+    photo: (usize, usize, Matrix<'py>, Matrix<'py>),
+    maps: Vec<Map<'py>>,
+    smear: Vec<f64>,
+    now: usize,
+    most: usize,
+) -> PyResult<(Vec<(usize, f64, f64, f64)>, Vec<usize>)> {
+    if maps.len() != smear.len() {
+        return Err(PyValueError::new_err("maps and smear are not as many"));
+    }
+    let (width, height, k, t) = photo;
+    let camera = hc::Camera { lens: lens(&k)?, pose: pose(&t)?, width, height };
+    let shots: Vec<hc::Shot> = depth_maps(&maps)?.into_iter().zip(smear).map(|(map, smear)| hc::Shot { map, smear }).collect();
+    let found = py.detach(|| hc::around(&camera, &shots, now, most)).map_err(refused)?;
+    Ok((found.best.iter().map(|b| (b.shot, b.adds, b.way[0], b.way[1])).collect(), found.moved))
+}
+
 #[derive(FromPyObject)]
 enum Image<'py> {
     Colours(PyReadwriteArray3<'py, u8>),
@@ -275,6 +303,7 @@ fn house_capture(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(crowd, m)?)?;
     m.add_function(wrap_pyfunction!(seen_through, m)?)?;
     m.add_function(wrap_pyfunction!(look_through, m)?)?;
+    m.add_function(wrap_pyfunction!(around, m)?)?;
     m.add_function(wrap_pyfunction!(splat, m)?)?;
     m.add_function(wrap_pyfunction!(sure_depth, m)?)?;
     m.add_function(wrap_pyfunction!(sharpness, m)?)
