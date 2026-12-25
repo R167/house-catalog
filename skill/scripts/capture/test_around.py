@@ -81,10 +81,10 @@ def test_one_to_each_side(monkeypatch, hold, words):
 @pytest.mark.skipif(not getattr(fusion.house_capture, "around", None), reason="the compiled module is not there, or is old")
 def test_a_picture_that_does_not_come(monkeypatch, tmp_path):
     """The video is there and gives nothing: no photo is shown in its place"""
-    monkeypatch.setattr(fusion.Stream, "pictures", lambda *a, **k: iter(()))
     s = walk([-50, -30, -10, 0, 0, 0, 10, 35, 50])
-    s.problems.append("ffmpeg ended with 1")
-    with pytest.raises(SystemExit, match="2 of the 2 pictures around photo 0001 .*: ffmpeg ended with 1"):
+    s.problems.append("missing audio.m4a")
+    monkeypatch.setattr(fusion.Stream, "pictures", lambda *a, **k: iter(s.problems.append("ffmpeg ended with 1") or ()))
+    with pytest.raises(SystemExit, match="2 of the 2 pictures around photo 0001 cannot be taken out of the video: ffmpeg ended with 1$"):
         around.around(s, s.stills["0001"], str(tmp_path))
 
 
