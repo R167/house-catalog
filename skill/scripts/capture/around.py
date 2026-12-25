@@ -7,6 +7,7 @@ import fusion
 
 SECONDS = 5.0                                                            # before and after the photo
 MOST = 3
+MOMENTS = 200                                                            # looked at, at most: the phone writes 100 depth maps in these seconds, but a file from a stranger may say anything
 NEAR = 0.12                                                              # seconds: of the pictures so close to the one chosen, the sharpest is taken
 OLD = "this needs the package house_capture, 0.4.0 or newer, which is optional for the rest: references/local.md, \"Set up\", has the line that installs it"
 
@@ -27,11 +28,13 @@ def side(right, down):
 
 
 def moments(st, photo):
-    """The rows of the video with depth around a photo, each with its map, its camera and how unsharp it is"""
+    """The rows of the video with depth around a photo, each with its map, its camera and how unsharp it is. Of too many, some spread evenly; no depth is read before that"""
+    fit = [i for i, r in enumerate(st.rows) if abs(r["t"] - photo.t) <= SECONDS and r["world"] == photo.world and r["tracking"] == "normal" and r.get("video") is not None and r.get("depth")]
+    if len(fit) > MOMENTS:
+        fit = [fit[k * (len(fit) - 1) // (MOMENTS - 1)] for k in range(MOMENTS)]
     out = []
-    for i, r in enumerate(st.rows):
-        if abs(r["t"] - photo.t) > SECONDS or r["world"] != photo.world or r["tracking"] != "normal" or r.get("video") is None or not r.get("depth"):
-            continue
+    for i in fit:
+        r = st.rows[i]
         m = next(iter(st.maps([r])), None)
         if m is None:
             continue

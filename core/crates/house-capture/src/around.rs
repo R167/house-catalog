@@ -10,8 +10,8 @@ const REACH: usize = 75;
 const SIDE: usize = 2 * REACH;
 /// Degrees from the photo's edge at which a place no longer counts. Close to the edge it counts most.
 const OUTSIDE: f64 = 60.0;
-/// Most moments that are compared: a phone writes 10 a second.
-const MOST_SHOTS: usize = 2000;
+/// Most moments that are compared: a phone writes 100 in the seconds around a photo.
+pub const MOST_SHOTS: usize = 200;
 /// Cells to the nearest one with a depth, within which that depth holds.
 const BESIDE: u32 = 2;
 /// Of what two moments both show, the share that may look moved. More is a door, a person or a chair.
@@ -362,6 +362,7 @@ mod tests {
         let one = shot(HERE, 0.0, 0.0, 0.0);
         assert!(around(&camera(HERE, 0.0), &[], 0, 3).is_err());
         assert!(around(&camera(HERE, 0.0), std::slice::from_ref(&one), 1, 3).is_err());
+        assert!(around(&camera(HERE, 0.0), &vec![one.clone(); MOST_SHOTS + 1], 0, 3).is_err());
         assert!(around(&camera(HERE, 0.0), &[Shot { smear: f64::NAN, ..one }], 0, 3).is_err());
     }
 }

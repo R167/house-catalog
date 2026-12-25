@@ -232,7 +232,7 @@ fn look_through<'py>(
 /// The moments of a walk that together show the most around a photo.
 ///
 /// `photo` is (width, height, k, pose) of the photo as it is stored. `maps` are the depth maps of the moments, as in `seen_through`,
-/// and `smear` by how many pixels the picture of each is unsharp. `now` is the number of the map nearest to the photo in time.
+/// at most 200, and `smear` by how many pixels the picture of each is unsharp. `now` is the number of the map nearest to the photo in time.
 /// Gives a list of (number of the map, how much it adds, right, down), the best first, and the numbers of those left out as something
 /// moved between them and `now`. What one adds is 1 where it is as much as the photo shows; right and down say where that lies,
 /// as the photo is stored.
@@ -249,6 +249,10 @@ fn around<'py>(
 ) -> PyResult<(Vec<(usize, f64, f64, f64)>, Vec<usize>)> {
     if maps.len() != smear.len() {
         return Err(PyValueError::new_err("maps and smear are not as many"));
+    }
+    // Before any map is copied.
+    if maps.len() > hc::MOST_SHOTS {
+        return Err(PyValueError::new_err("more maps than are compared"));
     }
     let (width, height, k, t) = photo;
     let camera = hc::Camera { lens: lens(&k)?, pose: pose(&t)?, width, height };

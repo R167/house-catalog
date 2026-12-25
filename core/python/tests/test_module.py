@@ -267,6 +267,8 @@ def test_around():
     near = [(mm - np.uint16(500), *more) if i < 3 else (mm, *more) for i, (mm, *more) in enumerate(maps)]
     best, moved = hc.around((W, H, K, VIEWS[5][1]), near, [0.0] * 11, 5, 2)
     assert moved == [0, 1, 2] and min(i for i, *_ in best) >= 3
+    with pytest.raises(ValueError, match="more maps"):
+        hc.around((W, H, K, VIEWS[5][1]), maps[:1] * 201, [0.0] * 201, 0)
     for smear, now in (([0.0], 5), ([0.0] * 11, 11), ([-1.0] * 11, 5)):
         with pytest.raises(ValueError):
             hc.around((W, H, K, VIEWS[5][1]), maps, smear, now)

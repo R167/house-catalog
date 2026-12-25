@@ -51,6 +51,18 @@ def test_moments_near_the_photo_alone():
     assert [r["t"] for r, *_ in around.moments(st, s.stills["0001"])] == [1, 1.5, *np.arange(3, 11.1, .5)]
 
 
+def test_no_more_depth_is_read_than_is_looked_at(monkeypatch):
+    """A file that says 6001 depth maps in the ten seconds, all the same one: 200 are read, from the first to the last"""
+    s = walk([0] * 11)
+    st = fusion.Stream(s)
+    st.rows = [{**st.rows[0], "t": k / 600, "pts": k} for k in range(6001)]
+    read, real = [], s.part
+    s.part = lambda *a: read.append(a) or real(*a)
+    s.stills["0001"].t = 5.
+    got = around.moments(st, s.stills["0001"])
+    assert len(read) == len(got) == 200 and (got[0][0]["t"], got[-1][0]["t"]) == (0, 10)
+
+
 @pytest.mark.skipif(not getattr(fusion.house_capture, "around", None), reason="the compiled module is not there, or is old")
 @pytest.mark.parametrize("hold, words", [(0, ["right", "left"]), (90, ["below", "above"])])
 def test_one_to_each_side(monkeypatch, hold, words):
