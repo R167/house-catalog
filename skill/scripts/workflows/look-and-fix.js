@@ -92,7 +92,7 @@ const FOUND = least => answer({
   remarks: { type: 'array', description: 'one for each remark that you were given', items: object({ n: { type: 'integer' }, answer: { type: 'string', description: 'corrected, now a finding, or why nothing has to change' } }) },
   notSeen: texts('what no photo or video shows, so that nobody can compare it'),
 })
-const HOW = `You did not build this: go by the photos and the drawing, and trust no earlier report. Read looking.md. Draw each room as somebody sees it who stands in it, in every direction, floor and ceiling too, and put each drawing beside a photo from the same place. Look for what is missing, there twice, in the wrong place, of the wrong size, form or color, in the air, or in a wall. Leave out differences of an inch or two. Try to refute each finding with a second photo.
+const HOW = `You did not build this: go by the photos and the drawing, and trust no earlier report. Read looking.md. Draw each room as somebody sees it who stands in it, in every direction, floor and ceiling too, and put each drawing beside a photo from the same place. Look for what is missing, there twice, in the wrong place, of the wrong size, form or color, in the air, or in a wall. Leave out differences of an inch or two. Try to refute each finding with a second photo. What something in front hides in every photo, such as the lower half of a door, is no fact however it is drawn: put it in questions.
 
 Correct yourself what only needs a sure change of one record (position, size, count, color), and draw it again. Do not change the model, or a shape that several things use: that is a finding.`
 const all = [], looks = [], answers = {}, notLooked = []
@@ -102,7 +102,7 @@ async function place(p, k) {
   const got = await run(`place:${p.key}`, 'Place', `Your part: put the things of ${p.what} in their places. Read walks.md, "Its place in the house", and looking.md. The model ${a.place} is saved; the placed walks and their files are described in ${PLAN}/NOTES.md.
 
 Give each recorded thing in these rooms its position, height, direction and size from the walk. Record lasting furniture and appliances that are missing. What is drawn too plainly gets a shape (house_guide, page shapes); look for one that exists first. Then draw the rooms and compare them with the photos: nothing in a wall, in the air or inside something else. Do not change the model.`,
-  answer({ done: texts('one line for each record: code and what'), open: texts('things without a position, and why'), forModel: texts('what is wrong or missing in the model: the part, the photo, and exactly what to change') }))
+  answer({ done: texts('one line for each record: code and what'), open: texts('things without a position, and why; and parts that something hides in every photo, with what is drawn there now'), forModel: texts('what is wrong or missing in the model: the part, the photo, and exactly what to change') }))
   placed[k] = { part: p.key, ...got }
   const lacks = got ? got.forModel : ['This part was not placed, as its agent failed: things may be missing or stand wrong.']
   lacks.forEach((what, i) => remarks.push({ n: 100 * (k + 1) + i, part: p.key, from: 'an agent', what }))

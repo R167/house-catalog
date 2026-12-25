@@ -22,6 +22,10 @@ Look from where somebody would stand as well as close up. For a tricky shape,
 draw it from the place where the walk took its photo and put the two side by
 side.
 
+A difference from the photo that somebody would notice is fixed, or told to the owner
+as open, before a room is called done. That the catalog cannot draw it yet is no reason
+to leave it out: say so. A part that no photo shows is a question for the owner.
+
 ## What is drawn, and what is not
 
 - What is there for good: furniture, fixtures, what hangs on a wall. Not what

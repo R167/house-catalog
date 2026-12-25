@@ -81,4 +81,5 @@ safety advice about circuits with it.
 
 Lead with what is different now, with a picture if it can be seen. Differences
 of an inch or two between scan and plan are not news. Say what is still unknown,
-and what would settle it: usually a walk of one room or one reading.
+and what would settle it: usually a walk of one room or one reading. List what is
+drawn differently from the photos, and what was hidden in them and is drawn as a guess.

@@ -459,6 +459,10 @@ Give each find with its place, its size, the still or second, how sure, and what
 - Other new facts, as `likely`: what the photos plainly show, what the scan
   measures. `guess` is for what the capture does not show, such as the
   hidden side of a cabinet or what a switch works if nobody said.
+- What something in front hides is unknown, not plain: a board that leans on the
+  lower half of a door may hide another pane. Look for a photo, or a second of the
+  video, that shows it. If there is none, record the visible part, say in the notes
+  what hides the rest, make the drawn rest a `guess`, and ask the owner.
 - Empty fields of existing records, and the level of a value that the owner
   confirms. A switch's link guessed from a wiring map is the one most often
   confirmed in passing: look for it.
