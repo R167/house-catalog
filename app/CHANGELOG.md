@@ -6,6 +6,12 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- In large rooms the dots of a walk stayed faint, whatever you did, and looked as if they had stopped. Now a dot also turns bright when you scan that spot for about a second from 6 feet or closer.
+- Faint dots are easier to see, also on a white wall.
+- When the dots go off because the iPhone is hot or storage is low, the screen says so, and that the walk is still being recorded. Before, they just stopped.
+
 ## [1.0 (2026.1223.3)] - 2026-12-23
 
 ### Added

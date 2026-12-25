@@ -5,7 +5,10 @@ import simd
 
 /// One hint at a time, then a pause, so that it does not nag. The time is passed in.
 struct HintPolicy {
-    enum Hint: String { case slow = "Slow down", dark = "Too dark. Turn on a light.", far = "Point at a wall or floor nearby" }
+    enum Hint: String { case slow = "Slow down", dark = "Too dark. Turn on a light.", far = "Point at a wall or floor nearby"
+        // Not from this policy: they stay for as long as the dots are gone.
+        case hot = "Dots are off until your iPhone cools down. Still recording.", full = "Dots are off because storage is low. Still recording."
+    }
     private typealias Set = CaptureSettings.Feedback
     private(set) var hint: Hint?
     private(set) var given = 0
@@ -30,12 +33,16 @@ struct HintPolicy {
 /// The dots are the first to go when the phone is hot or nearly full, and come back only after it was well for a while.
 struct FeedbackPolicy {
     private(set) var on = true
+    /// Why there are no dots, for as long as there are none.
+    private(set) var why: HintPolicy.Hint?
     private var wellSince: Double?
     mutating func next(t: Double, heat: ProcessInfo.ThermalState, free: Int64) -> Bool {
-        if heat == .serious || heat == .critical || free < CaptureSettings.Feedback.leastFreeBytes { (on, wellSince) = (false, nil); return false }
+        let hot = heat == .serious || heat == .critical
+        if hot || free < CaptureSettings.Feedback.leastFreeBytes { (on, wellSince, why) = (false, nil, hot ? .hot : .full); return false }
         if !on {
             wellSince = wellSince ?? t
             on = t - wellSince! >= CaptureSettings.Limits.patienceSeconds
+            if on { why = nil }
         }
         return on
     }
@@ -83,7 +90,7 @@ final class ScanGuide: @unchecked Sendable {
 
     func hint(t: Double, turning: Float, light: Double?, quiet: Bool) -> HintPolicy.Hint? {
         if let light, light.isFinite, t >= lightDue, lights.count < 40_000 { lights.append(Float(light)); lightDue = t + 1 }
-        return hints.next(t: t, turning: turning, light: light, bare: policy.on && lock.withLock { bare }, quiet: quiet)
+        return hints.next(t: t, turning: turning, light: light, bare: policy.on && lock.withLock { bare }, quiet: quiet) ?? (quiet ? nil : policy.why)
     }
     private var lightDue = -Double.infinity
 

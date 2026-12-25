@@ -1,7 +1,8 @@
 // What of a place a walk has scanned well, worked out from depth and path alone while it is recorded. No ARKit and no screen, so coretest/ can check it.
 //
-// A dot sits on every 20 cm of a surface. It is faint once it was seen, and bright when it was read often enough AND the phone passed near most of
-// the floor in sight around it, with walls in the way of both: a room that was only looked into through its door stays faint. Bright never goes back.
+// A dot sits on every 20 cm of a surface. It is faint once it was seen, and bright when it was read often enough from close by, or read often enough AND
+// the phone passed near most of the floor in sight around it, with walls in the way of both. So a room that was only looked into through its door stays
+// faint, and in a large room it is enough to go up to things: nobody walks over most of its floor. Bright never goes back.
 import Foundation
 import simd
 
@@ -63,6 +64,7 @@ final class ScanCoverage {
         var out: SIMD3<Float>               // the way the surface faces
         var key: UInt64
         var readings: UInt8 = 0
+        var close: UInt8 = 0                // of them, those from `closeMeters` or less
         var bright = false
         var gone = false                    // on a window
         var last: UInt32 = 0
@@ -212,6 +214,7 @@ final class ScanCoverage {
                 guard dots[j].last != stepped else { continue }
                 dots[j].last = stepped
                 if dots[j].readings < 255 { dots[j].readings += 1 }
+                if away < Set.closeMeters, dots[j].close < 255 { dots[j].close += 1 }
                 if dots[j].readings <= Set.faintReadings { dots[j].at[axis] += (w - dots[j].at[axis]) / Float(dots[j].readings) }       // it stands still once it shows
                 judge(j)
             } else if abs(du) < near, abs(dv) < near {      // only next to a point, else dots would float beside the edge of a table
@@ -219,14 +222,17 @@ final class ScanCoverage {
                 var q = p
                 (q[u], q[v], q[axis]) = (p[u] + du, p[v] + dv, w)
                 index[key(k)] = Int32(dots.count)
-                dots.append(Dot(at: q, out: n, key: key(k), readings: 1, last: stepped))
+                dots.append(Dot(at: q, out: n, key: key(k), readings: 1, close: away < Set.closeMeters ? 1 : 0, last: stepped))
             }
         }
     }
 
     private func judge(_ j: Int) {
         let d = dots[j]
-        guard !d.bright, !d.gone, Int(d.readings) >= Set.readings, let l = level(of: d.at), let s = l.share(near: d.at + d.out * 0.15, facing: d.out), s >= Set.passedShare else { return }
+        guard !d.bright, !d.gone, Int(d.readings) >= Set.readings else { return }
+        if Int(d.close) < Set.readings {
+            guard let l = level(of: d.at), let s = l.share(near: d.at + d.out * 0.15, facing: d.out), s >= Set.passedShare else { return }
+        }
         dots[j].bright = true
     }
 
