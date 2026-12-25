@@ -6,14 +6,20 @@ photo. Fields can all be right and the drawing wrong. The tool is `house_draw`:
 choose. With `ops` or `try` it draws what is not saved yet. Run the command that
 it answers with (`draw_here`, which needs the toolkit and Chrome: `local.md`), or have the
 user open the link. Then a second call with `draft` gives the pictures. `fit` lists what
-hangs in the air or stands in another thing.
+is drawn more than 1 in from where its record has it, and why, and what hangs in the air or
+stands in another thing.
 
 ## Compare in this order
 
 1. Is it there, and once? Two records of one thing lie on top of each other.
+   What is set into something or shut behind a door is not missing: draw a view with `open`, or
+   from the other side, before you call it a fault.
 2. Which way does it lie or face? Is it on the right side of its wall?
 3. Height over the floor. Something without a height is drawn at a usual one or
    on the floor.
+   Compare gaps too, in the photo and in the drawing: from a plate to the trim, from a shelf to
+   the window. Where one differs, measure the opening's edges and trim before you move the
+   thing beside it (`walks.md`, "Wall fit").
 4. Proportions and count: panes, drawers, shelves, tiles, steps.
 5. How it is mounted, and whether it runs into something.
 6. Color and finish. These come last, as photos change them.

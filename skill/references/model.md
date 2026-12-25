@@ -100,6 +100,7 @@ result, copy `OUT/house.toml` to `HOUSE`.
   measured.
 - An opening keeps its measured width and moves with its wall. Its middle comes
   from a scan, unless a reading gives it.
+- Where the trim of an opening gets narrower, make the baseboards beside it reach it.
 - What sits on a door's leaf (a handle, a push plate, a kick plate, a sign, the
   bars of a glass door) may be a part of its own: the 3D view finds it by its
   shape, on the shut leaf and within its outline, moves it with the door, and
@@ -154,7 +155,8 @@ towel racks, vents, furniture that stands against it.
 - The catalog finds what stayed behind, also along its wall, where it is easiest
   to miss: the reply to the write that moved a wall has it as `moved`, and
   `catalog_review` with `moved` lists it. Each row has how far, and `to`, where the thing would be
-  had it moved along. Correct it, or where it is right as it is (a photo or a
+  had it moved along. For a thing on that wall `to` is usually right. For one that follows an
+  opening or a cabinet (`by` or `also` names it) it was wrong in 3 of 4 cases: look at a photo first. Correct it, or where it is right as it is (a photo or a
   reading shows it) set its `geom.fits` to the row's `changeset`. Never set
   `geom.fits` just to empty the list.
 

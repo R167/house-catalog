@@ -63,8 +63,8 @@ class Place:
         return out
 
 
-def thinned(rows, off=.1):
-    """The rows that say the same to a tenth of a foot and half a degree, going straight from one to the next; to more where that is too many"""
+def thinned(rows, off=.02):
+    """The rows that say the same to a quarter of an inch and a tenth of a degree, going straight from one to the next; to more where that is too many"""
     unit = np.array([1, 1, 1, .2])
     keep, todo = {0, len(rows) - 1}, [(0, len(rows) - 1)]
     while todo:

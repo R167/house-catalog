@@ -258,17 +258,20 @@ opening instead:
 
 | | |
 |---|---|
-| a pair | `doors`: 2, `knob_leaf` |
-| glass | `pane_rows`: the panes of each row, over `panel_rows`; `frame_width` where it is all glass in a frame; `pane_rail`: the wood between panes, and `pane_bottom`: the bottom of the lowest pane over the floor, both in inches |
+| a pair | `doors`: 2, `knob_leaf`; `lock_leaf`: which of the two has the lock, where both have a knob |
+| the plate behind a knob | `knob_plate`: `round`, `arched` or `square`. Of the last two `knob_plate_height`, 5.5 in if left out, and `knob_plate_below`: from its lower end to the middle of the knob |
+| glass | `pane_rows`: the panes of each row, over `panel_rows`; `frame_width` where it is all glass in a frame; `pane_rail`: the wood between panes, and `pane_bottom`: from the door's own bottom to its lowest pane, both in inches. Give `pane_bottom` with panels too: without it the panes over them begin at the knob |
 | the way it opens | `opens_into`, `hinges` (left or right as seen from there) |
-| trim | `casing_color`, `casing_width`; `casing_outside` around a door to the outside; `casing_left` and `casing_right` both false on a door between two fixed panes leave only the strip over it |
+| trim | `casing_color`, `casing_width`; `casing_head_height`: how high the board over the opening is, where that is not `casing_width`; `casing_head`: how far that board goes past those at the sides; `casing_outside` around a door to the outside; `casing_left` or `casing_right` false where there is none on that side, seen from the room it is filed in. Both false on a door between two fixed panes leave only the strip over it |
 | a window | `color`, `color_inside`, `pane_rows`, `sashes`, `sill` |
 
 The catalog also draws these from other records:
 
 - A finish: `tile_layout` may be `hexagon`, `diamond` or `columns`, the last with `tile_width_2`, the width of every second column.
 - A shade or blind: `lowered`, 0 to 100 percent.
-- A cabinet: a row of its `sections` may have its own `handle_length`.
+- A cabinet: a row of its `sections` may have its own `handle_length`. A `false_front` has a handle only with one.
+- A cover plate larger than usual: `plate_width` and `plate_height`. Of a plate that several records share, the size of all of it, on any one of them.
+- A switch: `switch_style` `square` is a square button in a plate without screws, whose gangs share one wide opening.
 - A `smart_device`: `width`, `height`, `depth`, `color` and `shape`.
 
 ## Rules that avoid faults

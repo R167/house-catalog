@@ -137,6 +137,12 @@ and what was not seen. Put a picture next to it.
 - An opening has a clear width and a casing, and a door's has two clear widths:
   hinge jamb to latch jamb, and the narrower one between the stops. Say which
   one was measured. A door's recorded width is the first.
+- Take each edge of an opening from two photos, or from a photo and the depth, and check
+  the wall left between two openings. A door drawn 7 in too narrow looks like a fault of the
+  outlet beside it.
+- Measure the trim of every opening: `casing_width` at its sides, and `casing_head_height` where
+  the board over it differs. Without them a usual width is drawn, and a correct outlet
+  beside it looks wrong.
 
 Wall faces and openings come out at 1 to 2 cm, windows at 3 to 5 cm, angles at
 1 to 1.5 degrees.
@@ -485,11 +491,12 @@ plain words, so that each can be undone alone.
 | Field | What goes in |
 |---|---|
 | `type` | `outlet`, `switch`, `fixture` (a light or fan), `opening` (a door or window), `appliance`, `furniture`, `built_in` |
-| `place_id` | code of the room |
+| `place_id` | code of the room. Of a thing on a wall, the room whose side of the wall it is on |
 | `geom.level` | number of the floor: 0 main, 1 above it, -1 below |
-| `geom.pos` | `[x, y, z]` in feet of the house, as `point --place` prints it. Of a thing on a wall the middle of its plate, of what stands on the floor the middle of what it covers |
-| `geom.height` | feet over the floor of its room |
+| `geom.pos` | `[x, y, z]` in feet of the house, as `point --place` prints it. x and y: of a thing on a wall the middle of its plate, of what stands on the floor the middle of what it covers. z is counted from the zero of the house, not from the floor of the room: the height of the thing's middle, or the floor's level for what stands on the floor |
+| `geom.height` | feet from the floor under it to its middle. Of a ceiling light, that ceiling. It goes before z. Leave it out for what stands on the floor |
 | `attrs.width`, `depth`, `height` | inches |
+| `attrs.casing_width`, `casing_head_height`, `casing_color` | of an opening: its trim, in inches, measured ("Wall fit" above). Without the color none is drawn |
 | `attrs.rotation` | of what stands free: the way its front looks, 0 up the plan, 90 right, 180 down, 270 left |
 | `facts` | how sure: `{"geom.pos": {"status": "likely"}}`. A field without one is a guess. `checked` needs `by` and `date`, or a `file` |
 

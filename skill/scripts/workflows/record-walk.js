@@ -94,7 +94,7 @@ const ROOMS = !SPLIT ? 'Another agent makes the rooms and records the marks at t
 
 const MEASURE = `Read walks.md from "Start here" to "Find what the wall fit misses", and new-house.md, "Sizes out of a capture". Do not use laser readings: compare with them only at the end, as a list of its own. Write nothing to the catalog.`
 const DRAW = `Make the plan that the model will be built from:
-- ${PLAN}/plan.json: wall faces, openings with width, sill and head, floor and ceiling heights, stairs, and steps between rooms, in feet, with how sure each is.
+- ${PLAN}/plan.json: wall faces, openings with width, sill, head and the width of their trim (walks.md, "Wall fit"), floor and ceiling heights, stairs, and steps between rooms, in feet, with how sure each is.
 - ${PLAN}/plan.png: each level seen from above, with room names, sizes and the path of the walk. Somebody will compare it with the photos, so it has to be easy to read.
 - ${PLAN}/NOTES.md: the frame, what each file in the folder is, how well the walls fit, which walls were not seen well, and what differs from the laser readings or from the model if there is one.
 Leave the placed walk for the others (local.md, "Agents on one walk"). Look at the plan beside the photos yourself, room by room, and correct what does not fit.`

@@ -39,7 +39,7 @@ def test_the_catalog_says_the_same(file):
     got = places.load(file({"entities": [{"code": "none", "attrs": {"session": "x", **p.fields()}}]}))
     assert np.allclose(got.points([3, 1, -4]), p.points([3, 1, -4]), atol=2e-3)
     back = np.stack([np.interp(MOVES[:, 0], got.drift[:, 0], got.drift[:, i]) for i in range(1, 5)], 1)
-    assert (abs(back - MOVES[:, 1:]) < [.11, .11, .11, np.radians(.6)]).all()
+    assert (abs(back - MOVES[:, 1:]) < [.03, .03, .03, np.radians(.2)]).all()
 
 
 def test_what_the_catalog_gets_in_numbers():
@@ -76,17 +76,17 @@ def test_a_camera_along_a_drift_is_where_the_3d_view_has_it(file, t, at, ahead):
 
 def test_a_drift_in_few_rows_says_the_same():
     t = np.arange(0, 100, 1.)
-    rows = np.c_[t, np.interp(t, [0, 40, 99], [0, 2, 2]) + .03 * np.sin(t), np.zeros((100, 3))]
+    rows = np.c_[t, np.interp(t, [0, 40, 99], [0, 2, 2]) + .006 * np.sin(t), np.zeros((100, 3))]
     few = places.thinned(rows)
-    assert len(few) < 8 and abs(np.interp(t, few[:, 0], few[:, 1]) - rows[:, 1]).max() < .11
+    assert len(few) < 8 and abs(np.interp(t, few[:, 0], few[:, 1]) - rows[:, 1]).max() < .021
     wild = np.c_[np.arange(400.), np.random.default_rng(1).normal(0, 1, (400, 4))]
     assert len(places.thinned(wild)) <= 50
 
 
 def test_a_turn_of_a_degree_counts_when_rows_are_left_out():
-    """second, x, y, z, and degrees: 5 are a tenth of a foot ten times over, and .4 is less than one"""
+    """second, x, y, z, and degrees: 1 is ten times what may be left out, and .08 is less than that"""
     rows = lambda turn: np.array([[0., 0, 0, 0, 0], [5, 0, 0, 0, turn], [9, 0, 0, 0, 0]])
-    assert len(places.thinned(rows(5.))) == 3 and len(places.thinned(rows(.4))) == 2
+    assert len(places.thinned(rows(1.))) == 3 and len(places.thinned(rows(.08))) == 2
 
 
 def test_a_place_that_moves_the_cameras(tmp_path):
