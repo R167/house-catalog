@@ -86,10 +86,10 @@ def test_building_hands_on_what_the_model_lacks():
 def test_fixes_are_looked_at_again():
     got = dry("look-and-fix.js", {
         "look:kitchen-hall": {"findings": [finding("shape"), finding("model"), finding("code")], "remarks": [{"n": 1, "answer": "now a finding"}]},
-        "things:1": {"forModel": [{"n": 1, "fix": "take the old lamp out"}], "touched": []},
-        "model:1": {"done": [{"n": 1, "what": "gone"}, {"n": 2, "what": "higher"}], "touched": ["bedrooms"]},
+        "things:1:1": {"forModel": [{"n": 1, "fix": "take the old lamp out"}], "touched": []},
+        "model:1:1": {"done": [{"n": 1, "what": "gone"}, {"n": 2, "what": "higher"}], "touched": ["bedrooms"]},
     })
-    assert labels(got) == ["look:kitchen-hall", "look:bedrooms", "things:1", "model:1", "again:kitchen-hall", "again:bedrooms"]
+    assert labels(got) == ["look:kitchen-hall", "look:bedrooms", "things:1:1", "model:1:1", "again:1:kitchen-hall", "again:1:bedrooms"]
     assert "take the old lamp out" in got["calls"][3]["prompt"]
     assert [f["by"] for f in got["result"]["left"]] == ["code"]
     assert got["result"]["remarks"][0]["answer"] == "now a finding"
@@ -103,6 +103,42 @@ def test_the_model_has_one_writer_at_a_time():
 
 def test_it_stops_after_the_last_round():
     bad = {"findings": [finding("model")]}
-    got = dry("look-and-fix.js", {"look:bedrooms": bad, "again:bedrooms": bad, "model:1": {"done": [{"n": 1, "what": "higher"}]}}, rounds=1)
-    assert labels(got).count("model:1") == 1
-    assert [f["state"] for f in got["result"]["left"]] == ["open"]
+    fixed = {f"model:{r}:1": {"done": [{"n": r, "what": "higher"}]} for r in (1, 2, 3)}
+    for rounds in (1, 2):
+        got = dry("look-and-fix.js", {"look:bedrooms": bad, "again:1:bedrooms": bad, "again:2:bedrooms": bad, **fixed}, rounds=rounds)
+        assert len([w for w in labels(got) if w.startswith("model:")]) == rounds
+        assert [f["state"] for f in got["result"]["left"]] == ["open"]
+        names(got)
+
+
+def names(got):
+    """the name that each agent gives to what it starts: all of them differ"""
+    said = [re.search(r"Your name is ([a-z0-9-]+), and", c["prompt"])[1] for c in got["calls"]]
+    assert len(set(said)) == len(said)
+    return said
+
+
+def test_each_agent_has_a_name_of_its_own():
+    assert "st-90-measure-cp-91" in names(dry("record-walk.js"))
+    assert "st-90-look-bedrooms" in names(dry("build-model.js"))
+
+
+def test_a_house_drawn_from_photos_has_no_walks():
+    got = dry("look-and-fix.js", walks=[])
+    assert "error" not in got and all("It has no walks" in c["prompt"] for c in got["calls"])
+    assert "args.walks" in dry("record-walk.js", walks=[])["error"]
+
+
+def test_a_trial_adds_to_the_prompts_and_changes_nothing_else():
+    real, trial = dry("record-walk.js"), dry("record-walk.js", dry="/home/you/frozen")
+    assert labels(real) == labels(trial)
+    for name, r, t in zip(names(trial), real["calls"], trial["calls"]):
+        assert t["prompt"].startswith(r["prompt"] + "\n\nThis run is a trial") and "is a trial" not in r["prompt"]
+        assert f"/home/you/houses/example/records/{name}.jsonl" in t["prompt"]
+    assert "trial" in trial["result"] and "trial" not in real["result"]
+
+
+@pytest.mark.parametrize("name", ["build-model.js", "look-and-fix.js"])
+def test_a_script_that_saves_refuses_a_trial(name):
+    got = dry(name, dry="/home/you/frozen")
+    assert "dry" in got["error"] and not got["calls"]

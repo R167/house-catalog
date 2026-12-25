@@ -84,6 +84,7 @@ took 15 to 40 minutes.
    `Workflow({scriptPath: "/home/you/.claude/skills/house-capture/scripts/workflows/record-walk.js", args: {site: "ST-90", ...}})`.
    The top of each script has an example of its args. `heavy` says how slow commands are run here, `notes` what else
    holds for this house. `files` is a folder outside git, the same for all scripts.
+   `look-and-fix.js` also works without `walks`, for a house that was drawn from photos.
 3. **After `record-walk.js`, compare `plan/plan.png` in that folder with the photos yourself**, room by room. A wall
    that is wrong there spoils all that is built on it. Say in `changes` what has to be different, then start `build-model.js`.
    With new laser readings, transcribe and record them before that.
@@ -93,6 +94,9 @@ took 15 to 40 minutes.
    Collect the `questions`, and drop those that another agent answered.
 
 A run that stopped goes on with `resumeFromRunId` and the same args. For work that fits no script, change a copy of one.
+
+**To try `record-walk.js` out**, give it `dry` with a folder that has the walks as zips, such as `CP-90.zip`, and a new
+folder as `files`. Tries that run at once also need different `site` names. It then uses no catalog, and writes what it would record to `records/` in `files`.
 
 **Without the Workflow tool**, do the same steps in the same order with subagents, and take the prompts in the
 scripts as their briefs. Without subagents, do them alone. In both cases compare the plan with the photos before
