@@ -1,5 +1,6 @@
 // Runs the scripts beside it with stand-ins for the hooks of the Workflow tool: no agent starts. For test_workflows.py.
-//   echo '[{"script": "record-walk.js", "args": {...}, "answers": {"LABEL": {...} or null}}]' | node dry.mjs
+//   echo '[{"script": "record-walk.js", "args": {...}, "answers": {"LABEL": {...} or null}, "slow": ["LABEL"]}]' | node dry.mjs
+// An agent whose label is in slow answers long after the others.
 // An agent answers with the smallest thing that its schema allows, and with what answers has for its label over that.
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
@@ -17,7 +18,7 @@ function read(name) {
   return { meta: runInNewContext(`(${literal})`), run }
 }
 
-async function dry({ script, args, answers = {} }) {
+async function dry({ script, args, answers = {}, slow = [] }) {
   const calls = [], logs = [], phases = [], working = new Set(), nested = []
   const hooks = (args, depth) => [
     async (prompt, { label, phase, schema }) => {
@@ -25,7 +26,7 @@ async function dry({ script, args, answers = {} }) {
       calls.push(call)
       for (const w of working) calls.findLast(c => c.label === w).beside.push(label)
       working.add(label)
-      await new Promise(setImmediate)
+      for (let turn = slow.includes(label) ? 20 : 1; turn; turn--) await new Promise(setImmediate)
       working.delete(label)
       return answers[label] === null ? null : { ...least(schema), ...answers[label] }
     },

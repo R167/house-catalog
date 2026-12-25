@@ -78,7 +78,7 @@ yourself or with one agent.
 | Script in `scripts/workflows/` | What it does | Agents, for one walk and a house in 3 parts |
 |---|---|---|
 | `record-walk.js` | measures the walks and draws the plan of the walls, and beside that records the marks | 2 |
-| `build-model.js` | builds or changes the model, puts everything in its place, then runs `look-and-fix.js` | 7 to 21 |
+| `build-model.js` | builds or changes the model, then runs `look-and-fix.js`, which puts everything in its place first and looks at each part as soon as it is placed | 7 to 21 |
 | `look-and-fix.js` | compares a house that is drawn already with its photos, fixes it, and looks again at what changed | 3 to 17 |
 
 At most 8 work at once. In the runs so far, one agent used about 250,000 tokens, and one step of a script
@@ -86,7 +86,8 @@ took 15 to 40 minutes.
 
 1. **Make the parts** for `build-model.js` and `look-and-fix.js`, whose work divides by rooms. Look at the walk's
    sheet and marks yourself. A part is some rooms beside each other with 20 to 35 marks, 8 parts at most. A small
-   room goes with its neighbor and gets no agent of its own. `record-walk.js` takes no parts, except as said above.
+   room goes with its neighbor and gets no agent of its own. A kitchen, or another room with much built in, is a
+   part of its own: the slowest part decides how long the step takes. `record-walk.js` takes no parts, except as said above.
 2. **Start it** with the full path of the script and the args as an object, not as a string:
    `Workflow({scriptPath: "/home/you/.claude/skills/house-capture/scripts/workflows/record-walk.js", args: {site: "ST-90", ...}})`.
    The top of each script has an example of its args. `heavy` says how slow commands are run here, `notes` what else

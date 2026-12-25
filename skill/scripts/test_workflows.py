@@ -18,9 +18,9 @@ def example(name):
     return json.loads(re.search(r"^/\* Example args.*?:\n(\{.*?^\})$", (HERE / name).read_text(), re.S | re.M)[1])
 
 
-def dry(name, answers=None, **changed):
+def dry(name, answers=None, slow=(), **changed):
     """what the script did. A process, as only a JavaScript engine can say that a script parses"""
-    job = {"script": name, "args": example(name) | changed, "answers": answers or {}}
+    job = {"script": name, "args": example(name) | changed, "answers": answers or {}, "slow": slow}
     got = subprocess.run(["node", HERE / "dry.mjs"], input=json.dumps([job]), capture_output=True, text=True, timeout=15, check=True)
     return json.loads(got.stdout)[0]
 
@@ -30,6 +30,10 @@ PARTS = [{"key": "kitchen-hall", "what": "CP-90"}, {"key": "bedrooms", "what": "
 
 def labels(got):
     return [c["label"] for c in got["calls"]]
+
+
+def call(got, label):
+    return next(c for c in got["calls"] if c["label"] == label)
 
 
 def finding(by, what="too low", strikes=3):
@@ -97,9 +101,17 @@ def test_nothing_is_placed_without_a_model():
 
 def test_building_hands_on_what_the_model_lacks():
     got = dry("build-model.js", {"place:bedrooms": {"forModel": ["a niche"]}, "place:kitchen-hall": None})
-    (inner,) = got["nested"]
-    assert [(r["part"], r["what"][:7]) for r in inner["args"]["remarks"]] == [("kitchen-hall", "This pa"), ("bedrooms", "a niche")]
-    assert "a niche" in next(c["prompt"] for c in got["calls"] if c["label"] == "look:bedrooms")
+    assert [(r["part"], r["what"][:7]) for r in got["result"]["looked"]["remarks"]] == [("kitchen-hall", "This pa"), ("bedrooms", "a niche")]
+    assert "a niche" in call(got, "look:bedrooms")["prompt"] and "a niche" not in call(got, "look:kitchen-hall")["prompt"]
+    assert [p["part"] for p in got["result"]["placed"]] == ["kitchen-hall", "bedrooms"] and "placed" not in got["result"]["looked"]
+
+
+def test_a_part_is_looked_at_before_the_slowest_is_placed():
+    got = dry("build-model.js", {"look:bedrooms": {"findings": [finding("model")]}}, slow=["place:kitchen-hall"])
+    early, late = call(got, "look:bedrooms"), call(got, "look:kitchen-hall")
+    assert "place:kitchen-hall" in early["beside"] and "still placing the things of: kitchen-hall (" in early["prompt"]
+    assert "still placing" not in late["prompt"]
+    assert labels(got).index("model:1:1") > labels(got).index("look:kitchen-hall") and not call(got, "model:1:1")["beside"]
 
 
 def test_fixes_are_looked_at_again():

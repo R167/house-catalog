@@ -4,8 +4,7 @@ export const meta = {
   whenToUse: 'After record-walk.js, once its plan was compared with the photos and is right.',
   phases: [
     { title: 'Model', detail: 'one agent builds the model and saves it' },
-    { title: 'Place', detail: 'one agent per part gives things their position, size and look' },
-    { title: 'Look and fix', detail: 'look-and-fix.js: fresh eyes, fixes, and a second look' },
+    { title: 'Place, look and fix', detail: 'look-and-fix.js: one agent per part places its things, then fresh eyes look at it, fixes, and a second look' },
   ],
 }
 /* Example args, of a house that does not exist:
@@ -77,18 +76,13 @@ If the house has no model, build the first one. If it has one, change what the w
   answer({ version: { type: 'string', description: 'code of the version that you saved, or empty if none is saved' }, agrees: { type: 'string', description: 'how well it agrees with the readings and the walks' }, notSeen: texts('what is missing because no walk saw it') }))
 if (!model || !model.version) return { model, stopped: 'No model was saved, so nothing was placed.' }
 
-phase('Place')
-const placed = await parallel(a.parts.map(p => () => run(`place:${p.key}`, 'Place', `Your part: put the things of ${p.what} in their places. Read walks.md, "Its place in the house", and looking.md. The model ${model.version} is saved; the placed walks and their files are described in ${PLAN}/NOTES.md.
-
-Give each recorded thing in these rooms its position, height, direction and size from the walk. Record lasting furniture and appliances that are missing. What is drawn too plainly gets a shape (house_guide, page shapes); look for one that exists first. Then draw the rooms and compare them with the photos: nothing in a wall, in the air or inside something else. Do not change the model.`,
-  answer({ done: texts('one line for each record: code and what'), open: texts('things without a position, and why'), forModel: texts('what is wrong or missing in the model: the part, the photo, and exactly what to change') }))))
-
-const remarks = a.parts.flatMap((p, i) => (placed[i] ? placed[i].forModel : ['This part was not placed, as its agent failed: things may be missing or stand wrong.']).map(what => ({ part: p.key, from: 'an agent', what })))
+// look-and-fix.js places each part too, so that no part is looked at only when the slowest one is placed.
 const { changes, ...rest } = a
 let looked
 try {
-  looked = await workflow({ scriptPath: `${a.skill}/scripts/workflows/look-and-fix.js` }, { ...rest, remarks })
+  looked = await workflow({ scriptPath: `${a.skill}/scripts/workflows/look-and-fix.js` }, { ...rest, remarks: [], place: model.version })
 } catch (e) {
-  looked = { stopped: `Nobody looked at the result, so run look-and-fix.js with these remarks: ${e.message}`, remarks }
+  looked = { stopped: `Not every part was placed and looked at, so start this run again with resumeFromRunId: ${e.message}` }
 }
-return { model, placed: a.parts.map((p, i) => ({ part: p.key, ...placed[i] })), looked }
+const { placed, ...found } = looked
+return { model, placed, looked: found }

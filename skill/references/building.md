@@ -259,10 +259,17 @@ opening instead:
 | | |
 |---|---|
 | a pair | `doors`: 2, `knob_leaf` |
-| glass | `pane_rows`: the panes of each row, over `panel_rows`; `frame_width` where it is all glass in a frame |
+| glass | `pane_rows`: the panes of each row, over `panel_rows`; `frame_width` where it is all glass in a frame; `pane_rail`: the wood between panes, and `pane_bottom`: the bottom of the lowest pane over the floor, both in inches |
 | the way it opens | `opens_into`, `hinges` (left or right as seen from there) |
-| trim | `casing_color`, `casing_width`; `casing_outside` around a door to the outside |
+| trim | `casing_color`, `casing_width`; `casing_outside` around a door to the outside; `casing_left` and `casing_right` both false on a door between two fixed panes leave only the strip over it |
 | a window | `color`, `color_inside`, `pane_rows`, `sashes`, `sill` |
+
+The catalog also draws these from other records:
+
+- A finish: `tile_layout` may be `hexagon`, `diamond` or `columns`, the last with `tile_width_2`, the width of every second column.
+- A shade or blind: `lowered`, 0 to 100 percent.
+- A cabinet: a row of its `sections` may have its own `handle_length`.
+- A `smart_device`: `width`, `height`, `depth`, `color` and `shape`.
 
 ## Rules that avoid faults
 
