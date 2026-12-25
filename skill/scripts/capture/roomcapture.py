@@ -9,6 +9,7 @@ Look closer, and measure:
 
   roomcapture.py frames S OUT T [T ...]      the sharpest video picture near each time (seconds, or FROM-TO/STEP), with its camera in OUT/frames.json; --sheet: also all on one picture.
                         Where there is no video, the nearest photo, and said so
+  roomcapture.py around S OUT ID             what lies just outside a photo: up to three pictures of the video, from the seconds around it, that show the most of it
   roomcapture.py point  S ID X Y             3D point behind a pixel. Pixels are those of the upright photos that start and views write
                         ... --on y=20        several pixels on a plane that is known, how far apart, and what the depth says there. X0,Y0,X1,Y1: a wall askew; depth: the surface seen there
                         --each ID X Y ID X Y many points of several photos in one call, which takes hardly longer than one point; or a file of them. With --model HOUSE.glb: what is behind each
@@ -1413,6 +1414,19 @@ def say_path(s, times, place):
               + (f"   photo {', '.join(now)}" if now else "") + (f"   world {world}" if len(worlds) > 1 else ""))
 
 
+def write_around(s, out, id):
+    import around
+    photo = s.still(id)
+    made, moved = around.around(s, photo, out)
+    json.dump(made, open(os.path.join(out, "frames.json"), "w"), indent=1)
+    for m in made:
+        print(f"{m['file']}: {around.when(m['seconds'])}, shows what is {m['side']}")
+    if not made:
+        print(f"the video shows nothing more around photo {id}")
+    if moved:
+        print(around.left_out(moved) + ". frames shows them")
+
+
 def write_frames(s, out, times, sheet):
     import fusion
     made = fusion.save_frames(s, out, times)
@@ -1671,6 +1685,9 @@ def parser():
             ("--at", dict(nargs="+", metavar=("ID", "FEET"), help="only the place where this photo was taken, and how far around it")), ("--near", dict(metavar="X,Y,FEET", type=spot, help="only the place at this x and y, and how far around it")))
     command("frames", "The sharpest picture of the video within a quarter of a second of each time, or else the nearest within a second, upright, with its camera in OUT/frames.json. Where there is no video, the nearest photo within 2 s, and said so.", out,
             ("T", dict(nargs="+", type=times, help="second of the walk, or FROM-TO/STEP, such as 5-9/0.5")), sheet)
+    command("around", "What lies just outside a photo: up to three pictures of the video, from the 5 s before and after it, that together show the most of that.\n"
+            "Upright, with their cameras in OUT/frames.json. Says how long before or after the photo each was taken, and to which side it shows more. Pictures from\n"
+            "before something moved, such as a door, are left out, and it says which seconds. Look here before you call something at the photo's edge not seen, or ask the owner.", out, photo)
     import walls
     walls.options(command("walls", walls.__doc__.partition(" The same as")[0] + "\n\n" + walls.__doc__.partition("\n\n")[2].partition("\n\n")[2]))
     return top
@@ -1807,6 +1824,10 @@ def answer(s, a, place, say=None):
         say_problems(s)
     elif cmd == "frames":
         write_frames(s, a.OUT, sum(a.T, []), a.sheet)
+        say_problems(s)
+    elif cmd == "around":
+        os.makedirs(a.OUT, exist_ok=True)
+        write_around(s, a.OUT, a.ID)
         say_problems(s)
     elif cmd == "walls":
         import walls

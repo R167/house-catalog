@@ -12,6 +12,7 @@ The toolkit is this skill as a folder: its pages, its scripts and an example hou
 | Look through a whole walk: speech, photos on one sheet, its walls | `capture/roomcapture.py start` | `house_measure`: sizes and heights in one photo |
 | Take the walls, openings and heights out of a walk, make one cloud of its depth | `capture/roomcapture.py walls`, `fuse` | |
 | Take frames out of a walk's video | `capture/roomcapture.py frames` | `house_look`: the photos |
+| See what lies just outside a photo, from the video | `capture/roomcapture.py around` | `house_look` with `as: "around"` |
 | Place a walk or one photo in the house, by the model, another walk or walls that are known; put a walk right that slid, also without a model | `missed.py align`, with `--drift` | |
 | Place several walks of a storey beside each other, without a model | `missed.py join` | |
 | Measure in house feet: on a known wall, one point in several photos, a box | `capture/roomcapture.py ask` with `--place` | `house_measure`: in one photo |

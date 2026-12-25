@@ -586,6 +586,9 @@ also most of a walk's size.
 
 ## Look in the video before you infer
 
+Before you ask the owner about something at a photo's edge, or write "not seen", look at what is around the photo: `house_look` with `as: "around"`,
+or `roomcapture.py around`.
+
 A walk with a `video/` folder shows much more than its taps and photos. Nobody
 taps on a room's own door, the far side of an open door or a floor, but the
 camera passes them. So when the photos leave a look, a side or a count open:
