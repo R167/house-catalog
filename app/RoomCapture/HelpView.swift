@@ -19,8 +19,10 @@ struct HelpView: View {
                     step("door.left.hand.open", "Open closets and look behind open doors", "What a door hides isn\u{2019}t recorded.")
                 }
                 Section("Several walks") {
-                    step("square.split.2x2", "Scan a few rooms at a time", "Start each walk in a room or doorway that another walk has too, and end where you started.")
-                    step("stairs", "Give stairs a walk of their own", "Include a bit of both floors.")
+                    step("square.split.2x2", "Scan a few rooms at a time", "Start each walk in a room that another walk has too, and end where you started.")
+                    step("angle", "Begin with two walls that meet", "Slowly film about \(unit == .feet ? "8 ft" : "2.5 m") of each, floor to ceiling, with what hangs or stands there, then go through the door. Filming only the doorway isn\u{2019}t enough.")
+                    step("stairs", "Give stairs a walk of their own", "Start on one floor and end in a room on the other.")
+                    step("tree", "Keep an outdoor walk in one piece", "Outdoor walks are harder to join, so split one only if you have to.")
                     step("thermometer.medium", "Let your iPhone cool down", "After about 10 minutes of recording, wait a few minutes before the next walk.")
                 }
                 Section("Photos") {
