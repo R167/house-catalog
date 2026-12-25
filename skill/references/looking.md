@@ -62,4 +62,5 @@ again with `house_draw` and the remark as a view, and answer with that picture
 - Look at the same kind of thing elsewhere in the house. If one lamp is drawn as
   the wrong kind, so are its siblings.
 - Answer with the new picture, after it is live, in one or two sentences.
-- Several notes about one room are one job for one agent.
+- Several notes about one room are one job for one agent. Many notes, or notes about several rooms, are a job for
+  `look-and-fix.js` ([SKILL.md](../SKILL.md), "Run it as a workflow").

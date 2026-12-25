@@ -32,6 +32,7 @@ and an example house. Get it when you
 - look at the depth of a whole walk, or make one cloud of it
 - take the walls and openings out of a walk
 - need frames of a walk's video
+- run a workflow: its scripts are in there
 - compare a scan with the model
 - draw a plan to write on, or ask for a measurement with a picture
 - build or fit a model locally
@@ -58,14 +59,52 @@ In the catalog's own repository, its `CLAUDE.md` says what is done differently t
 - [references/capture-format.md](references/capture-format.md): what the file of a walk holds.
 - `references/shapes.md`: the language that draws a kind of thing. `house_guide` has it as the page `shapes`.
 
+## Run it as a workflow
+
+**Call Claude Code's Workflow tool for a whole walk, a new house, a check of a whole house, or a
+round of many remarks**, about ten or more or from several rooms. This skill asks for it, and that is
+the opt-in that the tool wants, so do not ask the user again. Tell them in one line what starts and
+about how many agents it takes.
+
+**Not for** one remark, one question, one record, one photo, or a few remarks on one room. Do those
+yourself or with one agent.
+
+| Script in `scripts/workflows/` | What it does | Agents, for one walk in 3 parts |
+|---|---|---|
+| `record-walk.js` | makes the rooms, measures the walks, draws the plan of the walls, records the marks | 6 |
+| `build-model.js` | builds or changes the model, puts everything in its place, then runs `look-and-fix.js` | 7 to 21 |
+| `look-and-fix.js` | compares a house that is drawn already with its photos, fixes it, and looks again at what changed | 3 to 17 |
+
+At most 8 work at once. In the runs so far, one agent used about 250,000 tokens, and one step of a script
+took 15 to 40 minutes.
+
+1. **Make the parts.** Look at the walk's sheet and marks yourself. A part is some rooms beside each
+   other with 20 to 35 marks, 8 parts at most. A small room goes with its neighbor and gets no agent of its own.
+2. **Start it** with the full path of the script and the args as an object, not as a string:
+   `Workflow({scriptPath: "/home/you/.claude/skills/house-capture/scripts/workflows/record-walk.js", args: {site: "ST-90", ...}})`.
+   The top of each script has an example of its args. `heavy` says how slow commands are run here, `notes` what else
+   holds for this house. `files` is a folder outside git, the same for all scripts.
+3. **After `record-walk.js`, compare `plan/plan.png` in that folder with the photos yourself**, room by room. A wall
+   that is wrong there spoils all that is built on it. Say in `changes` what has to be different, then start `build-model.js`.
+   With new laser readings, transcribe and record them before that.
+4. **Leave the model alone while a script runs.** It has one writer at a time.
+5. **Read the result, and open its pictures**, before you tell the user that something is done. `left` has what is not
+   fixed, with the reason; `notLooked` the parts that nobody compared. Send what has `by` "code" with `feedback_send`.
+   Collect the `questions`, and drop those that another agent answered.
+
+A run that stopped goes on with `resumeFromRunId` and the same args. For work that fits no script, change a copy of one.
+
+**Without the Workflow tool**, do the same steps in the same order with subagents, and take the prompts in the
+scripts as their briefs. Without subagents, do them alone. In both cases compare the plan with the photos before
+you build, and look again at what a fix changed.
+
 ## Order of work
 
 1. **See what is there.** Captures tagged `new-capture`, open feedback, the
    newest model, and the readings already taken. Read the live catalog, not
    an old export: a plan drawn from a stale copy shows doors that were
    corrected long ago.
-2. **Hand out the walks**, one agent per capture, with `references/walks.md`
-   and the capture's code. Each measures what it needs, when it needs it. Confirm the room from the photos, never from the
+2. **Record and measure the walks** (`record-walk.js`). Confirm the room from the photos, never from the
    capture's name.
 3. **Transcribe the readings**, twice and blind (`references/laser.md`).
 4. **Fit the walls** from readings, scans and the old plan (`house_build` with `fit`, or
@@ -77,10 +116,10 @@ In the catalog's own repository, its `CLAUDE.md` says what is done differently t
 6. **Work out what moves** in the catalog, as dry runs.
 7. **Review, then go live**: model first, records in the same sitting, then
    positions, outlines and tile that waited.
-8. **Look at each room** beside its photos. A room that checks out in numbers
+8. **Look at each room** beside its photos (`look-and-fix.js`). A room that checks out in numbers
    can still look wrong.
-9. **Close the loop**: check that each walk's agent named its capture and took
-   `new-capture` off, answer feedback with a picture, tell the owner what changed and what only
+9. **Close the loop**: check that each walk has a plain name and no longer the tag
+   `new-capture`, answer feedback with a picture, tell the owner what changed and what only
    they can answer.
 
 **A slow command in the foreground holds up every quick call sent after it.** Run slow ones in the
@@ -113,62 +152,30 @@ For where a wall stands, best first:
 
 ## Parallel work
 
-The owner expects everything that can run at once to run at once.
+The owner expects everything that can run at once to run at once. The workflows do that for walks and rooms.
+For the rest:
 
 **Start slow work in the background, and go on.** `start`, `fuse`, `depth`, `walls`, `missed.py align` and `find`,
-a build and a drawing take from 20 seconds to some minutes each, longer for a long walk. A
-command in the foreground stops all of your work until it ends.
+a build and a drawing take from 20 seconds to some minutes each, longer for a long walk.
 
-- Start them first, as soon as the walks are on your disk: one background command for
-  each walk, all in one turn. Do not put a quick command behind a slow one in the same
-  call.
+- Start them first, one background command for each walk, all in one turn. Do not put a quick
+  command behind a slow one in the same call.
 - Meanwhile do what does not need their result: the marks, what was said, the photos,
   the records, open remarks.
-- With more than one walk, give each its own agent if you can start agents. Do not
-  go through three walks one after the other. After the walls are settled, rooms go to
-  agents in the same way: each compares its room with the photos and sends what is off.
 - Send calls that do not need each other's answer in one turn: downloads, photo sheets,
   searches.
-- Run a slow step once and keep its files. Ask the cloud that you have, and do not fuse
-  the walk again.
+- Run a slow step once and keep its files. Several agents on one walk share them:
+  [references/local.md](references/local.md), "Agents on one walk".
 
-**Several agents on one walk: prepare it once, then hand out the pieces.** The main session
-downloads the walk with `fetch`, runs `start`, and places it with `missed.py align` if the pieces need
-its place in the house. It leaves that `walk.npz` with `leave`. Each brief then names the zip, the
-folder of `start`, and the shared folder. See [references/local.md](references/local.md), "Agents on one walk".
+**Beside a workflow** can run the two blind transcriptions of readings, and work on drawing code or the capture app.
 
-**At once, from the start**
-- each capture
-- the two blind transcriptions
-- scan walls per walk, and other levels of the house
-- ceiling, sill and door heights
-- drawing code for things that are drawn badly
-- the capture app
+**What waits for the final walls**: positions, room outlines, tile outlines, and built-ins against a wall that may
+move. Until then keep a position as distances from named wall faces plus a height over the floor. Those stay true
+whatever the walls do.
 
-**Waits for the final walls**
-- positions on the plan, room outlines, tile outlines
-- built-ins that stand against a wall that may move
-- pictures for the owner to write on, if the walls are known to be off
-
-A walk agent does not sit idle meanwhile. It saves its wall fit first and tells
-the fitting agent where it is. Then it records all that has no position, and
-keeps positions as distances from named wall faces plus a height over the
-floor. Those stay true whatever the walls do.
-
-**One owner per record.** Two agents that see the same room from two captures
-will both create its floor tile. Before handing out:
-
-- List the open captures by time and room. A single photo taken within minutes
-  of a walk usually belongs to that room: give both to one agent, or name in
-  each brief who owns what.
-- Each agent searches for the record immediately before creating it, and
-  messages the other first when rooms overlap.
-- One agent at a time writes the house model. Others send it measurements.
-
-**The main session** hands out, looks at every picture before the owner does,
-merges, and does what the agents may not: the model upload and questions to the
-owner. Collect the questions and drop those
-that another agent's capture already answers.
+**One owner per record.** Two agents that see the same room from two captures will both create its
+floor tile. So one room is in one part, with all its captures. A single photo taken within minutes of a walk
+usually belongs to that room.
 
 ## Traps
 
@@ -198,6 +205,8 @@ Output shows the inside of a house, so write it to a folder outside git.
   ```bash
   $PY -I $SKILL/scripts/plan.py HOUSE/house.json OUTDIR [--level main] [--ask X0,Y0,X1,Y1]
   ```
+
+- `scripts/workflows/`: the three scripts of "Run it as a workflow".
 
 - `scripts/model/`: `build.py` makes the house model from its description,
   `fit.py` moves its walls to the laser readings, `check.py` checks it, `look.py`

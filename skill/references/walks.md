@@ -6,6 +6,9 @@ owns which records where rooms overlap. If several agents work on this one captu
 zip, the folder of `start` and the shared folder: use those, and run `left` before you make
 anything that takes long ([local.md](local.md), "Agents on one walk").
 
+In a workflow you have one part of this work: do that part of the steps below, and fill in the fields of your
+answer in place of the report.
+
 Read first: the instructions of the House Catalog connector, and [looking.md](looking.md).
 For the depth or the video also [local.md](local.md) and [capture-format.md](capture-format.md).
 

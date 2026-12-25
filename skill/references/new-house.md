@@ -5,6 +5,9 @@ catalog. It ends with a model in the catalog that agrees with the readings. It
 needs no listing photos, permits or old plans; where there are some, they are
 one more source for step 2.
 
+In Claude Code, `record-walk.js` and then `build-model.js` run these steps with several agents: [SKILL.md](../SKILL.md),
+"Run it as a workflow".
+
 It needs the toolkit: [local.md](local.md) has the setup and how a walk gets to your
 computer. The tools are in `scripts/model/` and read files. Keep a folder for the
 house, outside git:
