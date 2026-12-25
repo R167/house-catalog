@@ -6,6 +6,15 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- The Capture button is larger: it takes all the space of the buttons that were there before the walk.
+
+### Fixed
+
+- The camera's picture no longer zooms in and moves down when you start a walk.
+- The camera screen shows the whole photo. Before, the photo also had a strip on the left and right that you couldn't see, widest during a walk.
+
 ## [1.0 (2026.1224.1)] - 2026-12-24
 
 ### Changed

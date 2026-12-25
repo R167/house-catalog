@@ -191,13 +191,19 @@ final class SendTests: XCTestCase {
         for _ in 0..<8 where last.frame.maxY > go.frame.minY { app.swipeUp(velocity: .fast) }
         XCTAssertLessThanOrEqual(last.frame.maxY, go.frame.minY); XCTAssertTrue(go.isHittable); shot("57-welcome-large-end"); go.tap()
         see("Take photo"); shot("40-camera-large")
+        // The camera's picture is all of the photo, 3 to 4, and stays as it is when a walk starts.
+        let camera = app.descendants(matching: .any)["camera"].firstMatch
+        XCTAssertTrue(camera.shows(30))
+        let picture = camera.frame
+        XCTAssertEqual(picture.height / picture.width, 4.0 / 3, accuracy: 0.01, "\(picture)")
         button("Start walk").tap()
         XCTAssertTrue(app.buttons["Capture"].shows(30)); shot("41-walk-large")       // not \u{201C}Captures\u{201D}
+        XCTAssertEqual(camera.frame, picture)
         let folder = button("Captures"), hint = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'ignore that one'")).firstMatch
         XCTAssertFalse(folder.isEnabled); folder.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
         button("Help").tap()
         XCTAssertTrue(hint.shows(30)); shot("42-walk-hint-large")
-        let stop = button("Stop"), here = app.buttons["Capture"], aim = app.coordinate(withNormalizedOffset: .zero).withOffset(.init(dx: app.frame.midX, dy: (here.frame.minY - 12) / 2))
+        let stop = button("Stop"), here = app.buttons["Capture"], aim = app.coordinate(withNormalizedOffset: .zero).withOffset(.init(dx: picture.midX, dy: picture.midY))
         XCTAssertTrue(stop.isHittable && here.isHittable)
         XCTAssertGreaterThanOrEqual(here.frame.height, 60); XCTAssertGreaterThan(here.frame.minY - stop.frame.maxY, 200)
         XCTAssertFalse(hint.frame.intersects(stop.frame) || hint.frame.intersects(here.frame))

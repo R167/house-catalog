@@ -24,7 +24,7 @@ enum CaptureSettings {
     enum CloseUp {
         /// Longer covers the camera's picture while the person looks for the next thing.
         static let seconds = 2.0
-        /// Of the width of the photo, as the screen shows it, and the width to the height. A third is twice as large as on the camera screen, and each pixel of
+        /// Of the width of the photo, as the screen shows it, and the width to the height. A third is nearly three times as large as on the camera screen, and each pixel of
         /// the photo is still about one of the screen: more shows no more. From a foot away it is a label 4 inches wide.
         static let share = 1.0 / 3, shape = 12.0 / 7
     }

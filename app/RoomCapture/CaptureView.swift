@@ -8,6 +8,7 @@ struct CameraView: UIViewRepresentable {
     func makeUIView(context: Context) -> ARSCNView {
         let v = ARSCNView()
         v.session = engine.session
+        v.accessibilityIdentifier = "camera"          // for uitest/
         engine.view = v
         engine.dots.session = engine.session
         v.automaticallyUpdatesLighting = false
@@ -36,9 +37,12 @@ struct CaptureView: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                CameraView(engine: engine, on: engine.cameraOn).ignoresSafeArea(edges: .top)
-                // In the middle of the camera's picture, which goes up behind the status bar: what is measured is the middle of the photo.
-                Crosshair(good: engine.tracking.state == "normal").frame(maxWidth: .infinity, maxHeight: .infinity).ignoresSafeArea(edges: .top)
+                // All of the photo and no more: ARSCNView fills its frame, so in one of another shape it would cut the sides off. At the bottom, clear of the
+                // camera cutout. What is measured is the middle of the photo, so the crosshair is in the middle of the picture.
+                CameraView(engine: engine, on: engine.cameraOn)
+                    .overlay { Crosshair(good: engine.tracking.state == "normal") }
+                    .aspectRatio(3 / 4, contentMode: .fit)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).ignoresSafeArea(edges: .top)
                 VStack {
                     if engine.mode == .idle {
                         Button { showHelp = true } label: { Image(systemName: "info.circle").font(.title2).frame(width: 48, height: 48).background(.black.opacity(0.5), in: .circle) }
@@ -87,32 +91,33 @@ struct CaptureView: View {
         .sheet(isPresented: $showHelp) { HelpView() }
     }
 
-    @ViewBuilder private var controls: some View {
+    /// During a walk Capture lies over the other buttons, which keep their place unseen: were this part lower then, the camera's picture would jump as one starts.
+    private var controls: some View {
         let walking = engine.mode == .walk
-        VStack(spacing: 12) {
-            Group {
-                if walking {
-                    Button { engine.bigButton() } label: {
-                        Text("Capture").font(.system(size: 30, weight: .heavy)).lineLimit(1).minimumScaleFactor(0.5)
-                            .frame(maxWidth: .infinity).frame(height: 92)
-                            .background(.orange, in: .rect(cornerRadius: 28))
-                            .foregroundStyle(.black)
-                    }
-                    .buttonStyle(Pressed())
-                    .disabled(engine.cameraOff).opacity(engine.cameraOff ? 0.4 : 1)
-                } else { PhotoButton() }
+        return VStack(spacing: 12) {
+            PhotoButton()
+            HStack(spacing: 12) {
+                Button { if engine.microphoneOff, !toldNoSound { (noSound, toldNoSound) = (true, true) } else { engine.startWalk() } } label: { Label("Start walk", systemImage: "record.circle").lineLimit(1).minimumScaleFactor(0.5).frame(maxWidth: .infinity).frame(height: 60) }
+                    .buttonStyle(.borderedProminent).tint(.red).disabled(engine.cameraOff)
+                FolderButton { showList = true }
             }
-            .sensoryFeedback(.selection, trigger: engine.mode)
-            if !walking {
-                HStack(spacing: 12) {
-                    Button { if engine.microphoneOff, !toldNoSound { (noSound, toldNoSound) = (true, true) } else { engine.startWalk() } } label: { Label("Start walk", systemImage: "record.circle").lineLimit(1).minimumScaleFactor(0.5).frame(maxWidth: .infinity).frame(height: 60) }
-                        .buttonStyle(.borderedProminent).tint(.red).disabled(engine.cameraOff)
-                    FolderButton { showList = true }
+            .font(.title3.bold())
+            .disabled(engine.mode == .photo)
+        }
+        .opacity(walking ? 0 : 1).disabled(walking).allowsHitTesting(!walking).accessibilityHidden(walking)
+        .overlay {
+            if walking {
+                Button { engine.bigButton() } label: {
+                    Text("Capture").font(.system(size: 30, weight: .heavy)).lineLimit(1).minimumScaleFactor(0.5)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(.orange, in: .rect(cornerRadius: 28))
+                        .foregroundStyle(.black)
                 }
-                .font(.title3.bold())
-                .disabled(engine.mode == .photo)
+                .buttonStyle(Pressed())
+                .disabled(engine.cameraOff).opacity(engine.cameraOff ? 0.4 : 1)
             }
         }
+        .sensoryFeedback(.selection, trigger: engine.mode)
         .padding(12)
     }
 }
