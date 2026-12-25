@@ -1,5 +1,6 @@
 //! Which moments of a walk show what lies just outside a photo.
 
+use std::cmp::Reverse;
 use std::collections::VecDeque;
 
 use crate::threads::each;
@@ -73,8 +74,8 @@ pub fn around(photo: &Camera, shots: &[Shot], now: usize, most: usize) -> Result
     let far = distances(&each(&kept, |&i, _| Ok(nearest(photo, &shots[i].map)))?);
     // How well each moment shows each cell, 0 to 1.
     let views = each(&kept, |&i, _| Ok(cells.iter().zip(&far).map(|(c, far)| shows(&shots[i], eye, c, *far) as f32).collect::<Vec<_>>()))?;
-    let mut picks = choose(&cells, &views, whole * LITTLE, most)?;
-    picks.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut picks = choose(&cells, &views, whole, most)?;
+    picks.sort_by_key(|&(k, adds)| (Reverse(rank(adds / whole)), k));
     let best = picks.iter().map(|&(k, adds)| Beside { shot: kept[k], adds: adds / whole, way: way(&cells, &views, k) }).collect();
     Ok(Around { best, moved })
 }
@@ -221,9 +222,15 @@ fn shows(shot: &Shot, eye: V3, cell: &Cell, (far, known): (f64, bool)) -> f64 {
     (-off / ASIDE).exp() * (far / norm(from)).min(1.0) / (1.0 + (shot.smear / SMEARED).powi(2))
 }
 
+/// What a view adds, in millionths of the photo. Sines and the like differ in their last digits from one machine to the next, up to a
+/// billionth here, so views as good as each other are told apart by their number.
+fn rank(share: f64) -> i64 {
+    (share * 1e6).round() as i64
+}
+
 /// The views that together show most, with what each adds to the others: one after the other, and then each is
 /// exchanged while that helps.
-fn choose(cells: &[Cell], views: &[Vec<f32>], little: f64, most: usize) -> Result<Vec<(usize, f64)>, Error> {
+fn choose(cells: &[Cell], views: &[Vec<f32>], whole: f64, most: usize) -> Result<Vec<(usize, f64)>, Error> {
     let adds = |others: &[usize], k: usize| -> f64 {
         cells
             .iter()
@@ -237,7 +244,7 @@ fn choose(cells: &[Cell], views: &[Vec<f32>], little: f64, most: usize) -> Resul
     };
     let best = |others: &[usize]| -> Result<Option<usize>, Error> {
         let all = each(0..views.len(), |k, _| Ok(adds(others, k)))?;
-        Ok(all.into_iter().enumerate().filter(|a| a.1 > little).max_by(|a, b| a.1.total_cmp(&b.1)).map(|a| a.0))
+        Ok(all.into_iter().map(|a| rank(a / whole)).enumerate().filter(|a| a.1 > rank(LITTLE)).max_by_key(|&(k, r)| (r, Reverse(k))).map(|a| a.0))
     };
     let mut picks: Vec<usize> = Vec::new();
     while picks.len() < most {
@@ -319,10 +326,20 @@ mod tests {
 
     #[test]
     fn the_sharper_of_two_is_taken() {
-        let a = found(&[shot(HERE, 0.0, 0.0, 0.0), shot(HERE, 30.0, 6.0, 0.0), shot(HERE, 32.0, 0.0, 0.0)], 1);
+        let a = found(&[shot(HERE, 0.0, 0.0, 0.0), shot(HERE, 32.0, 6.0, 0.0), shot(HERE, 30.0, 0.0, 0.0)], 1);
         assert_eq!(a.best[0].shot, 2);
-        let b = found(&[shot(HERE, 0.0, 0.0, 0.0), shot(HERE, 30.0, 0.0, 0.0), shot(HERE, 32.0, 0.0, 0.0)], 1);
+        let b = found(&[shot(HERE, 0.0, 0.0, 0.0), shot(HERE, 32.0, 0.0, 0.0), shot(HERE, 30.0, 0.0, 0.0)], 1);
         assert_eq!(b.best[0].shot, 1);
+    }
+
+    /// To the left and to the right there is as much to see. Rounding, which differs between machines, must not decide.
+    #[test]
+    fn of_two_as_good_the_earlier_is_taken() {
+        for side in [30.0, -30.0] {
+            let shots = [shot(HERE, 0.0, 0.0, 0.0), shot(HERE, side, 0.0, 0.0), shot(HERE, -side, 0.0, 0.0)];
+            assert_eq!(found(&shots, 1).best[0].shot, 1);
+            assert_eq!(found(&shots, 2).best.iter().map(|b| b.shot).collect::<Vec<_>>(), [1, 2]);
+        }
     }
 
     #[test]
