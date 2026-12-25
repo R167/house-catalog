@@ -230,12 +230,12 @@ def video_note(s):
     return (f"VIDEO from {said_stretches(spans)} only, of {end:.0f} s" if spans else f"NO VIDEO in {end:.0f} s") + ": photos only for the rest, and `frames` gives the nearest photo there"
 
 
-def save_frames(s, out, times, window=0.25, upright=True, stream=None):
+def save_frames(s, out, times, window=0.25, upright=True, stream=None, photos=True):
     """For each time the sharpest picture of the video within `window` seconds, or the nearest within NEAR_VIDEO. Where there is none, the nearest photo
-    within NEAR_PHOTO, and else nothing. Returns what was written."""
+    within NEAR_PHOTO, unless `photos` is false, and else nothing. Returns what was written."""
     st, made = stream or Stream(s), []
     have = [r for r in st.rows if r.get("video") is not None]
-    photos = sorted(s.stills.values(), key=lambda p: p.t)
+    photos = sorted(s.stills.values(), key=lambda p: p.t) if photos else []
     if not have and not photos:
         raise SystemExit("this session has no video (walks have one since format 1.1) and no photo")
     os.makedirs(out, exist_ok=True)

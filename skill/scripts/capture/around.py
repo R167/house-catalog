@@ -54,10 +54,10 @@ def around(s, photo, out):
         raise SystemExit(f"there is no video with depth within {SECONDS:.0f} s of photo {photo.id}")
     now = min(range(len(seen)), key=lambda i: abs(seen[i][0]["t"] - photo.t))
     best, moved = fusion.house_capture.around((photo.cam.w, photo.cam.h, photo.cam.K, photo.cam.T), [(m.mm, m.cam.K, m.T) for _, m, _ in seen], [u for *_, u in seen], now, MOST)
-    made = fusion.save_frames(s, out, [seen[i][0]["t"] for i, *_ in best], NEAR, stream=st) if best else []
-    at = {seen[i][0]["t"]: more for i, *more in best}
-    for m in made:                                                       # a moment that has no picture is not among them
-        adds, right, down = at[m["asked"]]
+    made = fusion.save_frames(s, out, [seen[i][0]["t"] for i, *_ in best], NEAR, stream=st, photos=False) if best else []
+    if len(made) < len(best):
+        raise SystemExit(f"{len(best) - len(made)} of the {len(best)} pictures around photo {photo.id} cannot be taken out of the video: {'; '.join(s.problems[-2:])}")
+    for m, (_, adds, right, down) in zip(made, best):
         up = {0: (right, down), 90: (-down, right), 180: (-right, -down), 270: (down, -right)}[photo.rot]
         m |= dict(seconds=round(m["t"] - photo.t, 1), side=side(*up), adds=round(adds, 2))
     return made, [seen[i][0]["t"] - photo.t for i in moved]

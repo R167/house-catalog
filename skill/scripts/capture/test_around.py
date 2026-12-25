@@ -69,13 +69,23 @@ def test_one_to_each_side(monkeypatch, hold, words):
     """The photo is at 2 s, straight ahead. At 0 s the phone looked 50 degrees to the left, at 4 s as far to the right, and turned slower there, so that one is sharper and comes first. Held upright, a photo stored on its side has its right below"""
     asked = {}
 
-    def save(s, out, times, window, stream):
+    def save(s, out, times, window, stream, photos):
         asked["times"] = times
-        return [dict(file=f"{t}.jpg", t=t, asked=t) for t in times]
+        return [dict(file=f"{t}.jpg", t=t) for t in times]
     monkeypatch.setattr(fusion, "save_frames", save)
     s = walk([-50, -30, -10, 0, 0, 0, 10, 35, 50], hold=hold)
     got, moved = around.around(s, s.stills["0001"], "nowhere")
     assert asked["times"] == [4, 0] and [m["side"] for m in got] == words and [m["seconds"] for m in got] == [2, -2] and moved == []
+
+
+@pytest.mark.skipif(not getattr(fusion.house_capture, "around", None), reason="the compiled module is not there, or is old")
+def test_a_picture_that_does_not_come(monkeypatch, tmp_path):
+    """The video is there and gives nothing: no photo is shown in its place"""
+    monkeypatch.setattr(fusion.Stream, "pictures", lambda *a, **k: iter(()))
+    s = walk([-50, -30, -10, 0, 0, 0, 10, 35, 50])
+    s.problems.append("ffmpeg ended with 1")
+    with pytest.raises(SystemExit, match="2 of the 2 pictures around photo 0001 .*: ffmpeg ended with 1"):
+        around.around(s, s.stills["0001"], str(tmp_path))
 
 
 def test_without_the_package(monkeypatch):

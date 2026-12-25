@@ -94,7 +94,7 @@ def pictures(path, at, wanted, w, h, problems, rated=False):
             while todo and len(running) < side:
                 piece, files = todo.popleft(), [tempfile.TemporaryFile() for _ in range(4 if rated else 3)]      # what it says, when each picture was, and what it draws. They have no names, so the system takes them away however this ends
                 start, end, into = edge(at, piece[0]), edge(at, piece[-1] + 1), [f.fileno() for f in files[1:]]
-                call = ["ffmpeg", "-nostdin", "-v", "error", "-threads", threads, "-max_pixels", str(LARGEST), "-seek_timestamp", "1", "-ss", f"{start:.6f}", "-t", f"{end - start:.6f}", *INPUT, "-i", path, *_output(at, piece, w, h, *(f"pipe:{n}" for n in into))]
+                call = ["ffmpeg", "-nostdin", "-v", "error", "-filter_complex_threads", threads, "-threads", threads, "-max_pixels", str(LARGEST), "-seek_timestamp", "1", "-ss", f"{start:.6f}", "-t", f"{end - start:.6f}", *INPUT, "-i", path, *_output(at, piece, w, h, *(f"pipe:{n}" for n in into))]
                 running.append((piece, files, time.monotonic(), subprocess.Popen(call, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=files[0], pass_fds=into)))
             piece, files, began, p = running[0]
             limit = patience(at, piece)
