@@ -6,6 +6,8 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), 
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-24
+
 ### Added
 
 - `around` picks the moments of a walk that together show the most around a photo, and leaves out those before something moved. The skill's new command `around` needs it.
@@ -22,6 +24,7 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), 
 
 - First release. With it, the skill reads the point cloud of a walk about six times as fast, in less than half the memory. It is optional.
 
-[unreleased]: https://github.com/R167/house-catalog/compare/core-0.3.0...HEAD
+[unreleased]: https://github.com/R167/house-catalog/compare/core-0.4.0...HEAD
+[0.4.0]: https://github.com/R167/house-catalog/compare/core-0.3.0...core-0.4.0
 [0.3.0]: https://github.com/R167/house-catalog/compare/core-0.2.0...core-0.3.0
 [0.2.0]: https://github.com/R167/house-catalog/releases/tag/core-0.2.0

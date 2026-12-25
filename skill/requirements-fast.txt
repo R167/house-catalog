@@ -1,7 +1,7 @@
 # Optional: the point cloud of a walk, faster and in less memory. Python 3.11 or newer. From github.com/R167/house-catalog, folder core.
-house_capture @ https://github.com/R167/house-catalog/releases/download/core-0.3.0/house_capture-0.3.0-cp311-abi3-macosx_11_0_arm64.whl ; sys_platform == "darwin" and platform_machine == "arm64" \
-    --hash=sha256:2181cfd99cfc4238273527f783376f2247e4f83924cfea9049acd4d434b19466
-house_capture @ https://github.com/R167/house-catalog/releases/download/core-0.3.0/house_capture-0.3.0-cp311-abi3-manylinux_2_28_x86_64.whl ; sys_platform == "linux" and platform_machine == "x86_64" \
-    --hash=sha256:5cd177adb2d2e31aaaf6cda156fd3ea8c03c9ec5dbc74c0b2e392928e7bd8e0e
-house_capture @ https://github.com/R167/house-catalog/releases/download/core-0.3.0/house_capture-0.3.0-cp311-abi3-manylinux_2_28_aarch64.whl ; sys_platform == "linux" and platform_machine == "aarch64" \
-    --hash=sha256:3feab48dcfe14d22b9db19460c02b0d0519a549b4f03635c258a265712e022a9
+house_capture @ https://github.com/R167/house-catalog/releases/download/core-0.4.0/house_capture-0.4.0-cp311-abi3-macosx_11_0_arm64.whl ; sys_platform == "darwin" and platform_machine == "arm64" \
+    --hash=sha256:2fb3542e229830efc83330807a282e40550674cd99f861bd271101dd454e10fa
+house_capture @ https://github.com/R167/house-catalog/releases/download/core-0.4.0/house_capture-0.4.0-cp311-abi3-manylinux_2_28_x86_64.whl ; sys_platform == "linux" and platform_machine == "x86_64" \
+    --hash=sha256:0ce1645a7a5edf9a9eb6f7d9dcf0efcb5707752e5802125c47a0434727007fec
+house_capture @ https://github.com/R167/house-catalog/releases/download/core-0.4.0/house_capture-0.4.0-cp311-abi3-manylinux_2_28_aarch64.whl ; sys_platform == "linux" and platform_machine == "aarch64" \
+    --hash=sha256:5c8c46c88fb46c9e3c68b492f4c73ba6923ea7b952125c40e30c47f1bbf17efc
