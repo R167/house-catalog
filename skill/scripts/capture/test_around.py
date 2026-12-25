@@ -32,7 +32,7 @@ def test_smear_by_hand():
     assert around.smear(a, a, None, 2, .01) == 0
 
 
-@pytest.mark.parametrize("right, down, words", [(1, 0, "right"), (0, -1, "above"), (-.7, .7, "below and left"), (.98, .2, "right")])
+@pytest.mark.parametrize("right, down, words", [(1, 0, "to the right"), (0, -1, "above"), (-.7, .7, "below and to the left"), (.98, .2, "to the right")])
 def test_sides(right, down, words):
     assert around.side(right, down) == words
 
@@ -64,14 +64,14 @@ def test_no_more_depth_is_read_than_is_looked_at(monkeypatch):
 
 
 @pytest.mark.skipif(not getattr(fusion.house_capture, "around", None), reason="the compiled module is not there, or is old")
-@pytest.mark.parametrize("hold, words", [(0, ["right", "left"]), (90, ["below", "above"])])
+@pytest.mark.parametrize("hold, words", [(0, ["to the right", "to the left"]), (90, ["below", "above"])])
 def test_one_to_each_side(monkeypatch, hold, words):
     """The photo is at 2 s, straight ahead. At 0 s the phone looked 50 degrees to the left, at 4 s as far to the right, and turned slower there, so that one is sharper and comes first. Held upright, a photo stored on its side has its right below"""
     asked = {}
 
     def save(s, out, times, window, stream):
         asked["times"] = times
-        return [dict(file=f"{t}.jpg", t=t) for t in times]
+        return [dict(file=f"{t}.jpg", t=t, asked=t) for t in times]
     monkeypatch.setattr(fusion, "save_frames", save)
     s = walk([-50, -30, -10, 0, 0, 0, 10, 35, 50], hold=hold)
     got, moved = around.around(s, s.stills["0001"], "nowhere")

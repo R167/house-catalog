@@ -1420,7 +1420,7 @@ def write_around(s, out, id):
     made, moved = around.around(s, photo, out)
     json.dump(made, open(os.path.join(out, "frames.json"), "w"), indent=1)
     for m in made:
-        print(f"{m['file']}: {around.when(m['seconds'])}, shows what is {m['side']}")
+        print(f"{m['file']}: {around.when(m['seconds'])}, shows more {m['side']}")
     if not made:
         print(f"the video shows nothing more around photo {id}")
     if moved:

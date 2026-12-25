@@ -23,7 +23,7 @@ def smear(before, after, cam, far, exposure):
 
 def side(right, down):
     """Where something lies from the middle of an upright picture, in words"""
-    words = [w for v, w in ((-down, "above"), (down, "below"), (-right, "left"), (right, "right")) if v > .38]      # less is within 22 degrees of the other axis
+    words = [w for v, w in ((-down, "above"), (down, "below"), (-right, "to the left"), (right, "to the right")) if v > .38]      # less is within 22 degrees of the other axis
     return " and ".join(words)
 
 
@@ -55,7 +55,9 @@ def around(s, photo, out):
     now = min(range(len(seen)), key=lambda i: abs(seen[i][0]["t"] - photo.t))
     best, moved = fusion.house_capture.around((photo.cam.w, photo.cam.h, photo.cam.K, photo.cam.T), [(m.mm, m.cam.K, m.T) for _, m, _ in seen], [u for *_, u in seen], now, MOST)
     made = fusion.save_frames(s, out, [seen[i][0]["t"] for i, *_ in best], NEAR, stream=st) if best else []
-    for m, (_, adds, right, down) in zip(made, best):
+    at = {seen[i][0]["t"]: more for i, *more in best}
+    for m in made:                                                       # a moment that has no picture is not among them
+        adds, right, down = at[m["asked"]]
         up = {0: (right, down), 90: (-down, right), 180: (-right, -down), 270: (down, -right)}[photo.rot]
         m |= dict(seconds=round(m["t"] - photo.t, 1), side=side(*up), adds=round(adds, 2))
     return made, [seen[i][0]["t"] - photo.t for i in moved]
